@@ -2,6 +2,47 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-11-29: REV-F2, VC-3 and VC-1
+
+Gates on `159be4d`: `scripts/ci/ci.sh core` exit 0 (Rust 492 passed, 0
+failed, 1 ignored), Xcode unit run 529 tests in 56 suites passed,
+`ffi-smoke.sh` exit 0, Windows cross check (cargo-xwin, clippy for
+x86_64-pc-windows-msvc) exit 0. Both changes had a skeptic review.
+
+- REV-F2 (`19db399`): File Station calls read error codes with their own
+  table. 400 to 599 become `UnexpectedResponse`, and 106, 107 and 119 stay
+  `Auth`; Foto, Auth, Core.User.Home and Foto.Index keep the common table. A
+  refused move, upload or listing no longer sends the user to sign in or asks
+  for an OTP, and a poll error after a queued restore or delete keeps the "may
+  or may not have finished" wording. New `tests/file_station_codes_mock.rs`
+  (8 tests): 7 failed before the fix, and the session code control passed
+  before and after. Mutants caught: the CopyMove, Delete, Thumb and Upload
+  decoders back on the old table. One equivalent mutant: the `list_folder`
+  decode, because `dsm_error_code` already takes every File Station code first.
+  The `OtpRequired` branch in the poll can no longer be reached and was
+  removed. The two recycle listing error tests were renamed to say they check
+  file errors too. Left: REV-F2a.
+- VC-3 (`159be4d`): queued local removals are applied by the next grid
+  read, delete or store hand back, and an id still queued is never sent to
+  the NAS again (an all queued delete makes no network call). Tests
+  `a_grid_read_applies_a_queued_local_removal`,
+  `deleting_an_already_deleted_id_does_not_call_the_nas_again` and
+  `a_delete_sends_only_the_ids_not_already_deleted` all failed first.
+- VC-1 (`159be4d`), found again by the VC-3 review, where the queue skip made
+  it worse: a delete whose NAS call finishes after a sign out, or a sign in as
+  another account, leaves the index and the queue alone. Checked under the
+  store guard, so it cannot race the bind that clears the queue. Tests
+  `a_delete_finishing_after_an_account_switch_leaves_the_index_alone` and
+  `..._queues_nothing` fail with the check removed. The `account.is_none()`
+  part is an equivalent mutant (`write_call_context` already refuses a call
+  with no session).
+- With VC-3 (`159be4d`): a restore applies and then drops the queue (a
+  restored photo might come back under a queued id), and after a failed drain
+  grid reads stop retrying until a hand back or a delete does. Tests
+  `a_restore_drops_the_queued_local_removals` and
+  `a_failed_drain_is_not_retried_by_every_read` each fail with their line
+  removed.
+
 ## Session 2026-11-27 (later): open VF and AV items closed
 
 Five workers each owned one area; each was then checked by a separate agent

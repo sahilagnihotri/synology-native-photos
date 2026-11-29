@@ -2,7 +2,18 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-11-27 (VF and AV items closed and checked by falsification; Rust 477/0/1, Swift 529/0/0, FFI smoke and Windows cross check pass)
+Last Updated: 2026-11-29 (REV-F2, VC-1 and VC-3 closed, each seen failing first; Rust 492/0/1, Swift 529/0/0, FFI smoke and Windows cross check pass)
+
+## 2026-11-29: after REV-F2, VC-1 and VC-3
+
+REV-F2 (`19db399`) and VC-3 with VC-1 (`159be4d`) are closed (`Fixed.md`).
+Found on the way, by reading unless stated:
+
+- [ ] REV-F2a (low): since `19db399` a File Station error on a restore or
+  delete completion poll is retried for the whole `TaskPolling` window (80
+  tries at 250 ms, about 20 s) before it fails, where it used to fail at once.
+  Safe (the outcome is reported as unknown either way) but slow. Fix: stop
+  retrying after a few identical File Station codes.
 
 ## 2026-11-27: open items after closing VF and AV
 
@@ -23,21 +34,10 @@ unless stated):
   loaded machine), and `photoscore/src/lib.rs` about line 1107 walks it again
   for every page the UI asks for. Fix: cache one walk per listing session or
   page lazily.
-- [ ] VC-1 (medium, delete path): `delete_assets` reads the session, awaits
-  the NAS delete, then removes the ids from whatever index is bound at that
-  moment. A sign out and a sign in as another account during the call would
-  drop the first account's ids from the second account's index (local rows
-  only, a crawl brings them back). Fix: capture the account identity before
-  the call and skip or discard the removal when it changed, as the sync
-  ACCOUNT CHECK does.
 - [ ] VC-2 (low): `delete_assets_reports_success_when_only_the_local_removal_fails`
   shells out to the `sqlite3` command and panics where it is missing (a
   Windows or minimal CI host). Inject the failure through rusqlite instead,
   or skip with a visible message.
-- [ ] VC-3 (low): a local removal queued after a successful NAS delete
-  (`d328c44`) is applied only when a sync hands the store back or by the next
-  reconcile. Until then the photo stays in the grid, and deleting it again
-  calls the NAS for an id that is already gone.
 - [ ] VC-4 (low): clearing cached originals on an account switch (not sign
   out) has no test of its own; it is covered only because
   `clear_account_caches` is shared with `sign_out`.
@@ -86,19 +86,6 @@ Dispatch state and owned paths are in `tasks.md`.
 - [ ] REV-F1: session expiry (DSM codes 106, 107, 119) now surfaces as an auth
   error (`e942def`), but nothing signs in again with the saved device token, and
   the app never routes back to login (same root as R4-8).
-- [ ] REV-F2: `map_error_code` also maps File Station codes 400 to 404 to
-  `Auth` and `OtpRequired`. For File Station calls those numbers are file
-  operation errors. Not changed: a File Station table (400 to 599 become
-  `UnexpectedResponse`, only 105, 106, 107 and 119 stay auth) changes results
-  pinned by `restore_recently_deleted_does_not_reindex_when_a_move_fails` and
-  `save_edited_photo_does_not_reindex_when_upload_fails` in photoscore, and
-  `restore_recycle_item_fails_closed_on_a_server_error` and
-  `upload_maps_error_envelope_to_core_error` in synology-api, so it needs one
-  owner across both crates. The Foto API 400 tests must keep `Auth`. Since
-  `b0602e9` (VF-5) it also bites the restore and delete poll: a File Station
-  400 or 401 there reads as "the session ended", and a 403 or 404 becomes
-  `OtpRequired`, losing the "may or may not have finished" wording and asking
-  for an OTP. Fix both together.
 - [ ] REV-F3: after `25fac1e` a live grid (search, collection, server filter)
   holds one spare trailing cell while more pages may follow. When the result
   count is an exact multiple of the page size the blank cell shows briefly and
@@ -127,7 +114,7 @@ Dispatch state and owned paths are in `tasks.md`.
   locations and suggested tests are in
   `documentation/reviews/2026-11-26-full-repo-review/fixes/av-core-diff.md`.
   AV-1, AV-7, AV-8, AV-9, AV-11 and AV-10 are fixed (`Fixed.md`; AV-10 (`78772e6`, it was a
-  was a regression from `80d4210`, not pre-existing); AV-2 is REV-F2 above. All below were found by reading,
+  was a regression from `80d4210`, not pre-existing); AV-2 (REV-F2) is fixed (`19db399`). All below were found by reading,
   none reproduced by execution.
   - [ ] AV-3 (medium, touches delete): a Shared space delete checks the user
     home recycle bin setting, not the photo share's own. Shared space is off on

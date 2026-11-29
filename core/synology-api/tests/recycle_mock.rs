@@ -138,7 +138,7 @@ async fn list_recycle_photos_returns_empty_when_root_absent() {
 /// ended session (119) as `Auth`, a File Station error (400) as a file
 /// error (REV-F2).
 #[tokio::test]
-async fn list_recycle_photos_propagates_an_auth_error() {
+async fn list_recycle_photos_propagates_auth_and_file_errors() {
     for (code, want_auth) in [(119, true), (400, false)] {
         let mut server = mockito::Server::new_async().await;
         let _root = mock_list_folder(
@@ -266,7 +266,7 @@ async fn list_recycle_photos_subfolder_network_error_propagates() {
 /// Same for a subfolder: only 407 and 408 are skipped there; an ended
 /// session and any other File Station error stop the walk.
 #[tokio::test]
-async fn list_recycle_photos_subfolder_auth_error_propagates() {
+async fn list_recycle_photos_subfolder_auth_and_file_errors_propagate() {
     for (code, want_auth) in [(119, true), (400, false)] {
         let mut server = mockito::Server::new_async().await;
         let _root = mock_list_folder(&mut server, "/home/#recycle/Photos", ROOT_WITH_SUBFOLDER);
