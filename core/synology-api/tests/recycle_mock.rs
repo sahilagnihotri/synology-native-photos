@@ -134,22 +134,34 @@ async fn list_recycle_photos_returns_empty_when_root_absent() {
     assert!(items.is_empty());
 }
 
+/// A failed root listing surfaces as an error, never as an empty bin: an
+/// ended session (119) as `Auth`, a File Station error (400) as a file
+/// error (REV-F2).
 #[tokio::test]
 async fn list_recycle_photos_propagates_an_auth_error() {
-    let mut server = mockito::Server::new_async().await;
-    let _root = mock_list_folder(
-        &mut server,
-        "/home/#recycle/Photos",
-        r#"{"success":false,"error":{"code":400}}"#,
-    );
-    let t = transport_for(&server);
-    let err = list_recycle_photos(&t, "SID", None, 0, 50)
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, CoreError::Auth { .. }),
-        "a bad session must surface, got {err:?}"
-    );
+    for (code, want_auth) in [(119, true), (400, false)] {
+        let mut server = mockito::Server::new_async().await;
+        let _root = mock_list_folder(
+            &mut server,
+            "/home/#recycle/Photos",
+            &format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#),
+        );
+        let t = transport_for(&server);
+        let err = list_recycle_photos(&t, "SID", None, 0, 50)
+            .await
+            .unwrap_err();
+        if want_auth {
+            assert!(
+                matches!(err, CoreError::Auth { .. }),
+                "a bad session must surface, got {err:?}"
+            );
+        } else {
+            assert!(
+                matches!(err, CoreError::UnexpectedResponse { .. }),
+                "code {code} must surface as a file error, got {err:?}"
+            );
+        }
+    }
 }
 
 /// A root listing that contains one subfolder, `/home/#recycle/Photos/sub`.
@@ -251,20 +263,31 @@ async fn list_recycle_photos_subfolder_network_error_propagates() {
     );
 }
 
+/// Same for a subfolder: only 407 and 408 are skipped there; an ended
+/// session and any other File Station error stop the walk.
 #[tokio::test]
 async fn list_recycle_photos_subfolder_auth_error_propagates() {
-    let mut server = mockito::Server::new_async().await;
-    let _root = mock_list_folder(&mut server, "/home/#recycle/Photos", ROOT_WITH_SUBFOLDER);
-    let _sub = mock_list_folder(
-        &mut server,
-        "/home/#recycle/Photos/sub",
-        r#"{"success":false,"error":{"code":400}}"#,
-    );
-    let t = transport_for(&server);
-    let err = list_recycle_photos(&t, "SID", None, 0, 50)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+    for (code, want_auth) in [(119, true), (400, false)] {
+        let mut server = mockito::Server::new_async().await;
+        let _root = mock_list_folder(&mut server, "/home/#recycle/Photos", ROOT_WITH_SUBFOLDER);
+        let _sub = mock_list_folder(
+            &mut server,
+            "/home/#recycle/Photos/sub",
+            &format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#),
+        );
+        let t = transport_for(&server);
+        let err = list_recycle_photos(&t, "SID", None, 0, 50)
+            .await
+            .unwrap_err();
+        if want_auth {
+            assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+        } else {
+            assert!(
+                matches!(err, CoreError::UnexpectedResponse { .. }),
+                "code {code}: got {err:?}"
+            );
+        }
+    }
 }
 
 // --- restore_recycle_item -----------------------------------------------
@@ -454,7 +477,10 @@ async fn restore_recycle_item_fails_closed_on_a_server_error() {
     let err = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg")
         .await
         .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+    assert!(
+        matches!(err, CoreError::UnexpectedResponse { .. }),
+        "got {err:?}"
+    );
 }
 
 #[tokio::test]
@@ -624,7 +650,11 @@ async fn delete_recycle_item_fails_closed_on_a_server_error() {
     let err = delete_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg")
         .await
         .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+    // REV-F2: File Station 401 is "unknown error", not a login failure.
+    assert!(
+        matches!(err, CoreError::UnexpectedResponse { .. }),
+        "got {err:?}"
+    );
 }
 
 // --- recycle_thumbnail --------------------------------------------------
@@ -670,7 +700,7 @@ async fn recycle_thumbnail_json_error_maps_to_core_error() {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, CoreError::Auth { .. }),
+        matches!(err, CoreError::UnexpectedResponse { .. }),
         "a JSON error must not be returned as image bytes, got {err:?}"
     );
 }

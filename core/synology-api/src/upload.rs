@@ -32,10 +32,10 @@
 //! directly off the public `transport.client()` + `transport.entry_url()`, the
 //! same escape hatch `download.rs`/`thumbnail.rs` use for their raw requests.
 //! The bare-`{"success":true}` response is decoded through
-//! `decode_write_success` (tolerant of a missing/extra `data`, still fails
+//! `decode_fs_write_success` (tolerant of a missing/extra `data`, still fails
 //! closed on `success:false`).
 
-use crate::envelope::decode_write_success;
+use crate::envelope::decode_fs_write_success;
 use crate::transport::Transport;
 use models::CoreError;
 
@@ -49,7 +49,8 @@ use models::CoreError;
 /// `X-SYNO-TOKEN` header. Pass `None` to omit both (DSM will then reject a
 /// token-auth session with error 119, surfaced as a `CoreError`).
 ///
-/// Fails closed on any non-success envelope (`decode_write_success`), and on
+/// Fails closed on any non-success envelope (`decode_fs_write_success`, whose
+/// File Station table reads 400 and up as file errors, not login ones), and on
 /// a success envelope that flags the file as skipped (`data.blSkip`), since a
 /// skip stores nothing.
 pub async fn upload_file(
@@ -100,7 +101,7 @@ pub async fn upload_file(
         .text()
         .await
         .map_err(|e| crate::transport::network_error("reading upload response body failed", e))?;
-    decode_write_success(&body)?;
+    decode_fs_write_success(&body)?;
     if upload_was_skipped(&body) {
         return Err(CoreError::UnexpectedResponse {
             message: format!(
@@ -303,7 +304,12 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+        // REV-F2: File Station 400 is "invalid parameter", a file error, not
+        // a login failure.
+        assert!(
+            matches!(err, CoreError::UnexpectedResponse { .. }),
+            "got {err:?}"
+        );
     }
 
     #[tokio::test]

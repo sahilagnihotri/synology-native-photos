@@ -4583,7 +4583,11 @@ mod core_tests {
             .restore_recently_deleted(vec!["/home/#recycle/Photos/a.jpg".into()])
             .await
             .unwrap_err();
-        assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+        // REV-F2: a File Station 400 is a file error, not a login failure.
+        assert!(
+            matches!(err, CoreError::UnexpectedResponse { .. }),
+            "got {err:?}"
+        );
         _reindex_trap.assert_async().await;
     }
 
@@ -5032,7 +5036,11 @@ mod core_tests {
             .save_edited_photo("broken-edited-1.jpg".into(), b"J".to_vec())
             .await
             .unwrap_err();
-        assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
+        // REV-F2: a File Station 400 is a file error, not a login failure.
+        assert!(
+            matches!(err, CoreError::UnexpectedResponse { .. }),
+            "got {err:?}"
+        );
         _reindex_trap.assert_async().await;
     }
 

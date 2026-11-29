@@ -1,0 +1,297 @@
+//! REV-F2: File Station numbers its own errors from 400 up (400 invalid
+//! parameter, 401 unknown error, 403 invalid user for this file operation,
+//! 408 no such file, and so on). Those are file errors, not the login codes
+//! that `SYNO.API.Auth` uses for the same numbers, so a File Station call must
+//! never turn them into `Auth` ("sign in again") or `OtpRequired` ("enter a
+//! one-time code"). Only the common session codes 106, 107 and 119 stay
+//! `Auth`. All traffic goes to a localhost mock server.
+
+use mockito::Matcher;
+use models::CoreError;
+use synology_api::recycle::{
+    delete_recycle_item_with_polling, recycle_thumbnail, restore_recycle_item,
+    restore_recycle_item_with_polling, TaskPolling,
+};
+use synology_api::transport::Transport;
+
+fn transport_for(server: &mockito::ServerGuard) -> Transport {
+    Transport::new(&models::Connection {
+        host: server.url(),
+        verify_tls: true,
+        pinned_cert_der: None,
+        allow_untrusted_tls: false,
+    })
+    .expect("transport builds")
+}
+
+fn fast() -> TaskPolling {
+    TaskPolling {
+        attempts: 3,
+        interval: std::time::Duration::from_millis(1),
+    }
+}
+
+fn fs_error(code: i64) -> String {
+    format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#)
+}
+
+async fn list_mock(
+    server: &mut mockito::ServerGuard,
+    folder: &str,
+    body: &str,
+    hits: Option<usize>,
+) -> mockito::Mock {
+    let mut m = server
+        .mock("GET", "/webapi/entry.cgi")
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
+            Matcher::UrlEncoded("folder_path".into(), folder.into()),
+        ]))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body);
+    if let Some(n) = hits {
+        m = m.expect(n);
+    }
+    m.create_async().await
+}
+
+fn assert_file_error(result: &Result<impl std::fmt::Debug, CoreError>, code: i64) {
+    match result {
+        Err(CoreError::UnexpectedResponse { message }) => {
+            assert!(
+                message.contains(&code.to_string()),
+                "code {code} should be named: {message}"
+            )
+        }
+        other => panic!("code {code}: a File Station error is not a login problem, got {other:?}"),
+    }
+}
+
+/// The move is refused with a File Station error: the user must not be sent
+/// to the sign in screen or asked for a one-time code.
+#[tokio::test]
+async fn a_refused_restore_move_is_a_file_error() {
+    for code in [400, 401, 403, 404] {
+        let mut server = mockito::Server::new_async().await;
+        let _dest = list_mock(
+            &mut server,
+            "/home/Photos",
+            r#"{"success":true,"data":{"files":[]}}"#,
+            None,
+        )
+        .await;
+        let _mv = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .with_status(200)
+            .with_body(fs_error(code))
+            .create_async()
+            .await;
+        let t = transport_for(&server);
+        let result = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg").await;
+        assert_file_error(&result, code);
+    }
+}
+
+/// The move was queued, then a completion poll got a File Station error.
+/// The outcome is unknown, so the error must keep the "may or may not have
+/// finished" wording and must not read as an ended session or an OTP prompt.
+#[tokio::test]
+async fn a_restore_poll_file_error_keeps_the_uncertain_wording() {
+    for code in [400, 403, 404] {
+        let mut server = mockito::Server::new_async().await;
+        let _dest = list_mock(
+            &mut server,
+            "/home/Photos",
+            r#"{"success":true,"data":{"files":[]}}"#,
+            None,
+        )
+        .await;
+        let _poll = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(code), None).await;
+        let mv = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let t = transport_for(&server);
+        let result = restore_recycle_item_with_polling(
+            &t,
+            "SID",
+            None,
+            "/home/#recycle/Photos/a.jpg",
+            fast(),
+        )
+        .await;
+        match result {
+            Err(CoreError::UnexpectedResponse { message }) => {
+                assert!(
+                    message.contains("may or may not have finished"),
+                    "code {code}: {message}"
+                );
+                assert!(!message.contains("session ended"), "code {code}: {message}");
+            }
+            other => panic!("code {code}: expected an uncertain file error, got {other:?}"),
+        }
+        mv.assert_async().await;
+    }
+}
+
+/// Delete side of the same poll.
+#[tokio::test]
+async fn a_delete_poll_file_error_keeps_the_uncertain_wording() {
+    for code in [400, 401, 403] {
+        let mut server = mockito::Server::new_async().await;
+        let folder = "/home/#recycle/Photos";
+        let _pre = list_mock(
+            &mut server,
+            folder,
+            &format!(
+                r#"{{"success":true,"data":{{"files":[{{"isdir":false,"name":"a.jpg","path":"{folder}/a.jpg"}}]}}}}"#
+            ),
+            Some(1),
+        )
+        .await;
+        let _poll = list_mock(&mut server, folder, &fs_error(code), None).await;
+        let del = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let t = transport_for(&server);
+        let result = delete_recycle_item_with_polling(
+            &t,
+            "SID",
+            None,
+            "/home/#recycle/Photos/a.jpg",
+            fast(),
+        )
+        .await;
+        match result {
+            Err(CoreError::UnexpectedResponse { message }) => {
+                assert!(
+                    message.contains("may or may not have finished"),
+                    "code {code}: {message}"
+                );
+            }
+            other => panic!("code {code}: expected an uncertain file error, got {other:?}"),
+        }
+        del.assert_async().await;
+    }
+}
+
+/// The delete precheck listing fails with a File Station error: refused, no
+/// delete sent, and not a login problem.
+#[tokio::test]
+async fn a_delete_precheck_file_error_refuses_without_a_login_prompt() {
+    let mut server = mockito::Server::new_async().await;
+    let _pre = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(403), None).await;
+    let del = server
+        .mock("POST", "/webapi/entry.cgi")
+        .match_body(Matcher::Any)
+        .with_status(200)
+        .with_body(r#"{"success":true}"#)
+        .expect(0)
+        .create_async()
+        .await;
+    let t = transport_for(&server);
+    let result =
+        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", fast())
+            .await;
+    assert_file_error(&result, 403);
+    del.assert_async().await;
+}
+
+/// A recycle bin listing that fails with a File Station error is an error
+/// (never an empty bin) and not a login problem.
+#[tokio::test]
+async fn a_recycle_listing_file_error_is_a_file_error() {
+    for code in [400, 404] {
+        let mut server = mockito::Server::new_async().await;
+        let _root = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(code), None).await;
+        let t = transport_for(&server);
+        let result = synology_api::recycle::list_recycle_photos(&t, "SID", None, 0, 50).await;
+        assert_file_error(&result, code);
+    }
+}
+
+/// A recycle thumbnail answered with a JSON File Station error.
+#[tokio::test]
+async fn a_recycle_thumbnail_file_error_is_a_file_error() {
+    let mut server = mockito::Server::new_async().await;
+    let _thumb = server
+        .mock("GET", "/webapi/entry.cgi")
+        .match_query(Matcher::UrlEncoded(
+            "api".into(),
+            "SYNO.FileStation.Thumb".into(),
+        ))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(fs_error(404))
+        .create_async()
+        .await;
+    let t = transport_for(&server);
+    let result = recycle_thumbnail(&t, "SID", None, "/home/#recycle/Photos/a.jpg", "small").await;
+    assert_file_error(&result, 404);
+}
+
+/// An upload refused by File Station (for example a name clash or a bad
+/// folder) is a file error.
+#[tokio::test]
+async fn a_refused_upload_is_a_file_error() {
+    let mut server = mockito::Server::new_async().await;
+    let _up = server
+        .mock("POST", "/webapi/entry.cgi")
+        .match_query(Matcher::Any)
+        .match_body(Matcher::Regex("SYNO.FileStation.Upload".into()))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(fs_error(401))
+        .create_async()
+        .await;
+    let t = transport_for(&server);
+    let result = synology_api::upload::upload_file(
+        &t,
+        "SID",
+        Some("TK"),
+        "/home/Photos/Edited",
+        "a.jpg",
+        b"x",
+    )
+    .await;
+    assert_file_error(&result, 401);
+}
+
+/// The common session codes still mean "sign in again" on File Station calls.
+#[tokio::test]
+async fn session_codes_on_a_file_station_call_stay_auth() {
+    for code in [106, 107, 119] {
+        let mut server = mockito::Server::new_async().await;
+        let _dest = list_mock(
+            &mut server,
+            "/home/Photos",
+            r#"{"success":true,"data":{"files":[]}}"#,
+            None,
+        )
+        .await;
+        let _mv = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .with_status(200)
+            .with_body(fs_error(code))
+            .create_async()
+            .await;
+        let t = transport_for(&server);
+        let result = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg").await;
+        assert!(
+            matches!(result, Err(CoreError::Auth { .. })),
+            "code {code}: got {result:?}"
+        );
+    }
+}

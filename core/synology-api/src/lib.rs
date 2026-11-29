@@ -27,7 +27,8 @@ pub use delete_item::permanent_delete;
 pub use discovery::{list_people, list_places, list_subjects, list_tags};
 pub use download::download_original;
 pub use envelope::{
-    decode_envelope, decode_write_success, map_error_code, SynoError, SynoResponse,
+    decode_envelope, decode_fs_envelope, decode_fs_write_success, decode_write_success,
+    map_error_code, map_file_station_error_code, map_fs_binary_or_error, SynoError, SynoResponse,
 };
 pub use info::{pin_version, probe_capabilities};
 pub use recycle::{

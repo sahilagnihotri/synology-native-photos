@@ -31,14 +31,20 @@
 //! | re-index Photos | `SYNO.Foto.Index` | 1 | `reindex` | (none) |
 //!
 //! DECODE: `List` returns a JSON envelope (`data.files`) and goes through the
-//! tolerant `decode_envelope`; the `CopyMove`/`Delete`/`reindex` writes answer
-//! with a bare `{"success":true}` (or a `data.taskid`) and route through
-//! `decode_write_success` (which tolerates the missing/extra `data` but still
-//! fails closed on `success:false`); `Thumb` answers with raw image bytes and
-//! reuses `map_binary_or_error` so a JSON error is never handed back as image
-//! data.
+//! tolerant `decode_fs_envelope`; the `CopyMove`/`Delete` writes answer with a
+//! bare `{"success":true}` (or a `data.taskid`) and route through
+//! `decode_fs_write_success` (which tolerates the missing/extra `data` but
+//! still fails closed on `success:false`); `Thumb` answers with raw image
+//! bytes and uses `map_fs_binary_or_error` so a JSON error is never handed
+//! back as image data. These `fs` variants read error codes with the File
+//! Station table (`map_file_station_error_code`, REV-F2): 400 and up are file
+//! errors, never `Auth` or `OtpRequired`. The non File Station calls here
+//! (`SYNO.Core.User.Home`, `SYNO.Foto.Index` reindex) keep the common table.
 
-use crate::envelope::{decode_envelope, decode_write_success, map_binary_or_error, map_error_code};
+use crate::envelope::{
+    decode_envelope, decode_fs_envelope, decode_fs_write_success, decode_write_success,
+    map_file_station_error_code, map_fs_binary_or_error,
+};
 use crate::transport::Transport;
 use models::{media_kind_from_filename, CoreError, RecycleBinStatus, RecycleItem};
 use serde::Deserialize;
@@ -207,25 +213,25 @@ async fn fs_get_body(
 const FS_NO_PERMISSION: i64 = 407;
 
 /// Why a single folder listing failed. `Dsm` keeps the File Station error code
-/// that `decode_envelope` would collapse into `UnexpectedResponse`, so the
+/// that `decode_fs_envelope` would collapse into `UnexpectedResponse`, so the
 /// walker can tell "folder absent" from "network dropped".
 enum ListError {
-    /// A DSM error envelope (`success:false`) with a non-auth code.
+    /// A DSM error envelope (`success:false`) with a non session code.
     Dsm(i64),
-    /// Anything else: transport, decode, auth, OTP. Always propagates.
+    /// Anything else: transport, decode, an ended session. Always propagates.
     Core(CoreError),
 }
 
 /// The File Station error code of a `success:false` envelope, if the body is
-/// one. Auth codes are left to `decode_envelope` so they keep mapping to
-/// `Auth`/`OtpRequired`.
+/// one. Session codes are left to `decode_fs_envelope` so they keep mapping
+/// to `Auth`.
 fn dsm_error_code(body: &str) -> Option<i64> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     if value.get("success")?.as_bool()? {
         return None;
     }
     let code = value.get("error")?.get("code")?.as_i64()?;
-    match map_error_code(code) {
+    match map_file_station_error_code(code) {
         CoreError::UnexpectedResponse { .. } => Some(code),
         _ => None,
     }
@@ -261,7 +267,7 @@ async fn list_folder(
         if let Some(code) = dsm_error_code(&body) {
             return Err(ListError::Dsm(code));
         }
-        let data: FsListData = decode_envelope(&body).map_err(ListError::Core)?;
+        let data: FsListData = decode_fs_envelope(&body).map_err(ListError::Core)?;
         let n = data.files.len() as u32;
         for value in &data.files {
             if let Some(entry) = decode_fs_entry(value) {
@@ -312,7 +318,7 @@ pub async fn list_recycle_photos(
                 // Tolerate a vanished or unreadable subfolder: skip its subtree.
                 continue;
             }
-            Err(ListError::Dsm(code)) => return Err(map_error_code(code)),
+            Err(ListError::Dsm(code)) => return Err(map_file_station_error_code(code)),
             Err(ListError::Core(err)) => return Err(err),
         };
         for entry in entries {
@@ -476,7 +482,7 @@ async fn ensure_is_recycled_file(
     let (folder, name) = split_parent(recycle_path)?;
     let entries = match list_folder(transport, sid, syno_token, folder).await {
         Ok(entries) => entries,
-        Err(ListError::Dsm(code)) => return Err(map_error_code(code)),
+        Err(ListError::Dsm(code)) => return Err(map_file_station_error_code(code)),
         Err(ListError::Core(err)) => return Err(err),
     };
     match entries.iter().find(|e| e.name == name) {
@@ -616,7 +622,7 @@ async fn folder_contains(
                 return Ok(None);
             }
         }
-        let data: FsListData = decode_envelope(&body)?;
+        let data: FsListData = decode_fs_envelope(&body)?;
         let n = data.files.len() as u32;
         if data
             .files
@@ -673,8 +679,8 @@ async fn wait_until_gone_from_recycle(
                     ),
                 })
             }
-            // `OtpRequired` carries no message, so it cannot hold the wording.
-            Err(e @ CoreError::OtpRequired) => return Err(e),
+            // Anything else, File Station errors included (REV-F2), is
+            // retried and, if it lasts, ends with the uncertain wording.
             Err(e) => last_failure = Some(e),
         }
     }
@@ -753,7 +759,7 @@ pub async fn restore_recycle_item_with_polling(
         ("_sid", sid),
     ];
     let body = transport.post_form_text(&form, syno_token).await?;
-    decode_write_success(&body)?;
+    decode_fs_write_success(&body)?;
     wait_until_gone_from_recycle(transport, sid, syno_token, recycle_path, "restore", polling).await
 }
 
@@ -798,7 +804,7 @@ pub async fn delete_recycle_item_with_polling(
         ("_sid", sid),
     ];
     let body = transport.post_form_text(&form, syno_token).await?;
-    decode_write_success(&body)?;
+    decode_fs_write_success(&body)?;
     wait_until_gone_from_recycle(
         transport,
         sid,
@@ -812,8 +818,8 @@ pub async fn delete_recycle_item_with_polling(
 
 /// Render a thumbnail for a recycled file via `SYNO.FileStation.Thumb`
 /// (`method=get`), returning the raw image bytes. `size` is passed through as
-/// the `size` query param (File Station's own scale keywords). Reuses
-/// `map_binary_or_error`, so a JSON error envelope is mapped to a `CoreError`
+/// the `size` query param (File Station's own scale keywords). Uses
+/// `map_fs_binary_or_error`, so a JSON error envelope is mapped to a `CoreError`
 /// rather than handed back as bogus image bytes. UNVERIFIED against the real
 /// NAS for a `#recycle` path: if Thumb rejects recycle paths, callers should
 /// fall back to a placeholder on the resulting `CoreError`.
@@ -866,7 +872,7 @@ pub async fn recycle_thumbnail(
         .bytes()
         .await
         .map_err(|e| crate::transport::network_error("reading recycle thumbnail body failed", e))?;
-    map_binary_or_error(content_type.as_deref(), &bytes)
+    map_fs_binary_or_error(content_type.as_deref(), &bytes)
 }
 
 /// Trigger a Photos re-index with `SYNO.Foto.Index` (`method=reindex`, no

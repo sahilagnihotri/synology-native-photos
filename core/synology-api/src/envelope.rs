@@ -55,10 +55,39 @@ pub fn map_error_code(code: i64) -> CoreError {
     }
 }
 
+/// Error mapping for `SYNO.FileStation.*` calls. File Station numbers its
+/// own errors from 400 up (400 invalid parameter, 401 unknown error, 403
+/// invalid user for this file operation, 408 no such file, 414 file exists,
+/// 599 no such task, ...). They share their numbers with the `SYNO.API.Auth`
+/// login codes but mean file errors here, so they never become `Auth` or
+/// `OtpRequired`: a refused move must not send the user to sign in or ask
+/// for a one-time code. Every other code, including the session codes 106,
+/// 107 and 119, maps exactly as `map_error_code` does.
+pub fn map_file_station_error_code(code: i64) -> CoreError {
+    match code {
+        400..=599 => CoreError::UnexpectedResponse {
+            message: format!("file station error code {code}"),
+        },
+        other => map_error_code(other),
+    }
+}
+
 /// Tolerant decode: unknown fields inside T are ignored (we never use
 /// deny_unknown_fields). success:false => mapped error. Missing data on
 /// success:true => fail closed. Serde failure => Decode.
 pub fn decode_envelope<T: DeserializeOwned>(body: &str) -> Result<T, CoreError> {
+    decode_envelope_with(body, map_error_code)
+}
+
+/// `decode_envelope` for a `SYNO.FileStation.*` response.
+pub fn decode_fs_envelope<T: DeserializeOwned>(body: &str) -> Result<T, CoreError> {
+    decode_envelope_with(body, map_file_station_error_code)
+}
+
+fn decode_envelope_with<T: DeserializeOwned>(
+    body: &str,
+    map_code: fn(i64) -> CoreError,
+) -> Result<T, CoreError> {
     let parsed: SynoResponse<T> = serde_json::from_str(body).map_err(|e| CoreError::Decode {
         message: format!("envelope parse failed: {e}"),
     })?;
@@ -68,7 +97,7 @@ pub fn decode_envelope<T: DeserializeOwned>(body: &str) -> Result<T, CoreError> 
         })
     } else {
         let code = parsed.error.map(|e| e.code).unwrap_or(-1);
-        Err(map_error_code(code))
+        Err(map_code(code))
     }
 }
 
@@ -90,12 +119,21 @@ pub fn decode_envelope<T: DeserializeOwned>(body: &str) -> Result<T, CoreError> 
 ///   rather than reporting a write that did not fully happen. An absent or
 ///   empty `error_list` is the success case.
 pub fn decode_write_success(body: &str) -> Result<(), CoreError> {
+    decode_write_success_with(body, map_error_code)
+}
+
+/// `decode_write_success` for a `SYNO.FileStation.*` write.
+pub fn decode_fs_write_success(body: &str) -> Result<(), CoreError> {
+    decode_write_success_with(body, map_file_station_error_code)
+}
+
+fn decode_write_success_with(body: &str, map_code: fn(i64) -> CoreError) -> Result<(), CoreError> {
     let parsed: WriteResponse = serde_json::from_str(body).map_err(|e| CoreError::Decode {
         message: format!("write envelope parse failed: {e}"),
     })?;
     if !parsed.success {
         let code = parsed.error.map(|e| e.code).unwrap_or(-1);
-        return Err(map_error_code(code));
+        return Err(map_code(code));
     }
     if let Some(data) = parsed.data {
         if let Some(list) = data.error_list {
@@ -149,6 +187,22 @@ struct WriteData {
 /// signal failure, which is what matters for never returning garbage bytes
 /// to a caller that will try to decode them as an image.
 pub fn map_binary_or_error(content_type: Option<&str>, bytes: &[u8]) -> Result<Vec<u8>, CoreError> {
+    map_binary_or_error_with(content_type, bytes, map_error_code)
+}
+
+/// `map_binary_or_error` for a `SYNO.FileStation.*` binary endpoint.
+pub fn map_fs_binary_or_error(
+    content_type: Option<&str>,
+    bytes: &[u8],
+) -> Result<Vec<u8>, CoreError> {
+    map_binary_or_error_with(content_type, bytes, map_file_station_error_code)
+}
+
+fn map_binary_or_error_with(
+    content_type: Option<&str>,
+    bytes: &[u8],
+    map_code: fn(i64) -> CoreError,
+) -> Result<Vec<u8>, CoreError> {
     // An HTML body from a binary endpoint is always an error page, never
     // image/file bytes. Synology serves one (e.g. a 404 page) when a thumbnail
     // is still being generated (`converting`) or the item is missing; returning
@@ -181,7 +235,7 @@ pub fn map_binary_or_error(content_type: Option<&str>, bytes: &[u8]) -> Result<V
         });
     }
     let code = parsed.error.map(|e| e.code).unwrap_or(-1);
-    Err(map_error_code(code))
+    Err(map_code(code))
 }
 
 #[cfg(test)]
