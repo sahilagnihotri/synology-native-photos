@@ -171,9 +171,13 @@ pub struct PhotosCore {
     /// never race. Acquired exactly once per public call.
     trash_lock: tokio::sync::Mutex<()>,
     /// Local row removals for deletes the NAS confirmed while a crawl or
-    /// reconcile held the store. Applied by `return_store`. Lock order:
-    /// `store`, then this.
+    /// reconcile held the store, or whose local removal failed. Applied by
+    /// `apply_pending_local_deletes` from `return_store`, the grid reads and
+    /// `delete_assets`. Lock order: `store`, then this.
     pending_local_deletes: Mutex<Vec<(Space, Vec<i64>)>>,
+    /// Set when the last drain left removals queued; grid reads then skip
+    /// the retry until a hand back or a delete drains again.
+    pending_drain_failed: std::sync::atomic::AtomicBool,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -189,6 +193,7 @@ impl PhotosCore {
             live: Mutex::new(None),
             trash_lock: tokio::sync::Mutex::new(()),
             pending_local_deletes: Mutex::new(Vec::new()),
+            pending_drain_failed: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -413,6 +418,7 @@ impl PhotosCore {
     pub fn asset_count(&self, space: Space) -> Result<u64, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.asset_count(space)
     }
 
@@ -429,6 +435,7 @@ impl PhotosCore {
     ) -> Result<Vec<Asset>, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.fetch_assets(space, offset, limit)
     }
 
@@ -441,6 +448,7 @@ impl PhotosCore {
     pub fn located_assets(&self, space: Space) -> Result<Vec<Asset>, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.located_assets(space)
     }
 
@@ -472,6 +480,7 @@ impl PhotosCore {
     ) -> Result<Vec<Asset>, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.filter_assets(
             space,
             media_kind,
@@ -498,6 +507,7 @@ impl PhotosCore {
     ) -> Result<u64, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.filter_count(space, media_kind, taken_after, taken_before, min_rating)
     }
 
@@ -510,6 +520,7 @@ impl PhotosCore {
     pub fn date_histogram(&self, space: Space) -> Result<Vec<DayCount>, CoreError> {
         let guard = self.store.lock().expect("store mutex poisoned");
         let store = guard.as_ref().ok_or_else(store_busy_err)?;
+        self.apply_pending_local_deletes(store, true);
         store.date_histogram(space)
     }
 
@@ -1062,6 +1073,29 @@ impl PhotosCore {
         ids.dedup();
         let (transport, sid, version, syno_token) =
             self.write_call_context(browse_item_api(space), 7)?;
+        let account = self.live_account();
+        // VC-3: ids still queued for a local removal were already deleted on
+        // the NAS. Never send them again; apply the queue while the store is
+        // here, and stop with no network call when nothing else is left.
+        let already_gone: std::collections::HashSet<i64> = {
+            let guard = self.store.lock().expect("store mutex poisoned");
+            let queued = self
+                .pending_local_deletes
+                .lock()
+                .expect("pending deletes mutex poisoned")
+                .iter()
+                .filter(|(s, _)| *s == space)
+                .flat_map(|(_, queued)| queued.iter().copied())
+                .collect();
+            if let Some(store) = guard.as_ref() {
+                self.apply_pending_local_deletes(store, false);
+            }
+            queued
+        };
+        ids.retain(|id| !already_gone.contains(id));
+        if ids.is_empty() {
+            return Ok(());
+        }
         // With the home recycle bin off, the Foto delete is permanent. Refuse
         // here, not only in the UI, so no caller can lose an original. Read
         // live every call (the user can flip it in DSM). `Unknown` (a
@@ -1087,10 +1121,26 @@ impl PhotosCore {
         // delete already happened, so a local problem must not report the
         // delete as failed (a retry would fail on the server for ids that
         // are gone). If a crawl or reconcile holds the store, or the local
-        // removal itself fails, queue the removal and let `return_store`
-        // apply it when a sync next hands the store back; the next reconcile
-        // drops the rows either way.
+        // removal itself fails, queue the removal; the next grid read,
+        // delete or store hand back that finds the store applies it (VC-3),
+        // and the next reconcile drops the rows either way.
+        //
+        // VC-1: the ids belong to the account this call started with. If a
+        // sign out or a sign in as someone else happened while the NAS call
+        // ran, the index (and the queue) may now be another account's, so
+        // touch neither. Checked under the store guard, which
+        // `bind_index_to_account` holds while it clears the queue and before
+        // it sets the new `Live`, so a removal can never be queued for the
+        // old account after that clear. Lock order: `store`, then `live`.
         let guard = self.store.lock().expect("store mutex poisoned");
+        if account.is_none() || self.live_account() != account {
+            tracing::warn!(
+                "deleted {} item(s) on the NAS, but the account changed during the call; \
+                 the local index is left to the next sync",
+                ids.len()
+            );
+            return Ok(());
+        }
         let removed = match guard.as_ref() {
             Some(store) => match store.delete_assets(space, &ids) {
                 Ok(_) => true,
@@ -1164,6 +1214,7 @@ impl PhotosCore {
         }
         let _lock = self.trash_lock.lock().await;
         let (transport, sid, syno_token) = self.recycle_call_context()?;
+        self.drop_pending_local_deletes();
         let total = recycle_paths.len();
         for (restored, path) in recycle_paths.iter().enumerate() {
             if let Err(e) =
@@ -1593,13 +1644,58 @@ impl PhotosCore {
     /// either way.
     fn return_store(&self, store: Store) {
         let mut guard = self.store.lock().expect("store mutex poisoned");
+        self.apply_pending_local_deletes(&store, false);
+        *guard = Some(store);
+    }
+
+    /// Applies every queued local row removal to `store`; one that fails
+    /// stays queued. The caller holds the `store` guard (lock order: `store`,
+    /// then `pending_local_deletes`), so `return_store`, the grid reads and
+    /// `delete_assets` all drain the queue the moment they find the store
+    /// (VC-3), not only when a sync hands it back.
+    ///
+    /// `from_read` is set by the grid reads: after a drain that left
+    /// something queued (a full disk, a read only database), reads stop
+    /// retrying until a store hand back or a delete tries again, so a
+    /// failing removal is not redone on every scroll.
+    fn apply_pending_local_deletes(&self, store: &Store, from_read: bool) {
+        use std::sync::atomic::Ordering;
         let mut pending = self
             .pending_local_deletes
             .lock()
             .expect("pending deletes mutex poisoned");
+        if pending.is_empty() || (from_read && self.pending_drain_failed.load(Ordering::Relaxed)) {
+            return;
+        }
         pending.retain(|(space, ids)| store.delete_assets(*space, ids).is_err());
-        drop(pending);
-        *guard = Some(store);
+        self.pending_drain_failed
+            .store(!pending.is_empty(), Ordering::Relaxed);
+    }
+
+    /// The `account_identity` of the live session, if any.
+    fn live_account(&self) -> Option<String> {
+        self.live
+            .lock()
+            .expect("live mutex poisoned")
+            .as_ref()
+            .map(|live| live.account.clone())
+    }
+
+    /// Before a restore: apply the queued local removals if the store is
+    /// here, then drop whatever is left. A restored photo may come back
+    /// under an id that is still queued, and a queued id is never sent to
+    /// the NAS again, so a later delete of it would report success without
+    /// deleting anything. Dropped entries only leave rows the next reconcile
+    /// removes.
+    fn drop_pending_local_deletes(&self) {
+        let guard = self.store.lock().expect("store mutex poisoned");
+        if let Some(store) = guard.as_ref() {
+            self.apply_pending_local_deletes(store, false);
+        }
+        self.pending_local_deletes
+            .lock()
+            .expect("pending deletes mutex poisoned")
+            .clear();
     }
 
     /// Runs `work` (the sync-engine crawl or reconcile call) against an
@@ -4026,6 +4122,309 @@ mod core_tests {
             vec![2],
             "the queued removal is applied on the next hand back"
         );
+    }
+
+    /// VC-3: a removal queued while the store was present (the local delete
+    /// failed once) is applied by the next read that finds the store, not
+    /// only when a sync hands the store back, so the photo leaves the grid.
+    #[tokio::test]
+    async fn a_grid_read_applies_a_queued_local_removal() {
+        let core = core_at("vc3-read-drains");
+        seed_asset(&core, Space::Personal, 1);
+        seed_asset(&core, Space::Personal, 2);
+        core.pending_local_deletes
+            .lock()
+            .unwrap()
+            .push((Space::Personal, vec![1]));
+
+        let ids: Vec<i64> = core
+            .fetch_assets(Space::Personal, 0, 10)
+            .unwrap()
+            .iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, vec![2], "the queued id must not be shown");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+        assert!(core.pending_local_deletes.lock().unwrap().is_empty());
+    }
+
+    /// VC-3: an id whose NAS delete already succeeded (it sits in the queue)
+    /// is not sent to the NAS again. A delete of only queued ids makes no
+    /// network call and drops the local row.
+    #[tokio::test]
+    async fn deleting_an_already_deleted_id_does_not_call_the_nas_again() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let core = logged_in_core("vc3-no-second-delete", &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        seed_asset(&core, Space::Personal, 2);
+        // Created after login so the login mock above is not counted here.
+        let any_call = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Any)
+            .expect(0)
+            .create_async()
+            .await;
+        let any_get = server
+            .mock("GET", mockito::Matcher::Any)
+            .match_query(mockito::Matcher::Any)
+            .expect(0)
+            .create_async()
+            .await;
+        core.pending_local_deletes
+            .lock()
+            .unwrap()
+            .push((Space::Personal, vec![1]));
+
+        core.delete_assets(Space::Personal, vec![1])
+            .await
+            .expect("an id already gone from the NAS is a successful delete");
+        any_call.assert_async().await;
+        any_get.assert_async().await;
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+        assert!(core.pending_local_deletes.lock().unwrap().is_empty());
+    }
+
+    /// VC-3, mixed: only the ids not already deleted reach the NAS.
+    #[tokio::test]
+    async fn a_delete_sends_only_the_ids_not_already_deleted() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let core = logged_in_core("vc3-mixed-delete", &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        seed_asset(&core, Space::Personal, 2);
+        seed_asset(&core, Space::Personal, 3);
+        let only_two = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("method".into(), "delete".into()),
+                mockito::Matcher::UrlEncoded("id".into(), "[2]".into()),
+            ]))
+            .with_status(200)
+            .with_body(r#"{"success":true}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        core.pending_local_deletes
+            .lock()
+            .unwrap()
+            .push((Space::Personal, vec![1]));
+
+        core.delete_assets(Space::Personal, vec![1, 2])
+            .await
+            .expect("delete ok");
+        only_two.assert_async().await;
+        let ids: Vec<i64> = core
+            .fetch_assets(Space::Personal, 0, 10)
+            .unwrap()
+            .iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, vec![3]);
+    }
+
+    /// How the account changes while a delete's NAS call is in flight.
+    #[derive(Clone, Copy, Debug)]
+    enum SwitchDuringDelete {
+        /// Signed out (no `Live`).
+        SignedOut,
+        /// Signed in again as another account.
+        OtherAccount,
+    }
+
+    /// Runs `delete_assets([1])` on a logged in core whose delete mock
+    /// changes the live account while it answers, the way a sign out (and a
+    /// sign in as someone else) can land during the call. `busy` takes the
+    /// store away first, as a crawl would.
+    async fn delete_with_account_switch(
+        label: &str,
+        switch: SwitchDuringDelete,
+        busy: bool,
+    ) -> (Arc<PhotosCore>, Option<Store>, Result<(), CoreError>) {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let core = logged_in_core(label, &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        seed_asset(&core, Space::Personal, 2);
+        let in_call = Arc::clone(&core);
+        let delete = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=delete".into()))
+            .with_status(200)
+            .with_chunked_body(move |w| {
+                let mut live = in_call.live.lock().unwrap();
+                match switch {
+                    SwitchDuringDelete::SignedOut => *live = None,
+                    SwitchDuringDelete::OtherAccount => {
+                        live.as_mut().expect("still live").account = "someone-else".into()
+                    }
+                }
+                w.write_all(br#"{"success":true}"#)
+            })
+            .expect(1)
+            .create_async()
+            .await;
+        let taken = if busy {
+            core.store.lock().unwrap().take()
+        } else {
+            None
+        };
+        let result = core.delete_assets(Space::Personal, vec![1]).await;
+        delete.assert_async().await;
+        (core, taken, result)
+    }
+
+    /// VC-1: a delete whose NAS call finishes after the account changed
+    /// touches neither the index nor the queue, which may now be another
+    /// account's. With the store present the old code removed row 1 of
+    /// whatever index was bound.
+    #[tokio::test]
+    async fn a_delete_finishing_after_an_account_switch_leaves_the_index_alone() {
+        for switch in [
+            SwitchDuringDelete::SignedOut,
+            SwitchDuringDelete::OtherAccount,
+        ] {
+            let (core, _, result) =
+                delete_with_account_switch(&format!("vc1-index-{switch:?}"), switch, false).await;
+            result.expect("the NAS delete succeeded");
+            let mut ids: Vec<i64> = core
+                .fetch_assets(Space::Personal, 0, 10)
+                .unwrap()
+                .iter()
+                .map(|a| a.id)
+                .collect();
+            ids.sort_unstable();
+            assert_eq!(ids, vec![1, 2], "{switch:?}: no row may be removed");
+            assert!(core.pending_local_deletes.lock().unwrap().is_empty());
+        }
+    }
+
+    /// VC-1, store busy: the old account's removal must not be queued after
+    /// the switch, or the new account's delete of the same id would skip the
+    /// NAS (VC-3) and report a delete that never happened.
+    #[tokio::test]
+    async fn a_delete_finishing_after_an_account_switch_queues_nothing() {
+        for switch in [
+            SwitchDuringDelete::SignedOut,
+            SwitchDuringDelete::OtherAccount,
+        ] {
+            let (core, taken, result) =
+                delete_with_account_switch(&format!("vc1-queue-{switch:?}"), switch, true).await;
+            result.expect("the NAS delete succeeded");
+            assert!(
+                core.pending_local_deletes.lock().unwrap().is_empty(),
+                "{switch:?}: nothing may be queued for the old account"
+            );
+            core.return_store(taken.expect("store was taken"));
+        }
+    }
+
+    /// A restore drops the queue (after applying what it can): a restored
+    /// photo could come back under a queued id, and a queued id is never
+    /// sent to the NAS again. Dropped before any network call, so the
+    /// restore's own result (no File Station mock here) does not matter.
+    #[tokio::test]
+    async fn a_restore_drops_the_queued_local_removals() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let core = logged_in_core("vc3-restore-drops", &server).await;
+        let taken = core.store.lock().unwrap().take();
+        core.pending_local_deletes
+            .lock()
+            .unwrap()
+            .push((Space::Personal, vec![7]));
+        let _ = core
+            .restore_recently_deleted(vec!["/home/#recycle/Photos/a.jpg".into()])
+            .await;
+        assert!(core.pending_local_deletes.lock().unwrap().is_empty());
+        core.return_store(taken.expect("store was taken"));
+    }
+
+    /// After a drain that failed, grid reads stop retrying it (a failing
+    /// removal is not redone on every scroll); a hand back still applies it.
+    #[tokio::test]
+    async fn a_failed_drain_is_not_retried_by_every_read() {
+        let label = "vc3-read-backoff";
+        let core = core_at(label);
+        seed_asset(&core, Space::Personal, 1);
+        seed_asset(&core, Space::Personal, 2);
+        let db = std::env::temp_dir()
+            .join(format!("photoscore-{}-{}", label, std::process::id()))
+            .join("db")
+            .join("photos.sqlite");
+        // Only this test's own database file under the temp dir is touched.
+        let reopen_with = |sql: &str| {
+            drop(core.store.lock().unwrap().take());
+            let cli = if std::path::Path::new("/usr/bin/sqlite3").exists() {
+                "/usr/bin/sqlite3"
+            } else {
+                "sqlite3"
+            };
+            let out = std::process::Command::new(cli)
+                .arg(&db)
+                .arg(sql)
+                .output()
+                .expect("the sqlite3 command line tool runs");
+            assert!(out.status.success(), "{out:?}");
+            Store::open_at(&db).expect("reopens")
+        };
+        let failing = reopen_with(
+            "CREATE TRIGGER no_delete BEFORE DELETE ON assets \
+             BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END;",
+        );
+        *core.store.lock().unwrap() = Some(failing);
+        core.pending_local_deletes
+            .lock()
+            .unwrap()
+            .push((Space::Personal, vec![1]));
+
+        assert_eq!(
+            core.asset_count(Space::Personal).unwrap(),
+            2,
+            "the drain fails"
+        );
+        // Healed behind the reads' back: a read must not retry now.
+        let healthy = reopen_with("DROP TRIGGER no_delete;");
+        *core.store.lock().unwrap() = Some(healthy);
+        assert_eq!(
+            core.asset_count(Space::Personal).unwrap(),
+            2,
+            "no retry on a read"
+        );
+        assert_eq!(core.pending_local_deletes.lock().unwrap().len(), 1);
+
+        let store = core.store.lock().unwrap().take().unwrap();
+        core.return_store(store);
+        assert_eq!(
+            core.asset_count(Space::Personal).unwrap(),
+            1,
+            "a hand back retries"
+        );
+        assert!(core.pending_local_deletes.lock().unwrap().is_empty());
     }
 
     /// A delete while a crawl holds the store: the NAS delete has already
