@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (albums and favorites can be changed in the Windows and Linux apps; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
+Last Updated: 2027-01-01 (albums and favorites can be changed in the Windows and Linux apps; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Linux app 1.0.0
 

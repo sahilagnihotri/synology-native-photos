@@ -2,6 +2,47 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31 to 2027-01-01: albums, favorites, Fedora package, core
+
+- Albums and favorites in the Windows and Linux apps: make and delete albums, add
+  and remove photos, mark favorites. Core and bindings `6c123bf`, Windows
+  `7fdd396`, `6fb04e3`, `1e64594`, Linux `cc1ec6b`, `066ba4d`. Closes the
+  `set_favorite` part of NAS-W2.
+- Core (`d939b6c`): R2-7 reading works while a sync runs, AV-4 a busy sync no
+  longer costs a sign in code, R2-9 (core part) downloads go straight to disk,
+  CORE-1, CORE-2, MAC-2 and the comment part of REV-F6.
+- `a8f4f27`: five defects that a review found in those: slow downloads and
+  uploads ran into a time limit, an error page could be saved as a photo, and
+  others. Also removes `.tmp-*` files of a crash (part of VC-5a).
+- LNX-2 (rpm), LNX-7 (icon, man page): `a7b0e18`, `18b6314`, `d6878f5`, `fc1fa8e`.
+- WIN-12 `d723218`, `75538a2` and LNX-5 (test on X11) `9cfaea6`. Found by that
+  test: Shift+F10 opened no menu on Linux (`bf9aed0`).
+- A second review, of the album and favorite screens, found eight defects:
+  - Linux: a new album name, Tab and Enter put the photos into another album
+    (`98abc9b`)
+  - Ctrl+A in albums, Favorites and searches took only what was loaded
+    (`b3e1ce6`, `037cee2`, `bc310b8`, Shift+End on Windows `2435b18`)
+  - a change that hangs blocked the next user, no sign that a change runs, old
+    lists after a change, a sync not shown, a message on the sign in page
+    (`b3e1ce6`, `3488630`, `152831f`), the same for undo (`2435b18`)
+  - an earlier step of the viewer could overtake a later one (`b3e1ce6`)
+- Races in the Linux tests: `0e16dd3`, `4032c4f`, `d235408`.
+- Every fix has a test that was seen failing without it. The fix for the last race
+  (`d235408`) is the exception: one run failed before it, one passed after.
+- Gates on `2435b18` with `d235408`, nothing failed or skipped except one core
+  test that needs a real NAS: core 530 passed; Windows app 186 in Debug and in
+  Release, UI test 296 checks, installer test; Linux shared 170 and pieces 58,
+  both in Debug and in Release, screens 79, real window 28 checks; package test
+  27 checks each on Ubuntu 22.04 and 24.04, Debian 12 and 13, 29 each on Fedora
+  44 and 45, lint 3. No known holes in the libraries apart from WIN-14.
+- SHA-256, replaces the ones below:
+  - `MySynologyPhotos-Setup-1.0.0.exe`
+    `C08168ECA74824E8E945DFE9157E4B12B77F6FEBF286D299A295C8BD24E0D8C1`
+  - `mysynologyphotos_1.0.0_amd64.deb`
+    `f2d33194735cc0efb5f190f71bfa215d892544187bd0a6c1d2e0ca5d6624aa97`
+  - `mysynologyphotos-1.0.0-1.x86_64.rpm`
+    `24282fffb1c80db3b56f65ce2346ecdee3a7093f1a298d3f7295d5d09b207b82`
+
 ## Session 2026-12-31: Linux app and developer guide
 
 - LNX-1: the Linux app (Avalonia) with a `.deb` for Ubuntu 22.04 and later and
