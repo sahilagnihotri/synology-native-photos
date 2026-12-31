@@ -5,8 +5,8 @@
 //! makes it vanish from Synology Photos everywhere (web app, phone) and moves
 //! the physical original into the home recycle bin at the MIRRORED path
 //! (VERIFIED against the real NAS 2026-07-25): deleting
-//! `/home/Photos/iPhone/2016/09/IMG_0924.JPG` lands it at
-//! `/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG`. The Photos index knows
+//! `/home/Photos/Trip/2020/05/IMG_0001.JPG` lands it at
+//! `/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG`. The Photos index knows
 //! nothing about that recycle bin, so this module browses/restores/empties it
 //! with DSM File Station instead, keyed on filesystem paths rather than Photos
 //! item ids. This is the "Recently Deleted" safety net (recoverable for the
@@ -394,8 +394,8 @@ fn keep_newest(items: &mut Vec<RecycleItem>) {
 /// Derive the ORIGINAL parent folder a recycled file should be restored into,
 /// by removing the first `/#recycle/` segment from its recycle path and then
 /// stripping the filename. Example:
-/// `/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG`
-/// -> `/home/Photos/iPhone/2016/09`.
+/// `/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG`
+/// -> `/home/Photos/Trip/2020/05`.
 ///
 /// Fails closed with `UnexpectedResponse` if the path carries no `#recycle`
 /// segment (so it cannot be a recycle path) or has no parent directory at all,
@@ -990,8 +990,8 @@ mod tests {
     #[test]
     fn original_parent_strips_recycle_and_filename() {
         assert_eq!(
-            original_parent_folder("/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG").unwrap(),
-            "/home/Photos/iPhone/2016/09"
+            original_parent_folder("/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG").unwrap(),
+            "/home/Photos/Trip/2020/05"
         );
     }
 
@@ -1018,7 +1018,7 @@ mod tests {
     fn ensure_recycle_photos_path_accepts_files_inside_the_recycle_photos_tree() {
         for ok in [
             "/home/#recycle/Photos/a.jpg",
-            "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG",
+            "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG",
             "/home/#recycle/Photos/dir.with.dots/..hidden.jpg",
         ] {
             assert!(ensure_recycle_photos_path(ok).is_ok(), "{ok}");
@@ -1062,13 +1062,13 @@ mod tests {
     fn decode_fs_entry_reads_file_facts() {
         let value = serde_json::json!({
             "isdir": false,
-            "name": "IMG_0924.JPG",
-            "path": "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG",
+            "name": "IMG_0001.JPG",
+            "path": "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG",
             "additional": { "size": 2500000, "time": { "mtime": 1600000000 } }
         });
         let entry = decode_fs_entry(&value).expect("valid file decodes");
         assert!(!entry.is_dir);
-        assert_eq!(entry.name, "IMG_0924.JPG");
+        assert_eq!(entry.name, "IMG_0001.JPG");
         assert_eq!(entry.size, 2_500_000);
         assert_eq!(entry.mtime, 1_600_000_000);
     }

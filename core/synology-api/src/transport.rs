@@ -387,7 +387,7 @@ fn sha256_hex(der: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Best-effort human-readable subject (e.g. `CN=agnihotri.synology.me`) for
+/// Best-effort human-readable subject (e.g. `CN=nas.example.com`) for
 /// display alongside the fingerprint. Never fails the TOFU flow: if the
 /// certificate cannot be parsed for some reason, a placeholder string is
 /// returned instead of an error, because the fingerprint alone is still a

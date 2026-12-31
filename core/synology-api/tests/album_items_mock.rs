@@ -17,11 +17,11 @@ fn transport_for(server: &mockito::ServerGuard) -> Transport {
 // space). The probed account has no albums, and `album_id` only narrows the
 // same API, so an album page carries the same element shape.
 const REAL_SHAPE_PAGE: &str = r#"{"success":true,"data":{"list":[
- {"id":73609,"filename":"IMG_7521.HEIC","filesize":1960491,"time":1784754229,
-  "indexed_time":1788724426229,"owner_user_id":1,"folder_id":385,"type":"photo",
+ {"id":1001,"filename":"IMG_0001.HEIC","filesize":2000000,"time":1700000000,
+  "indexed_time":1700000100000,"owner_user_id":1,"folder_id":12,"type":"photo",
   "additional":{"resolution":{"width":3024,"height":3024},
    "thumbnail":{"m":"ready","xl":"ready","preview":"broken","sm":"ready",
-                "cache_key":"55932_1788825603","unit_id":55932},
+                "cache_key":"5001_1700000200","unit_id":5001},
    "orientation":1,"orientation_original":1}}
 ]}}"#;
 
@@ -50,10 +50,10 @@ async fn list_album_items_sends_album_id_paging_and_token() {
     m.assert_async().await;
     assert_eq!(assets.len(), 1);
     let a = &assets[0];
-    assert_eq!(a.id, 73609);
-    assert_eq!(a.unit_id, 55932);
-    assert_eq!(a.cache_key, "55932_1788825603");
-    assert_eq!(a.filename, "IMG_7521.HEIC");
+    assert_eq!(a.id, 1001);
+    assert_eq!(a.unit_id, 5001);
+    assert_eq!(a.cache_key, "5001_1700000200");
+    assert_eq!(a.filename, "IMG_0001.HEIC");
     assert_eq!(a.media_kind, MediaKind::Photo);
     assert_eq!(a.width, Some(3024));
     assert_eq!(a.space, Space::Personal);

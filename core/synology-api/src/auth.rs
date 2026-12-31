@@ -71,7 +71,10 @@ const AUTH_VERSION: &str = "3";
 /// Device name sent alongside `enable_device_token=yes`. DSM's device list
 /// (Control Panel > Account > ...) shows this to the user, so it should be
 /// stable and recognizable rather than a random string.
+#[cfg(not(windows))]
 const DEVICE_NAME: &str = "synology-native-photos-mac";
+#[cfg(windows)]
+const DEVICE_NAME: &str = "synology-native-photos-windows";
 
 #[derive(Deserialize)]
 struct LoginData {

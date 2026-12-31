@@ -663,8 +663,14 @@ impl PhotosCore {
             DiscoveryCollection::Album { id } => CollectionFilter::Album(id),
             DiscoveryCollection::Subject { id } => CollectionFilter::Subject(id),
         };
+        let api = "SYNO.Foto.Browse.Item";
         let (transport, sid, version, syno_token) =
-            self.write_call_context("SYNO.Foto.Browse.Item", filter.desired_version())?;
+            self.write_call_context(api, filter.desired_version())?;
+        // An older version does not know this filter, so say what is missing
+        // instead of sending a request that can only fail or list too much.
+        if version < filter.desired_version() {
+            return Err(CoreError::CapabilityUnavailable { api: api.into() });
+        }
         synology_api::list_items_filtered(
             &transport,
             &sid,
@@ -3848,6 +3854,54 @@ mod core_tests {
         }
     }
 
+    /// An older Synology Photos does not know these filters: the caller gets
+    /// the reason, and no request that means something else is sent.
+    #[tokio::test]
+    async fn fetch_assets_for_refuses_a_filter_the_nas_is_too_old_for() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let list = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::Any)
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"list":[]}}"#)
+            .expect(3)
+            .create_async()
+            .await;
+        let core = logged_in_core("fetch-assets-for-old-nas", &server).await;
+        let subject = || DiscoveryCollection::Subject { id: 31 };
+        for (max_version, collection, supported) in [
+            (6, DiscoveryCollection::Favorites, false),
+            (7, DiscoveryCollection::Favorites, true),
+            (3, subject(), false),
+            (4, subject(), true),
+            (3, DiscoveryCollection::Person { id: 1 }, true),
+        ] {
+            core.live.lock().unwrap().as_mut().unwrap().capabilities = vec![ApiCapability {
+                name: "SYNO.Foto.Browse.Item".into(),
+                path: "entry.cgi".into(),
+                min_version: 1,
+                max_version,
+            }];
+            let result = core.fetch_assets_for(collection, 0, 50).await;
+            if supported {
+                assert!(result.is_ok(), "max {max_version}: {result:?}");
+            } else {
+                assert!(
+                    matches!(&result, Err(CoreError::CapabilityUnavailable { api }) if api == "SYNO.Foto.Browse.Item"),
+                    "max {max_version}: {result:?}"
+                );
+            }
+        }
+        list.assert_async().await;
+    }
+
     #[tokio::test]
     async fn search_assets_sends_list_item_method_and_keyword_param() {
         let mut server = mockito::Server::new_async().await;
@@ -5302,8 +5356,8 @@ mod core_tests {
             .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
             .create_async()
             .await;
-        let _dest = mock_empty_fs_folder(&mut server, "/home/Photos/iPhone/2016/09").await;
-        let _src = mock_empty_fs_folder(&mut server, "/home/#recycle/Photos/iPhone/2016/09").await;
+        let _dest = mock_empty_fs_folder(&mut server, "/home/Photos/Trip/2020/05").await;
+        let _src = mock_empty_fs_folder(&mut server, "/home/#recycle/Photos/Trip/2020/05").await;
         let _move = server
             .mock("POST", "/webapi/entry.cgi")
             .match_body(mockito::Matcher::AllOf(vec![
@@ -5311,7 +5365,7 @@ mod core_tests {
                 mockito::Matcher::UrlEncoded("method".into(), "start".into()),
                 mockito::Matcher::UrlEncoded(
                     "dest_folder_path".into(),
-                    "/home/Photos/iPhone/2016/09".into(),
+                    "/home/Photos/Trip/2020/05".into(),
                 ),
             ]))
             .with_status(200)
@@ -5335,7 +5389,7 @@ mod core_tests {
 
         let core = logged_in_core("restore-recycle", &server).await;
         core.restore_recently_deleted(vec![
-            "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG".into()
+            "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG".into()
         ])
         .await
         .expect("restore ok");
@@ -5581,7 +5635,7 @@ mod core_tests {
         let err = core
             .empty_recently_deleted(vec![
                 "/home/#recycle/Photos/a.jpg".into(),
-                "/home/Photos/iPhone/IMG_0924.JPG".into(),
+                "/home/Photos/iPhone/IMG_0001.JPG".into(),
             ])
             .await
             .unwrap_err();

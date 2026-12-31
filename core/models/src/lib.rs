@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn media_kind_from_filename_classifies_videos_case_insensitively() {
-        assert_eq!(media_kind_from_filename("IMG_0924.MOV"), MediaKind::Video);
+        assert_eq!(media_kind_from_filename("IMG_0001.MOV"), MediaKind::Video);
         assert_eq!(media_kind_from_filename("clip.mov"), MediaKind::Video);
         assert_eq!(media_kind_from_filename("clip.mp4"), MediaKind::Video);
         assert_eq!(media_kind_from_filename("clip.M4V"), MediaKind::Video);
@@ -851,7 +851,7 @@ mod tests {
 
     #[test]
     fn media_kind_from_filename_defaults_everything_else_to_photo() {
-        assert_eq!(media_kind_from_filename("IMG_0924.JPG"), MediaKind::Photo);
+        assert_eq!(media_kind_from_filename("IMG_0001.JPG"), MediaKind::Photo);
         assert_eq!(media_kind_from_filename("photo.heic"), MediaKind::Photo);
         assert_eq!(media_kind_from_filename("scan.png"), MediaKind::Photo);
         // No extension at all still degrades to Photo rather than Unknown.
@@ -862,13 +862,13 @@ mod tests {
     #[test]
     fn recycle_item_holds_all_fields() {
         let item = RecycleItem {
-            recycle_path: "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG".to_string(),
-            filename: "IMG_0924.JPG".to_string(),
+            recycle_path: "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG".to_string(),
+            filename: "IMG_0001.JPG".to_string(),
             deleted_at: 1_600_000_000,
             file_size: 2_500_000,
-            media_kind: media_kind_from_filename("IMG_0924.JPG"),
+            media_kind: media_kind_from_filename("IMG_0001.JPG"),
         };
-        assert_eq!(item.filename, "IMG_0924.JPG");
+        assert_eq!(item.filename, "IMG_0001.JPG");
         assert_eq!(item.deleted_at, 1_600_000_000);
         assert_eq!(item.file_size, 2_500_000);
         assert_eq!(item.media_kind, MediaKind::Photo);

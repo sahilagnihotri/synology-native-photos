@@ -331,8 +331,8 @@ async fn restore_recycle_item_moves_file_to_its_original_parent() {
     let mut server = mockito::Server::new_async().await;
     // Destination has no clash; after the move the recycle folder no longer
     // holds the file, which is what confirms the background task finished.
-    let _dest = mock_folder_files(&mut server, "/home/Photos/iPhone/2016/09", &["OTHER.JPG"]).await;
-    let _src = mock_folder_files(&mut server, "/home/#recycle/Photos/iPhone/2016/09", &[]).await;
+    let _dest = mock_folder_files(&mut server, "/home/Photos/Trip/2020/05", &["OTHER.JPG"]).await;
+    let _src = mock_folder_files(&mut server, "/home/#recycle/Photos/Trip/2020/05", &[]).await;
     let _move = server
         .mock("POST", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", "TOK")
@@ -343,14 +343,14 @@ async fn restore_recycle_item_moves_file_to_its_original_parent() {
             // Derived destination: the mirrored original parent directory.
             Matcher::UrlEncoded(
                 "dest_folder_path".into(),
-                "/home/Photos/iPhone/2016/09".into(),
+                "/home/Photos/Trip/2020/05".into(),
             ),
             Matcher::UrlEncoded("overwrite".into(), "false".into()),
             // Must be a MOVE, not a copy, so the file leaves #recycle.
             Matcher::UrlEncoded("remove_src".into(), "true".into()),
             Matcher::UrlEncoded(
                 "path".into(),
-                r#"["/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG"]"#.into(),
+                r#"["/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG"]"#.into(),
             ),
         ]))
         .with_status(200)
@@ -365,7 +365,7 @@ async fn restore_recycle_item_moves_file_to_its_original_parent() {
         &t,
         "SID",
         Some("TOK"),
-        "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG",
+        "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG",
     )
     .await
     .expect("restore ok");
@@ -598,8 +598,8 @@ async fn delete_recycle_item_refuses_paths_outside_the_recycle_bin_without_any_n
         .await;
     let t = transport_for(&server);
     for bad in [
-        "/home/Photos/iPhone/2016/09/IMG_0924.JPG",
-        "/home/#recycle/Photos/../../Photos/IMG_0924.JPG",
+        "/home/Photos/Trip/2020/05/IMG_0001.JPG",
+        "/home/#recycle/Photos/../../Photos/IMG_0001.JPG",
         "/home/#recycle/Photos",
         "/home/#recycle/Photos/",
         "/home/#recycle/other/a.jpg",

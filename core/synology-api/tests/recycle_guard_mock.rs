@@ -76,7 +76,7 @@ fn guard_refuses_ambiguous_paths() {
 fn guard_still_accepts_ordinary_media_files() {
     for ok in [
         "/home/#recycle/Photos/a.jpg",
-        "/home/#recycle/Photos/iPhone/2016/09/IMG_0924.JPG",
+        "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG",
         "/home/#recycle/Photos/dir.with.dots/..hidden.jpg",
         "/home/#recycle/Photos/\u{c5}lesund/IMG 1.HEIC",
         "/home/#recycle/Photos/clip.mov",
