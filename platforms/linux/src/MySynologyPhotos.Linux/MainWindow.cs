@@ -53,6 +53,7 @@ public sealed class MainWindow : Window
         _actions = new PhotoActions(this, services);
         _library = new LibraryPage(services, _source, _actions);
         _library.Opened += OpenViewer;
+        _library.Outdated += () => { if (IsIdle) Reload(); else _reloadWaiting = true; };
         _library.Selection.Changed += () => { if (_reloadWaiting && IsIdle) Reload(); };
         _signIn.Children.Add(new SignInPage(services.SignIn));
 
@@ -80,7 +81,7 @@ public sealed class MainWindow : Window
         Closing += OnClosing;
         _timer.Tick += (_, _) => AutoSync(SyncModel.AutomaticInterval);
         _searchTimer.Tick += (_, _) => { if (!_overlay.IsVisible && !_actions.IsBusy) Search(_search.Text ?? ""); };
-        _toastTimer.Tick += (_, _) => { _toast.IsVisible = false; _toastTimer.Stop(); };
+        _toastTimer.Tick += (_, _) => OnToastEnded();
         Activated += (_, _) => AutoSync(SyncModel.MinimumInterval);
         WatchHeldKeys();
         KeyDown += OnMenuKeys;
@@ -130,6 +131,7 @@ public sealed class MainWindow : Window
     // Questions. They are part of the window, so they work the same on every desktop.
 
     private TaskCompletionSource<bool?>? _answer;
+    public bool IsAsking => _answer is not null;
 
     /// <summary>
     /// True when the user chose the action, false when not. Null when it could not be
@@ -238,7 +240,7 @@ public sealed class MainWindow : Window
         _gone.Clear();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
-        _toast.IsVisible = false;
+        (_toast.IsVisible, _running) = (false, null);
         _nav.SelectedItem = null;
         _page.Children.Clear();
         _current = "";
@@ -412,7 +414,7 @@ public sealed class MainWindow : Window
     {
         if (_services.SignIn.Stage != SignInStage.SignedIn || _overlay.IsVisible || _question.IsVisible || e.Source is TextBox || !e.Has(KeyModifiers.Control)) return;
         e.Handled = true;
-        if (e.Key == Key.Z && _actions.CanUndo) _actions.Undo();
+        if (e.Key == Key.Z) _actions.Undo();
         else if (e.Key == Key.B) ToggleNavigation();
         else if (e.Key == Key.F) _search.Focus(NavigationMethod.Tab);
         else if (e.IsPlus() && _library.IsLoaded) _library.ZoomBy(PhotoGrid.ZoomStep);
@@ -426,7 +428,8 @@ public sealed class MainWindow : Window
     {
         var generation = _source.Generation;
         if (_source[index] is null) await _source.EnsureAsync(index, index);
-        if (generation != _source.Generation || _source[index] is null || _overlay.IsVisible || _actions.IsBusy) return;
+        if (generation != _source.Generation || _source[index] is null || _overlay.IsVisible) return;
+        if (_actions.IsBusy) { _actions.TellBusy(); return; }
         _overlay.Children.Add(new ViewerPage(_services, _source, _actions, index, last =>
         {
             CloseViewer();
@@ -451,6 +454,24 @@ public sealed class MainWindow : Window
     public void ShowProgress(string message, Severity severity = Severity.Info)
     {
         if (!_toast.IsVisible || (!_toast.HasAction && _toast.Severity != Severity.Error)) ShowToast(message, severity);
+    }
+
+    private string? _running;
+
+    /// <summary>For a change that is going on: it stays until <c>null</c> says that it is over, and comes back after another message.</summary>
+    public void ShowRunning(string? text)
+    {
+        if (text is null && _toast.IsVisible && _toast.Message == _running) _toast.IsVisible = false;
+        _running = text;
+        if (text is not null) ShowToast(text);
+    }
+
+    /// <summary>A test calls it, to not wait for the timer.</summary>
+    internal void OnToastEnded()
+    {
+        _toastTimer.Stop();
+        if (!_toast.IsVisible) return; // the user closed it
+        if (_running is not null) ShowToast(_running); else _toast.IsVisible = false;
     }
 
     public void ShowToast(string message, Severity severity = Severity.Info, string? action = null, Action? run = null)

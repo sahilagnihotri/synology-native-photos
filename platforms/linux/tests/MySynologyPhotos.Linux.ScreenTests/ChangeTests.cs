@@ -1,0 +1,375 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using MySynologyPhotos.Desktop;
+
+namespace MySynologyPhotos.ScreenTests;
+
+/// <summary>What the user sees and can do while a change to albums, Favorites or photos takes long.</summary>
+public partial class AlbumScreens
+{
+    private const string Ignored = "Another change is still running, so nothing was done. Try again when it has ended.";
+
+    /// <summary>Calls to the made up NAS that wait until the test lets them go.</summary>
+    private sealed class Gates
+    {
+        private readonly Dictionary<string, TaskCompletionSource> _held = [];
+        private readonly HashSet<string> _waiting = [];
+        public void Hold(string call) { lock (_held) { _held[call] = new(TaskCreationOptions.RunContinuationsAsynchronously); _waiting.Remove(call); } }
+        /// <summary>Later calls of this kind do not wait. The one that waits goes on when the result is completed.</summary>
+        public TaskCompletionSource Forget(string call) { lock (_held) { _held.Remove(call, out var gate); return gate!; } }
+        public void Release(string call) => Forget(call).SetResult();
+        public bool IsWaiting(string call) { lock (_held) return _waiting.Contains(call); }
+        public Task Before(string call) { lock (_held) { if (!_held.TryGetValue(call, out var gate)) return Task.CompletedTask; _waiting.Add(call); return gate.Task; } }
+    }
+
+    private static Task RunHeld(Func<Screen, Gates, Task> test) { var gates = new Gates(); return RunOn(gates.Before, s => test(s, gates)); }
+
+    private static string? Toast(Screen s) => (s.Now("Toast") as NoticeBar)?.Message;
+    private static Task Toast(Screen s, string? text) => s.Until(() => Toast(s) == text, $"the message {text ?? "gone"}");
+
+    private static async Task Favorite(Screen s, int photo)
+    {
+        s.Click(s.Photos[photo]);
+        await s.Click("More");
+        await s.Menu("Add to Favorites");
+    }
+
+    private static async Task SignInAgain(Screen s)
+    {
+        s.Services.SignIn.SessionLost();
+        await s.Text("Sign in to your NAS");
+        await s.Enter("Password", "secret");
+        s.Press(Key.Enter);
+        await s.Text("20,000 items");
+        await s.Until(() => s.Photos.Length > 10 && !s.Services.Sync.IsRunning, "photos");
+        s.Frame();
+    }
+
+    [Fact]
+    public Task A_change_that_hangs_does_not_hold_up_the_next_user() => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("SetFavorite");
+        await Favorite(s, 1);
+        await s.Until(() => gates.IsWaiting("SetFavorite"), "the change of the first user");
+        await SignInAgain(s);
+        Assert.Null(Toast(s));
+        s.Window.ShowToast("Something else");
+        s.Window.OnToastEnded();
+        Assert.Null(Toast(s)); // nothing of the first user comes back
+        var first = gates.Forget("SetFavorite");
+        await Favorite(s, 2);
+        await Toast(s, "1 item added to Favorites");
+
+        // The late end of the first one ends neither the turn nor the message of a later one.
+        gates.Hold("SetFavorite");
+        await Favorite(s, 3);
+        await s.Until(() => gates.IsWaiting("SetFavorite"), "the change of the next user");
+        first.SetResult();
+        await Task.Delay(200);
+        Assert.Equal("Adding...", Toast(s));
+        await Favorite(s, 4);
+        await Toast(s, Ignored);
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+    });
+
+    [Fact]
+    public Task A_delete_that_hangs_does_not_hold_up_the_next_user() => RunHeld(async (s, gates) =>
+    {
+        async Task Delete()
+        {
+            s.Click(s.Photos[0]);
+            s.Press(Key.Delete);
+            await s.Click("Dialog.Action");
+        }
+        gates.Hold("DeleteAssets");
+        await Delete();
+        await s.Until(() => gates.IsWaiting("DeleteAssets"), "the delete of the first user");
+        await SignInAgain(s);
+        var first = gates.Forget("DeleteAssets");
+        await Delete();
+        await Toast(s, "1 item deleted");
+        s.Window.OnToastEnded();
+        first.SetResult();
+        await Task.Delay(200);
+        Assert.Null(Toast(s));
+    });
+
+    [Theory]
+    [InlineData("SetFavorite", "Adding...", "1 item added to Favorites")]
+    [InlineData("SetFavorite", "Removing...", "1 item removed from Favorites")]
+    [InlineData("AddToAlbum", "Adding...", "1 item added to \"Album 1\"")]
+    [InlineData("RemoveFromAlbum", "Removing...", "1 item removed from the album, and still in your library")]
+    [InlineData("CreateAlbum", "Creating the album...", "Album \"Trip\" created")]
+    [InlineData("DeleteAlbum", "Deleting the album...", "Album \"Album 4\" deleted. Its photos are still in your library.")]
+    [InlineData("DeleteAssets", "Deleting...", "1 item deleted")]
+    public Task A_change_shows_that_it_runs_until_it_ends(string call, string running, string done) => RunHeld(async (s, gates) =>
+    {
+        gates.Hold(call);
+        switch (call, running)
+        {
+            case ("SetFavorite", "Adding..."): await Favorite(s, 1); break;
+            case ("SetFavorite", _):
+                await s.Click("Nav.Favorites");
+                await s.Until(() => s.Photos.Length > 2, "favorites");
+                s.Click(s.Photos[0]);
+                await s.Click("More");
+                await s.Menu("Remove from Favorites");
+                break;
+            case ("AddToAlbum", _):
+                s.Click(s.Photos[0]);
+                await s.Click("More");
+                await s.Menu("Add to album...");
+                await s.Find("Album.List");
+                Assert.Null(Toast(s)); // a question is not a change
+                s.Press(Key.Tab);
+                s.Press(Key.Enter);
+                s.Press(Key.Enter);
+                break;
+            case ("RemoveFromAlbum", _):
+                await OpenAlbum(s, "Album 1");
+                s.Click(s.Photos[0]);
+                await s.Click("More");
+                await s.Menu("Remove from album");
+                break;
+            case ("CreateAlbum", _):
+                await Albums(s);
+                await s.Click("Album.New");
+                await s.Find("Dialog");
+                Assert.Null(Toast(s));
+                s.Window.KeyTextInput("Trip");
+                s.Press(Key.Enter);
+                break;
+            case ("DeleteAlbum", _):
+                await Albums(s);
+                s.Click(Tile(s, "Album 4")!, button: MouseButton.Right);
+                await s.Menu("Delete album");
+                await s.Find("Dialog");
+                Assert.Null(Toast(s));
+                await s.Click("Dialog.Action");
+                break;
+            default:
+                s.Click(s.Photos[0]);
+                s.Press(Key.Delete);
+                await s.Find("Dialog");
+                Assert.Null(Toast(s));
+                await s.Click("Dialog.Action");
+                break;
+        }
+        await Toast(s, running);
+        s.Window.OnToastEnded(); // other messages go away now, this one stays
+        Assert.Equal(running, Toast(s));
+        gates.Release(call);
+        await Toast(s, done);
+        s.Window.OnToastEnded();
+        Assert.Null(Toast(s));
+    });
+
+    [Fact]
+    public Task A_message_of_a_running_change_that_was_closed_stays_closed_and_its_end_is_told() => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("SetFavorite");
+        await Favorite(s, 1);
+        await Toast(s, "Adding...");
+        s.Frame();
+        s.Click(s.Now("Toast")!.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Close this message"));
+        await Toast(s, null);
+        s.Window.OnToastEnded();
+        Assert.Null(Toast(s));
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+    });
+
+    [Fact]
+    public Task What_is_loaded_before_a_question_is_told_and_gone_when_it_is_asked() => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("RecycleBinStatus");
+        s.Click(s.Photos[0]);
+        s.Down(Key.Delete);
+        s.Down(Key.Delete); // held down is still one delete
+        s.Up(Key.Delete);
+        Assert.Null(Toast(s));
+        await Toast(s, "Checking the recycle bin...");
+        gates.Release("RecycleBinStatus");
+        await s.Find("Dialog");
+        Assert.Null(Toast(s));
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+
+        gates.Hold("FetchAssetsFor 200");
+        await OpenAlbumWithKeys(s);
+        s.Click(s.Photos[0]);
+        s.Press(Key.End); // the place whose photo is not here yet
+        await s.Click("More");
+        await s.Menu("Add to album...");
+        await Toast(s, "Loading the selected photos...");
+        gates.Release("FetchAssetsFor 200");
+        await s.Find("Dialog");
+        Assert.Null(Toast(s));
+    });
+
+    [Fact]
+    public Task A_photo_that_loads_too_late_to_open_says_nothing_while_a_question_is_open() => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("FetchAssetsFor 200");
+        await OpenAlbumWithKeys(s);
+        s.Click(s.Photos[0]);
+        s.Press(Key.End);
+        s.Press(Key.Enter); // opens it when it is here
+        s.Press(Key.Home);
+        s.Press(Key.Delete);
+        await s.Find("Dialog");
+        gates.Release("FetchAssetsFor 200");
+        await Task.Delay(300);
+        Assert.NotNull(s.Now("Dialog"));
+        Assert.Null(s.Now("Viewer"));
+        Assert.Null(Toast(s));
+    });
+
+    [Fact]
+    public Task What_cannot_start_during_a_change_is_told() => RunHeld(async (s, gates) =>
+    {
+        async Task Told(Action what)
+        {
+            Assert.Equal("Adding...", Toast(s));
+            what();
+            await Toast(s, Ignored);
+            s.Window.OnToastEnded();
+        }
+        s.Click(s.Photos[0]);
+        s.Press(Key.Delete);
+        await s.Click("Dialog.Action");
+        await Toast(s, "1 item deleted");
+        await s.Until(() => s.Photos.Length > 10 && !s.Services.Sync.IsRunning, "photos");
+        s.Frame();
+
+        // From the grid
+        gates.Hold("SetFavorite");
+        await Favorite(s, 1);
+        await Toast(s, "Adding...");
+        await Told(() => s.Press(Key.Delete));
+        await Told(() => s.Press(Key.Enter)); // opens the photo
+        Assert.Null(s.Now("Viewer"));
+        await Told(() => s.Press(Key.Z, RawInputModifiers.Control)); // the delete can be undone, but not now
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+        s.Press(Key.Enter);
+        await s.Find("Viewer.Close");
+        s.Press(Key.Right);
+        await s.Until(() => s.Now("Viewer.Previous")?.IsEffectivelyEnabled == true, "a photo with one before it");
+
+        // From the viewer
+        var name = (await s.Find<TextBlock>("Viewer.Name")).Text;
+        gates.Hold("SetFavorite");
+        await s.Click("Viewer.More");
+        await s.Menu("Add to Favorites");
+        await Toast(s, "Adding...");
+        s.Frame();
+        foreach (var key in new[] { Key.Left, Key.Right, Key.Space, Key.Escape, Key.Delete }) await Told(() => s.Press(key));
+        foreach (var button in new[] { "Viewer.Next", "Viewer.Close", "Viewer.Edit", "Viewer.Delete" }) await Told(() => s.Click(s.Now(button)!));
+        await Told(() => s.Click(s.Middle(s.Now("Viewer.Name")!), button: MouseButton.Right));
+        await s.Click("Viewer.More");
+        await s.Menu("Add to Favorites");
+        await Toast(s, Ignored);
+        s.Press(Key.I); // needs no turn, and does nothing meanwhile
+        Assert.Equal(name, (await s.Find<TextBlock>("Viewer.Name")).Text);
+        Assert.Null(s.Now("Dialog"));
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+        s.Press(Key.Escape);
+        await s.Gone("Viewer");
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await s.Text("Restored.*");
+        await Toast(s, "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.");
+        s.Window.OnToastEnded();
+        s.Press(Key.Z, RawInputModifiers.Control); // nothing more to undo, and nothing runs
+        Assert.Null(Toast(s));
+    });
+
+    [Fact]
+    public Task An_album_opened_while_photos_go_into_it_shows_them_afterwards() => RunHeld(async (s, gates) =>
+    {
+        var name = Names(s)[0];
+        gates.Hold("AddToAlbum");
+        s.Click(s.Photos[0]);
+        await s.Click("More");
+        await s.Menu("Add to album...");
+        await s.Find("Album.List");
+        s.Window.KeyTextInput("Trip");
+        s.Press(Key.Enter);
+        await s.Until(() => gates.IsWaiting("AddToAlbum"), "the photo is on its way");
+        await Albums(s);
+        s.Click(await Screen.Until(() => Tile(s, "Trip"), () => "Trip"));
+        await s.Text("No photos");
+        gates.Release("AddToAlbum");
+        await s.Until(() => Names(s).SequenceEqual([name]), "the photo in the open album");
+    });
+
+    [Fact]
+    public Task The_open_list_is_loaded_again_only_when_needed_and_not_under_a_selection() => RunHeld(async (s, gates) =>
+    {
+        async Task Add()
+        {
+            gates.Hold("AddToAlbum");
+            s.Click(s.Photos[0]);
+            await s.Click("More");
+            await s.Menu("Add to album...");
+            await s.Find("Album.List");
+            s.Press(Key.Tab);
+            s.Press(Key.Enter);
+            s.Press(Key.Enter);
+            await s.Until(() => gates.IsWaiting("AddToAlbum"), "the photo is on its way");
+        }
+        var grid = s.Every<PhotoGrid>().Single();
+        await Add();
+        await OpenAlbum(s, "Album 1");
+        s.Click(s.Photos[1]);
+        var generation = grid.SelectionGeneration;
+        gates.Release("AddToAlbum");
+        await Toast(s, "1 item added to \"Album 1\"");
+        await Task.Delay(100);
+        Assert.Equal((generation, 1), (grid.SelectionGeneration, grid.Selection.Count));
+        s.Press(Key.Escape);
+        await s.Until(() => grid.SelectionGeneration > generation && s.Photos.Length > 2, "loaded again");
+
+        // The same list is still open: the user keeps the place in it.
+        generation = grid.SelectionGeneration;
+        await Add();
+        gates.Release("AddToAlbum");
+        await Toast(s, "1 item added to \"Album 1\"");
+        s.Press(Key.Escape);
+        await Task.Delay(100);
+        Assert.Equal(generation, grid.SelectionGeneration);
+
+        // Nor has the library anything new.
+        await Add();
+        await s.Click("Nav.Library");
+        await s.Until(() => (s.Now("Title") as TextBlock)?.Text == "Library" && s.Photos.Length > 2, "photos");
+        generation = grid.SelectionGeneration;
+        gates.Release("AddToAlbum");
+        await Toast(s, "1 item added to \"Album 1\"");
+        await Task.Delay(100);
+        Assert.Equal(generation, grid.SelectionGeneration);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_changed_list_is_told_but_not_to_the_next_user(bool signOut) => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("FetchAssetsFor 200");
+        await OpenAlbumWithKeys(s);
+        s.Click(s.Photos[0]);
+        s.Press(Key.End);
+        await s.Click("SaveCopy");
+        if (signOut) { s.Services.SignIn.SessionLost(); await s.Text("Sign in to your NAS"); }
+        else await s.Click("Nav.Library");
+        gates.Release("FetchAssetsFor 200");
+        if (!signOut) await Toast(s, "The list changed or could not be loaded completely. Nothing was done. Select again.");
+        await Task.Delay(200);
+        if (signOut) Assert.Null(Toast(s));
+    });
+}

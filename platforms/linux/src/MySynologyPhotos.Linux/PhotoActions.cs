@@ -18,23 +18,60 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
     public event Action? Finished;
     /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
-    public bool IsBusy { get; private set; }
+    public bool IsBusy => _turns.IsBusy;
+    private readonly OneAtATime _turns = new(() => services.Delete.Account);
+
+    /// <summary>The turn for one delete or change. Null when another one is running, which the user is told.</summary>
+    private IDisposable? Start()
+    {
+        var turn = _turns.Start();
+        if (turn is null) TellBusy();
+        return turn;
+    }
+
+    /// <summary>For something the user asked for that cannot start now. A question that is open says enough.</summary>
+    public void TellBusy()
+    {
+        if (!window.IsAsking) window.ShowToast("Another change is still running, so nothing was done. Try again when it has ended.");
+    }
+
+    private void End(IDisposable turn, int account)
+    {
+        turn.Dispose();
+        ShowRunning(account, null);
+        Finished?.Invoke();
+    }
+
+    /// <summary>What is going on, or null when it is over. Not for an account that has signed out.</summary>
+    private void ShowRunning(int account, string? text)
+    {
+        if (account == services.Delete.Account) window.ShowRunning(text);
+    }
+
+    /// <summary>For what has to be known before the user can be asked. Says so only when it takes more than a moment.</summary>
+    private async Task<T> BeforeAskingAsync<T>(int account, Task<T> task, string text)
+    {
+        if (await Task.WhenAny(task, Task.Delay(300)) != task) ShowRunning(account, text);
+        var result = await task;
+        ShowRunning(account, null);
+        return result;
+    }
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
     public async Task<bool> DeleteAsync(Space space, IReadOnlyList<Asset> assets)
     {
-        if (IsBusy) return false;
-        IsBusy = true;
+        if (Start() is not { } turn) return false;
         var account = services.Delete.Account;
         try
         {
-            switch (await services.Delete.CheckAsync(space, assets))
+            switch (await BeforeAskingAsync(account, services.Delete.CheckAsync(space, assets), "Checking the recycle bin..."))
             {
                 case DeleteCheck.Refuse refuse:
                     if (await window.ShowDialogAsync(refuse.Title, refuse.Message, null, "OK") is null) window.ShowToast(refuse.Message, Severity.Warning);
                     return false;
                 case DeleteCheck.Ask ask:
                     if (!await AskAsync(ask.Title, ask.Message, "Delete")) return false;
+                    ShowRunning(account, "Deleting...");
                     var error = await services.Delete.ConfirmAsync(ask.Request);
                     if (account != services.Delete.Account) return false; // signed out meanwhile: nobody is there to tell
                     if (error is not null)
@@ -47,32 +84,33 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 default: return false;
             }
         }
-        finally { End(); }
+        finally { End(turn, account); }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
         return true;
     }
 
-    private void End()
-    {
-        IsBusy = false;
-        Finished?.Invoke();
-    }
-
     // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
 
     public Task<bool> SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite) => ChangeAsync(async account =>
-        await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null);
+    {
+        ShowRunning(account, favorite ? "Adding..." : "Removing...");
+        return await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
+    });
 
     public Task<bool> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album) => ChangeAlbumAsync(async account =>
-        await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null);
+    {
+        ShowRunning(account, "Removing...");
+        return await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
+    });
 
     /// <summary>Asks for an album, or for the name of a new one.</summary>
     public Task<bool> AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos) => ChangeAlbumAsync(async account =>
     {
-        if (await photos() is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+        if (await BeforeAskingAsync(account, photos(), "Loading the selected photos...") is not { Count: > 0 } assets || account != services.Collections.Account) return null;
         var form = new AlbumForm(services, choose: true);
         if (await window.ShowFormAsync("Add to Album", form, "Add") != true) return null;
+        ShowRunning(account, "Adding...");
         if (form.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
         return form.NewName is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
     });
@@ -81,13 +119,18 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public Task<bool> CreateAlbumAsync() => ChangeAlbumAsync(async account =>
     {
         var form = new AlbumForm(services, choose: false);
-        return await window.ShowFormAsync("New Album", form, "Create") == true && form.NewName is { } name
-            ? await services.Collections.CreateAsync(account, name, []) : null;
+        if (await window.ShowFormAsync("New Album", form, "Create") != true || form.NewName is not { } name) return null;
+        ShowRunning(account, "Creating the album...");
+        return await services.Collections.CreateAsync(account, name, []);
     });
 
     /// <summary>Always asks first.</summary>
     public Task<bool> DeleteAlbumAsync(Tile album) => ChangeAlbumAsync(async account =>
-        await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete album") ? await services.Collections.DeleteAsync(account, album) : null);
+    {
+        if (!await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete album")) return null;
+        ShowRunning(account, "Deleting the album...");
+        return await services.Collections.DeleteAsync(account, album);
+    });
 
     private async Task<bool> ChangeAlbumAsync(Func<int, Task<Change?>> run)
     {
@@ -99,15 +142,15 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// <summary>Carries out one change and tells how it went. True when something changed, or may have.</summary>
     private async Task<bool> ChangeAsync(Func<int, Task<Change?>> run)
     {
-        if (IsBusy) return false;
-        IsBusy = true;
+        if (Start() is not { } turn) return false;
+        var account = services.Collections.Account;
         try
         {
-            if (await run(services.Collections.Account) is not { } change) return false;
+            if (await run(account) is not { } change) return false;
             window.ShowToast(change.Text, change.Done ? Severity.Success : Severity.Error);
             return true;
         }
-        finally { End(); }
+        finally { End(turn, account); }
     }
 
     /// <summary>The last delete can come back, also after its message is gone.</summary>
@@ -115,7 +158,11 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     public async void Undo()
     {
-        if (!CanUndo) return;
+        if (!CanUndo)
+        {
+            if (services.Delete.CanUndo) TellBusy();
+            return;
+        }
         var account = services.Delete.Account;
         window.ShowToast("Restoring...");
         var (problem, restored) = await services.Delete.UndoAsync();

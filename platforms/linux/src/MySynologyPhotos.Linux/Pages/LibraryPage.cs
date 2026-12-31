@@ -47,6 +47,8 @@ public sealed class LibraryPage : UserControl
     public bool RestoresFilter { get; set; }
 
     public event Action<int>? Opened;
+    /// <summary>The list has other photos by now, while the user may be working with the ones on screen.</summary>
+    public event Action? Outdated;
     public Selection Selection => _photos.Selection;
 
     public LibraryPage(Services services, PhotoSource source, PhotoActions actions)
@@ -267,8 +269,9 @@ public sealed class LibraryPage : UserControl
 
     private async Task<IReadOnlyList<Asset>?> SelectedAsync()
     {
+        var account = _services.Collections.Account;
         var assets = await _source.ResolveAsync(Selection.Items.ToArray(), _photos.SelectionGeneration, Selection.Shown);
-        if (assets is null) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", Severity.Warning);
+        if (assets is null && account == _services.Collections.Account) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", Severity.Warning);
         return assets;
     }
 
@@ -289,7 +292,12 @@ public sealed class LibraryPage : UserControl
         if (await _actions.SetFavoriteAsync(SelectedAsync, favorite) && _source.Query.IsFavorites) Reload();
     }
 
-    private async void AddToAlbum() => await _actions.AddToAlbumAsync(SelectedAsync);
+    private async void AddToAlbum()
+    {
+        var list = _source.Generation;
+        // The user can have opened the album by now, before the photos were in it.
+        if (await _actions.AddToAlbumAsync(SelectedAsync) && _source.Query.Album is not null && list != _source.Generation) Outdated?.Invoke();
+    }
 
     private async void RemoveFromAlbum(long album)
     {

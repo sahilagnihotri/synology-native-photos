@@ -47,6 +47,13 @@ public sealed class ViewerPage : UserControl
     /// <summary>False while a delete is under way: what is on screen must stay what the question is about.</summary>
     private bool IsFree => !_stopped && Editor is null && !_actions.IsBusy;
 
+    /// <summary>For something the user asks for. When a change that is still running is in the way, that is said.</summary>
+    private bool CanStart()
+    {
+        if (!_stopped && Editor is null && _actions.IsBusy) _actions.TellBusy();
+        return IsFree;
+    }
+
     private Space Space => _source.Query.Home;
 
     public ViewerPage(Services services, PhotoSource source, PhotoActions actions, int index, Action<int> close)
@@ -185,7 +192,7 @@ public sealed class ViewerPage : UserControl
     private async void Go(int step)
     {
         var to = _index + step;
-        if (!IsFree || to < 0 || to >= _source.Count) return;
+        if (to < 0 || to >= _source.Count || !CanStart()) return;
         if (_generation != _source.Generation) { _close(-1); return; } // places mean other photos now
         if (await _source.LoadAtAsync(to, () => IsFree) is not { } asset) return;
         (_index, _asset) = (to, asset);
@@ -201,20 +208,20 @@ public sealed class ViewerPage : UserControl
             _infoRows.Children.Add(Ui.Column(0, Ui.Caption(label), new SelectableTextBlock { Text = value, TextWrapping = TextWrapping.Wrap }));
     }
 
-    private void Close() { if (IsFree) _close(_index); }
+    private void Close() { if (CanStart()) _close(_index); }
 
     private void ToggleInfo() => _infoButton.IsChecked = _infoButton.IsChecked != true;
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
         e.Handled = IsFree || e.Key != Key.Tab; // Tab has to move on in the open editor
-        if (!IsFree) return;
+        if (!IsFree && e.Key is not (Key.Left or Key.Right or Key.Escape or Key.Space or Key.Delete)) return;
         switch (e.Key)
         {
             case Key.Left: Go(-1); break;
             case Key.Right: Go(1); break;
             case Key.Space when Ui.IsHeld: break; // still held from opening the photo
-            case Key.Space when _player.IsVisible: _player.PlayOrPause(); break;
+            case Key.Space when _player.IsVisible && IsFree: _player.PlayOrPause(); break;
             case Key.Escape or Key.Space: Close(); break;
             case var _ when e.IsPlus(): if (_zoom.IsVisible) _picture.Zoom *= 1.25; break;
             case var _ when e.IsMinus(): if (_zoom.IsVisible) _picture.Zoom /= 1.25; break;
@@ -226,7 +233,7 @@ public sealed class ViewerPage : UserControl
 
     private void OnMenu(object? sender, ContextRequestedEventArgs e)
     {
-        if (!IsFree) return;
+        if (!CanStart()) return;
         e.Handled = true;
         var atPointer = e.TryGetPosition(_under, out _);
         Ui.ShowMenu(atPointer ? _under : _nameText, atPointer,
@@ -246,17 +253,17 @@ public sealed class ViewerPage : UserControl
 
     private async void Change(Func<Func<Task<IReadOnlyList<Asset>?>>, Task<bool>> change)
     {
-        if (!IsFree) return;
+        if (!CanStart()) return;
         IReadOnlyList<Asset> photo = [_asset];
+        Focus(); // from the button or the menu: the keys go on with the photos, also after a dialog
         await change(() => Task.FromResult<IReadOnlyList<Asset>?>(photo));
-        if (!_stopped) Focus(); // the keys go on with the photos
     }
 
     private async void SaveCopy() => await _actions.SaveCopiesAsync(Space, [_asset]);
 
     private async void Delete()
     {
-        if (!IsFree) return;
+        if (!CanStart()) return;
         _player.Pause();
         // The photo on screen, not whatever is at its place in the list.
         var deleted = await _actions.DeleteAsync(Space, [_asset]);
@@ -278,7 +285,7 @@ public sealed class ViewerPage : UserControl
 
     private async void Edit()
     {
-        if (!IsFree || _editLoading) return;
+        if (_editLoading || !CanStart()) return;
         var asset = _asset;
         _editLoading = _busy.IsVisible = true;
         _editButton.IsEnabled = false;
