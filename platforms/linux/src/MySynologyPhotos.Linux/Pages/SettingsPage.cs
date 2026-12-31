@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -41,13 +42,18 @@ internal sealed class SettingsPage : UserControl
                 Width = 260, Minimum = minimum, Maximum = maximum, Increment = step, Value = value, FormatString = "0", ClipValueToMinMax = true,
                 HorizontalAlignment = HorizontalAlignment.Left,
             }.Id(id);
-            box.ValueChanged += (_, e) =>
+            // Not while typing: on the way to 5000 the limit would be 100 for a moment.
+            void Keep()
             {
-                if (e.NewValue is not { } mb) return; // empty while typing
-                set((int)mb);
+                box.Value ??= value;
+                if (box.Value == value) return;
+                set(value = (int)box.Value);
                 settings.Save();
-            };
-            box.LostFocus += (_, _) => box.Value ??= value;
+            }
+            box.LostFocus += (_, _) => Keep();
+            box.Spinned += (_, _) => Keep();
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Keep(); };
+            box.DetachedFromVisualTree += (_, _) => Keep();
             return Ui.Field(label, box);
         }
         var limit = Megabytes("Cache.Limit", "Space for downloaded originals (MB)", 100, 200_000, 100, settings.OriginalsLimitMegabytes, mb => settings.OriginalsLimitMegabytes = mb);
@@ -87,7 +93,7 @@ internal sealed class SettingsPage : UserControl
         licenses.Click += async (_, _) =>
         {
             var opened = false;
-            try { opened = await window.Launcher.LaunchFileInfoAsync(new FileInfo(Notices)); }
+            try { opened = await PrivateFiles.Outside(() => window.Launcher.LaunchFileInfoAsync(new FileInfo(Notices))); }
             catch (Exception) { } // the path is shown instead
             if (!opened) licenses.Content = Notices;
         };

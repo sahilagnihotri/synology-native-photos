@@ -77,6 +77,7 @@ until_ok "The right mouse button too, and Save a copy asks for a place" xdotool 
 until_ok "The window of the system is ready" still
 key ctrl+a; write "$HOME/copy.jpg"; key Return
 until_ok "The copy is the original" bash -c "cmp '$HOME/copy.jpg' \"\$(ls -t '$DATA'/cache/originals/*.* | head -n 1)\""
+until_ok "It has the usual rights of a file of the user" bash -c "[ \"\$(stat -c %a '$HOME/copy.jpg')\" = \"\$(printf %o \$((0666 & ~\$(umask))))\" ]"
 until_ok "The library is shown again" still
 shot saved
 

@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using MySynologyPhotos.Auth;
 using MySynologyPhotos.Library;
 
@@ -253,7 +254,7 @@ public sealed class MainWindow : Window
         }
         _nav.SelectionChanged += (_, _) => { if (_nav.SelectedItem is ListBoxItem { Tag: string tag }) Navigate(tag); };
         // A click on the open item goes back to its start, for example from an album to all albums.
-        _nav.Tapped += (_, _) => { if (_nav.SelectedItem is ListBoxItem { Tag: string tag }) Navigate(tag); };
+        _nav.Tapped += (_, e) => { if (_nav.SelectedItem is ListBoxItem { Tag: string tag } item && e.Source is Visual on && (on == item || item.IsVisualAncestorOf(on))) Navigate(tag); };
         _nav.KeyDown += (_, e) => { if (e.Key == Key.Enter && _nav.SelectedItem is ListBoxItem { Tag: string tag }) { Navigate(tag); e.Handled = true; } };
 
         _search.Classes.Add("clearButton");

@@ -37,6 +37,9 @@ public static class Program
                 PrivateFiles.Protect();
                 File.WriteAllText(Path.Combine(folder, "file"), "x");
                 Directory.CreateDirectory(Path.Combine(folder, "folder"));
+                PrivateFiles.CopyOut(Path.Combine(folder, "file"), Path.Combine(folder, "saved"));
+                PrivateFiles.CopyOut(Path.Combine(folder, "file"), Path.Combine(folder, "replaced"));
+                Console.WriteLine(PrivateFiles.Outside(() => Run("/bin/sh", ["-c", "umask"])) + " " + Run("/bin/sh", ["-c", "umask"]));
                 break;
             case ["keyring-available"]: Console.WriteLine(KeyringStore.IsAvailable()); break;
             case ["keyring-write", var prefix]: new KeyringStore(prefix).Write("x", [1, 2, 3]); Console.WriteLine("written"); break;

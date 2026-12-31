@@ -251,7 +251,7 @@ public sealed class ViewerPage : UserControl
         try
         {
             var copy = await _services.Originals.CopyToOpenAsync(Space, _asset);
-            if (TopLevel.GetTopLevel(this) is { } window && !await window.Launcher.LaunchFileInfoAsync(new FileInfo(copy)))
+            if (TopLevel.GetTopLevel(this) is { } window && !await PrivateFiles.Outside(() => window.Launcher.LaunchFileInfoAsync(new FileInfo(copy))))
                 Tell("This desktop has no app for this file.", Severity.Warning);
         }
         catch (Exception error) { Tell(error.UserMessage("Could not open the file."), Severity.Warning); }

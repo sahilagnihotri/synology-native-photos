@@ -105,12 +105,18 @@ public sealed class SingleInstanceTests
 public sealed class PrivateFilesTests
 {
     [Fact]
-    public void New_files_and_folders_are_for_the_user_only()
+    public void New_files_and_folders_are_for_the_user_only_but_not_what_the_user_saves()
     {
         var temp = Directory.CreateTempSubdirectory("msp-private-").FullName;
         try
         {
-            Program.RunChild("protect", temp);
+            var usual = Program.Run("/bin/sh", ["-c", "umask"]);
+            var (replaced, own) = (Path.Combine(temp, "replaced"), (UnixFileMode)0b110_110_000);
+            File.WriteAllText(replaced, "a longer text from before");
+            File.SetUnixFileMode(replaced, own);
+            Assert.Equal($"{usual} 0077", Program.RunChild("protect", temp)); // another program that the app starts, and the app
+            Assert.Equal((UnixFileMode)(0b110_110_110 & ~Convert.ToInt32(usual, 8)), File.GetUnixFileMode(Path.Combine(temp, "saved")));
+            Assert.Equal(("x", own), (File.ReadAllText(replaced), File.GetUnixFileMode(replaced)));
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(temp, "file")));
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.Combine(temp, "folder")));
         }

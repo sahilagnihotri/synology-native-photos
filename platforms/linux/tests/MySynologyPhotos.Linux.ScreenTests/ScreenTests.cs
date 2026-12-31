@@ -362,8 +362,41 @@ public class OtherScreens
         await s.Text("Now * in 1 file.");
         await s.Click("Cache.Clear");
         await s.Text("No originals are kept on this PC right now.");
-        (await s.Find<NumericUpDown>("Cache.Limit")).Value = 500;
-        Assert.Equal(500, s.Services.Settings.OriginalsLimitMegabytes);
+    });
+
+    [Fact]
+    public Task A_number_in_Settings_counts_when_it_is_complete() => Screen.Run(async s =>
+    {
+        await s.Click("Nav.Settings");
+        var before = s.Services.Settings.OriginalsLimitMegabytes;
+        await s.Enter("Cache.Limit", "5000");
+        Assert.Equal(before, s.Services.Settings.OriginalsLimitMegabytes); // not 100 on the way
+        s.Press(Key.Enter);
+        Assert.Equal(5000, s.Services.Settings.OriginalsLimitMegabytes);
+        await s.Enter("Cache.Limit", "");
+        await s.Click("Memory.Limit");
+        Assert.Equal(5000, (await s.Find<NumericUpDown>("Cache.Limit")).Value); // the last one, not the first one
+        await s.Enter("Memory.Limit", "300");
+        await s.Click("Nav.Library"); // leaving the page keeps it too
+        await s.Until(() => s.Photos.Length > 0, "photos");
+        Assert.Equal((5000, 300), (s.Services.Settings.OriginalsLimitMegabytes, s.Services.Settings.ThumbnailMemoryMegabytes));
+    });
+
+    [Fact]
+    public Task Only_a_click_on_the_item_itself_leaves_the_open_album() => Screen.Run(async s =>
+    {
+        await s.Click("Nav.Albums");
+        await s.Text("Album 1");
+        s.Click(s.Every<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Album 1")));
+        await s.Find("Back");
+        s.Frame();
+        var nav = await s.Find("Nav");
+        s.Click(nav.TranslatePoint(new Point(nav.Bounds.Width / 2, nav.Bounds.Height - 20), s.Window)!.Value);
+        s.Click(s.Middle(s.Every<TextBlock>().First(t => t.Text == "Collections")));
+        s.Frame();
+        Assert.NotNull(s.Now("Back"));
+        await s.Click("Nav.Albums");
+        await s.Gone("Back");
     });
 }
 
