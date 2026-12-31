@@ -10,6 +10,7 @@ Stages:
            test     cargo test --workspace
   windows  bindings build-core.ps1 -CheckBindings (the tracked C# bindings match the core)
            app      test-app.ps1 (Windows app tests, Debug and Release)
+           ui       test-ui.ps1 (drives the built app with a sample library)
 
 The bash script tests under scripts/tests are not run here; ci.sh runs them.
 
@@ -80,6 +81,7 @@ function Invoke-WindowsApp {
     $scripts = Join-Path $Repo 'scripts\windows'
     Invoke-Stage 'bindings' @('pwsh', '-NoProfile', '-File', "$scripts\build-core.ps1", '-CheckBindings')
     Invoke-Stage 'app' @('pwsh', '-NoProfile', '-File', "$scripts\test-app.ps1")
+    Invoke-Stage 'ui' @('pwsh', '-NoProfile', '-File', "$scripts\test-ui.ps1")
 }
 
 switch ($What) {

@@ -21,6 +21,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
     };
 
     private readonly string _folder = Path.Combine(cacheFolder, "originals");
+    private readonly string _opened = Path.Combine(cacheFolder, "opened");
     private readonly Dictionary<string, Task<string>> _running = [];
     private int _account;
 
@@ -33,6 +34,22 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
         lock (_running) { _account++; _running.Clear(); }
         try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) TryDelete(file.FullName); }
         catch (IOException) { }
+        RemoveOpened();
+    }
+
+    /// <summary>A copy for another program, which could write to it. Removed at the next start and at sign out.</summary>
+    public async Task<string> CopyToOpenAsync(Space space, Asset asset)
+    {
+        var source = await GetAsync(space, asset).ConfigureAwait(false);
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_opened, Guid.NewGuid().ToString("N"))).FullName, CopyName(asset));
+        await Task.Run(() => File.Copy(source, target)).ConfigureAwait(false);
+        return target;
+    }
+
+    public void RemoveOpened()
+    {
+        try { if (Directory.Exists(_opened)) Directory.Delete(_opened, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still open: next time
     }
 
     /// <summary>The path of the full file, from disk when it was downloaded before.</summary>

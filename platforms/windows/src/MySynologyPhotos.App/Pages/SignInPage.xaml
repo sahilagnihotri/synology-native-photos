@@ -1,0 +1,35 @@
+<UserControl x:Class="MySynologyPhotos.Desktop.SignInPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Width="380" Spacing="14" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24">
+            <Image Source="ms-appx:///Assets/AppIcon.png" Width="88" Height="88" />
+            <TextBlock Text="MySynology Photos" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
+            <TextBlock Text="Sign in to your NAS" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+            <InfoBar x:Name="Notice" x:FieldModifier="private" Severity="Warning" IsClosable="False" AutomationProperties.AutomationId="SignInMessage" />
+
+            <StackPanel x:Name="Form" x:FieldModifier="private" Spacing="14">
+                <TextBox x:Name="Host" x:FieldModifier="private" Header="NAS address" PlaceholderText="https://192.168.1.10:5001" IsSpellCheckEnabled="False" AutomationProperties.AutomationId="Host" />
+                <TextBox x:Name="Username" x:FieldModifier="private" Header="Username" IsSpellCheckEnabled="False" AutomationProperties.AutomationId="Username" />
+                <PasswordBox x:Name="Password" x:FieldModifier="private" Header="Password" AutomationProperties.AutomationId="Password" />
+                <TextBox x:Name="Otp" x:FieldModifier="private" Header="Two-factor code" MaxLength="10" InputScope="Number" AutomationProperties.AutomationId="Otp" />
+                <CheckBox x:Name="Remember" x:FieldModifier="private" Content="Keep me signed in on this PC" AutomationProperties.AutomationId="Remember" />
+                <Button x:Name="SubmitButton" x:FieldModifier="private" Content="Sign in" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="OnSubmit" AutomationProperties.AutomationId="SignIn" />
+            </StackPanel>
+
+            <StackPanel x:Name="CertificatePanel" x:FieldModifier="private" Spacing="12">
+                <TextBlock x:Name="CertificateText" x:FieldModifier="private" TextWrapping="Wrap" />
+                <TextBlock Text="SHA-256 fingerprint" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock x:Name="Fingerprint" x:FieldModifier="private" FontFamily="Consolas" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="Fingerprint" />
+                <TextBlock x:Name="Subject" x:FieldModifier="private" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Compare it with the certificate in DSM: Control Panel, Security, Certificate. Your password has not been sent." />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Cancel" Click="OnReject" AutomationProperties.AutomationId="RejectCertificate" />
+                    <Button Content="Trust and sign in" Click="OnApprove" AutomationProperties.AutomationId="ApproveCertificate" />
+                </StackPanel>
+            </StackPanel>
+            <ProgressBar x:Name="Busy" x:FieldModifier="private" IsIndeterminate="True" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

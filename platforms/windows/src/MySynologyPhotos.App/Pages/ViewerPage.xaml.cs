@@ -1,0 +1,235 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using MySynologyPhotos.Library;
+using Windows.Media.Core;
+using Windows.Storage;
+using Windows.System;
+
+namespace MySynologyPhotos.Desktop;
+
+/// <summary>
+/// One photo or video. Shows the thumbnail at once, then a larger preview, then
+/// the original. Every load checks that its photo is still the one on screen.
+/// </summary>
+public sealed partial class ViewerPage : UserControl
+{
+    private readonly Services _services;
+    private readonly PhotoSource _source;
+    private readonly PhotoActions _actions;
+    private readonly Action<int> _close;
+    private readonly int _generation;
+    private int _index, _version;
+    private Asset _asset;
+
+    private Space Space => _source.Query.Home;
+
+    public ViewerPage(Services services, PhotoSource source, PhotoActions actions, int index, Action<int> close)
+    {
+        (_services, _source, _actions, _index, _close) = (services, source, actions, index, close);
+        (_generation, _asset) = (source.Generation, source[index]!);
+        InitializeComponent();
+        Player.SetMediaPlayer(new Windows.Media.Playback.MediaPlayer { AutoPlay = true });
+        Player.MediaPlayer.MediaFailed += (_, e) => DispatcherQueue.TryEnqueue(() =>
+            Tell("Windows could not play this video. Try \"Open in default app\".", InfoBarSeverity.Warning));
+        Scroller.SizeChanged += (_, _) => FitPicture();
+        Loaded += (_, _) => { Focus(FocusState.Programmatic); _ = ShowAsync(); };
+        KeyDown += OnKey;
+    }
+
+    /// <summary>Stops playback and ignores what is still loading.</summary>
+    public void Stop()
+    {
+        _version++;
+        var player = Player.MediaPlayer;
+        if (player is null) return;
+        player.Pause();
+        (player.Source as MediaSource)?.Dispose();
+        player.Source = null;
+        Player.SetMediaPlayer(null);
+        player.Dispose();
+    }
+
+    private async Task ShowAsync()
+    {
+        var (version, asset) = (++_version, _asset);
+        var isVideo = asset.mediaKind == MediaKind.Video;
+        NameText.Text = asset.filename;
+        DateText.Text = AssetInfo.Date(asset.takenAt ?? asset.addedAt);
+        Notice.IsOpen = false;
+        EditButton.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
+        Player.Visibility = Visibility.Collapsed;
+        (Player.MediaPlayer.Source as MediaSource)?.Dispose();
+        Player.MediaPlayer.Source = null;
+        Scroller.ChangeView(0, 0, 1, true);
+        PreviousButton.IsEnabled = _index > 0;
+        NextButton.IsEnabled = _index < _source.Count - 1;
+        ShowInfo();
+        Busy.IsActive = true;
+        Picture.Source = _services.Thumbnails.Cached(Space, asset.unitId, asset.cacheKey);
+        FitPicture();
+        _ = _source.EnsureAsync(_index - 2, _index + 2);
+
+        if (!isVideo)
+        {
+            try
+            {
+                var preview = await _services.Client.Remote(c => c.Thumbnail(Space, asset.unitId, asset.cacheKey, ThumbnailSize.Xl));
+                var image = await ThumbnailService.DecodeAsync(preview.bytes);
+                if (version != _version) return;
+                Picture.Source = image;
+            }
+            catch (Exception) { } // the original follows
+            if (version != _version) return;
+        }
+        // Keys held down fly past many photos. Do not download each one.
+        await Task.Delay(250);
+        if (version != _version) return;
+
+        try
+        {
+            var path = await _services.Originals.GetAsync(Space, asset);
+            if (version != _version) return;
+            if (isVideo)
+            {
+                var file = await StorageFile.GetFileFromPathAsync(path);
+                if (version != _version) return;
+                Player.MediaPlayer.Source = MediaSource.CreateFromStorageFile(file);
+                Player.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                BitmapImage image;
+                try { image = await ThumbnailService.DecodeAsync(await File.ReadAllBytesAsync(path)); }
+                catch (Exception)
+                {
+                    if (version == _version)
+                        Tell("Windows cannot open the original of this photo, so you see the preview from your NAS. "
+                            + "For HEIC photos install \"HEIF Image Extensions\" and \"HEVC Video Extensions\" from the Microsoft Store.", InfoBarSeverity.Informational);
+                    return;
+                }
+                if (version != _version) return;
+                Picture.Source = image;
+            }
+        }
+        catch (Exception e)
+        {
+            if (version == _version) Tell(e.UserMessage("Could not load the original."), InfoBarSeverity.Warning);
+        }
+        finally { if (version == _version) Busy.IsActive = false; }
+    }
+
+    private void FitPicture() => (Picture.Width, Picture.Height) = (Math.Max(0, Scroller.ActualWidth), Math.Max(0, Scroller.ActualHeight));
+
+    private void Tell(string message, InfoBarSeverity severity)
+    {
+        (Notice.Message, Notice.Severity, Notice.IsOpen) = (message, severity, true);
+        Busy.IsActive = false;
+    }
+
+    private async void Go(int step)
+    {
+        var to = _index + step;
+        if (to < 0 || to >= _source.Count) return;
+        if (_generation != _source.Generation) { _close(-1); return; } // places mean other photos now
+        if (_source[to] is null) await _source.EnsureAsync(to, to);
+        if (_generation != _source.Generation || _source[to] is not { } asset || Visibility == Visibility.Collapsed) return;
+        (_index, _asset) = (to, asset);
+        await ShowAsync();
+    }
+
+    private void ShowInfo()
+    {
+        InfoRows.Children.Clear();
+        foreach (var (label, value) in AssetInfo.Rows(_asset))
+        {
+            InfoRows.Children.Add(new StackPanel
+            {
+                Children =
+                {
+                    new TextBlock { Text = label, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
+                    new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                },
+            });
+        }
+    }
+
+    private void OnKey(object sender, KeyRoutedEventArgs e)
+    {
+        e.Handled = true;
+        switch (e.Key)
+        {
+            case VirtualKey.Left when Scroller.ZoomFactor <= 1.01: Go(-1); break;
+            case VirtualKey.Right when Scroller.ZoomFactor <= 1.01: Go(1); break;
+            case VirtualKey.Escape: _close(_index); break;
+            case VirtualKey.Delete: Delete(); break;
+            case VirtualKey.I: InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e); break;
+            default: e.Handled = false; break;
+        }
+    }
+
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (Scroller.ZoomFactor > 1.01) { Scroller.ChangeView(0, 0, 1); return; }
+        var p = e.GetPosition(Picture);
+        Scroller.ChangeView(p.X * 3 - Scroller.ViewportWidth / 2, p.Y * 3 - Scroller.ViewportHeight / 2, 3);
+    }
+
+    private void OnInfo(object sender, RoutedEventArgs e) => InfoPanel.Visibility = InfoButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    private void OnClose(object sender, RoutedEventArgs e) => _close(_index);
+    private void OnPrevious(object sender, RoutedEventArgs e) => Go(-1);
+    private void OnNext(object sender, RoutedEventArgs e) => Go(1);
+    private void OnDelete(object sender, RoutedEventArgs e) => Delete();
+    private async void OnSaveCopy(object sender, RoutedEventArgs e) => await _actions.SaveCopiesAsync(Space, new[] { _asset });
+
+    private async void Delete()
+    {
+        Player.MediaPlayer?.Pause();
+        // The photo on screen, not whatever is at its place in the list.
+        if (await _actions.DeleteAsync(Space, new[] { _asset })) _close(-1);
+        else Focus(FocusState.Programmatic);
+    }
+
+    private async void OnOpenExternal(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var copy = await _services.Originals.CopyToOpenAsync(Space, _asset);
+            if (!await Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(copy)))
+                Tell("Windows has no app for this file.", InfoBarSeverity.Warning);
+        }
+        catch (Exception error) { Tell(error.UserMessage("Could not open the file."), InfoBarSeverity.Warning); }
+    }
+
+    private async void OnEdit(object sender, RoutedEventArgs e)
+    {
+        var asset = _asset;
+        Busy.IsActive = true;
+        EditorPage editor;
+        try
+        {
+            var path = await _services.Originals.GetAsync(Space, asset);
+            if (asset != _asset) return;
+            editor = new EditorPage(_services, asset, path);
+            await editor.PrepareAsync();
+        }
+        catch (Exception error)
+        {
+            Tell(error is CoreException ? error.UserMessage() : "Windows cannot open the original of this photo, so it cannot be edited here.", InfoBarSeverity.Warning);
+            return;
+        }
+        Busy.IsActive = false;
+        if (asset != _asset) return;
+        editor.Closed += async saved =>
+        {
+            Surface.Children.Remove(editor);
+            Focus(FocusState.Programmatic);
+            if (saved) await _actions.CopySavedAsync();
+        };
+        Microsoft.UI.Xaml.Controls.Grid.SetRowSpan(editor, 2);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumnSpan(editor, 2);
+        Surface.Children.Add(editor);
+    }
+}

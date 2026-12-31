@@ -1,0 +1,38 @@
+<Window x:Class="MySynologyPhotos.Desktop.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="MySynology Photos">
+    <Window.SystemBackdrop><MicaBackdrop /></Window.SystemBackdrop>
+    <Grid x:Name="Root" x:FieldModifier="private">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TitleBar x:Name="AppTitleBar" x:FieldModifier="private" Title="MySynology Photos">
+            <TitleBar.IconSource><ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.png" /></TitleBar.IconSource>
+            <AutoSuggestBox x:Name="SearchBox" x:FieldModifier="private" Width="360" PlaceholderText="Search photos" QueryIcon="Find"
+                            QuerySubmitted="OnSearch" AutomationProperties.AutomationId="Search" />
+        </TitleBar>
+        <NavigationView x:Name="Nav" x:FieldModifier="private" Grid.Row="1" IsBackButtonVisible="Collapsed" OpenPaneLength="220"
+                        SelectionChanged="OnNavigate" ItemInvoked="OnInvoked" IsSettingsVisible="True">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Library" Tag="Library" AutomationProperties.AutomationId="Nav.Library"><NavigationViewItem.Icon><FontIcon Glyph="&#xE91B;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Favorites" Tag="Favorites" AutomationProperties.AutomationId="Nav.Favorites"><NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Map" Tag="Map" AutomationProperties.AutomationId="Nav.Map"><NavigationViewItem.Icon><FontIcon Glyph="&#xE909;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItemHeader Content="Collections" />
+                <NavigationViewItem Content="Albums" Tag="Albums" AutomationProperties.AutomationId="Nav.Albums"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7AA;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="People" Tag="People" AutomationProperties.AutomationId="Nav.People"><NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Places" Tag="Places" AutomationProperties.AutomationId="Nav.Places"><NavigationViewItem.Icon><FontIcon Glyph="&#xE81D;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Subjects" Tag="Subjects" AutomationProperties.AutomationId="Nav.Subjects"><NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Tags" Tag="Tags" AutomationProperties.AutomationId="Nav.Tags"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8EC;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItemSeparator />
+                <NavigationViewItem Content="Recently Deleted" Tag="Trash" AutomationProperties.AutomationId="Nav.Trash"><NavigationViewItem.Icon><FontIcon Glyph="&#xE74D;" /></NavigationViewItem.Icon></NavigationViewItem>
+            </NavigationView.MenuItems>
+            <Grid x:Name="PageHost" x:FieldModifier="private" />
+        </NavigationView>
+        <Grid x:Name="SignInHost" x:FieldModifier="private" Grid.Row="1" />
+        <Grid x:Name="Overlay" x:FieldModifier="private" Grid.Row="1" Visibility="Collapsed" />
+        <InfoBar x:Name="Toast" x:FieldModifier="private" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="24" MaxWidth="640"
+                 AutomationProperties.AutomationId="Toast" />
+    </Grid>
+</Window>

@@ -166,6 +166,17 @@ public sealed class OriginalsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Another_program_gets_a_copy_that_sign_out_removes()
+    {
+        var copy = await _store.CopyToOpenAsync(Space.Personal, Make.Asset(1, "Beach.exe"));
+        Assert.Equal("Beach.jpg", Path.GetFileName(copy));
+        File.WriteAllText(copy, "changed");
+        Assert.Equal(100, new FileInfo(await _store.GetAsync(Space.Personal, Make.Asset(1, "Beach.exe"))).Length);
+        _store.Forget();
+        Assert.False(File.Exists(copy));
+    }
+
+    [Fact]
     public async Task Drops_the_oldest_but_never_the_one_just_asked_for()
     {
         _limit = 250;

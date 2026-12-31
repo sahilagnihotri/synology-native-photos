@@ -1,0 +1,179 @@
+using MySynologyPhotos.Auth;
+
+namespace MySynologyPhotos.Desktop.Demo;
+
+/// <summary>
+/// A made up library for development: start a Debug build with the argument
+/// "demo". No NAS, no network and no real settings are touched. Not compiled
+/// into Release builds. Any password signs in; the two-factor code is 123456.
+/// </summary>
+internal static class DemoLibrary
+{
+    public static string Folder { get; } = Path.Combine(Path.GetTempPath(), "MySynologyPhotos-demo");
+
+    public static Services Services()
+    {
+        var paths = AppPaths.Under(Folder);
+        paths.Create();
+        return new Services(new DemoCore(paths.Cache), new Memory(), paths);
+    }
+
+    private sealed class Memory : ISecretStore
+    {
+        private readonly Dictionary<string, byte[]> _items = [];
+        public byte[]? Read(string name) => _items.GetValueOrDefault(name);
+        public void Write(string name, byte[] value) => _items[name] = value;
+        public void Delete(string name) => _items.Remove(name);
+    }
+}
+
+internal sealed class DemoCore : IPhotosCore
+{
+    private readonly string _cache;
+    private readonly Lock _lock = new();
+    private readonly List<Asset> _assets = [];
+    private readonly List<(Asset Asset, RecycleItem Item)> _bin = [];
+    private bool _imported;
+
+    private static readonly (string Name, double Lat, double Lon)[] Places =
+        [("Oslo", 59.91, 10.75), ("Bergen", 60.39, 5.32), ("Lisbon", 38.72, -9.14), ("Kyoto", 35.01, 135.77), ("Mumbai", 19.08, 72.88), ("New York", 40.71, -74.0)];
+
+    public DemoCore(string cache)
+    {
+        _cache = cache;
+        var random = new Random(7);
+        var time = new DateTimeOffset(2026, 12, 30, 18, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+        for (var i = 0; i < 20_000; i++)
+        {
+            time -= random.Next(20) == 0 ? random.Next(86400 * 6) : random.Next(3000);
+            var video = i % 17 == 5;
+            var place = random.Next(3) == 0 ? Places[random.Next(Places.Length)] : default;
+            _assets.Add(new Asset(i + 1, i + 100_001, $"{i}_{time}", $"IMG_{9999 - i % 9000:0000}.{(video ? "MOV" : "JPG")}", video ? MediaKind.Video : MediaKind.Photo,
+                time, null, 4032, 3024, (ulong)(2_000_000 + i), Space.Personal, null, (byte)(i % 11 == 0 ? 5 : 0), "", "Demo Camera", "f/1.8", "1/120 s", "26 mm", "100", "",
+                video ? "83000" : "", video ? "30" : "", video ? "h264" : "", video ? "mov" : "",
+                place.Name is null ? null : place.Lat + random.NextDouble() * .3, place.Name is null ? null : place.Lon + random.NextDouble() * .3));
+        }
+    }
+
+    private static Asset[] Page(IEnumerable<Asset> all, uint offset, uint limit) => [.. all.Skip((int)offset).Take((int)limit)];
+    private T Locked<T>(Func<T> read) { lock (_lock) return read(); }
+    private IEnumerable<Asset> Visible => _imported ? _assets : [];
+
+    // Session
+    public Task<CertInfo> FetchCertificate(string host) => Task.FromResult(new CertInfo([1, 2, 3], string.Concat(Enumerable.Range(16, 32).Select(i => i.ToString("x2"))), "CN=demo-nas"));
+    public async Task<Session> Login(Connection connection, string username, string password, string? otpCode, string? deviceToken)
+    {
+        await Task.Delay(300);
+        if (deviceToken is null && otpCode != "123456") throw new CoreException.OtpRequired();
+        return new Session("demo", null, username, "device");
+    }
+    public Task<SessionState> RestoreSession(Connection connection, Session session) => Task.FromResult(SessionState.Valid);
+    public Task SignOut() => Task.CompletedTask;
+    public Task<ApiCapability[]> ProbeCapabilities() => Task.FromResult<ApiCapability[]>([]);
+
+    // Library
+    public ulong AssetCount(Space space) => Locked(() => (ulong)Visible.Count());
+    public Asset[] FetchAssets(Space space, uint offset, uint limit) => Locked(() => Page(Visible, offset, limit));
+    public DayCount[] DateHistogram(Space space) => Locked(() => Visible.GroupBy(a => a.takenAt!.Value / 86400 * 86400).Select(g => new DayCount(g.Key, (uint)g.Count())).ToArray());
+    public Asset[] LocatedAssets(Space space) => Locked(() => Visible.Where(a => a.latitude is not null).ToArray());
+    public CrawlProgress CrawlProgress(Space space) => new(space, 0, 0, _imported);
+    public async Task<CrawlProgress> CrawlSpace(Space space, FfiCrawlObserver observer)
+    {
+        for (uint i = 1; i <= 8; i++) { await Task.Delay(150); observer.OnProgress(new(space, i * 2500, 20_000, false)); }
+        _imported = true;
+        return new(space, 20_000, 20_000, true);
+    }
+    public async Task<CrawlProgress> ReconcileDelta(Space space) { await Task.Delay(500); var n = AssetCount(space); return new(space, n, n, true); }
+
+    private IEnumerable<Asset> Filter(MediaKind? kind, long? after, long? before, byte? rating) => Visible.Where(a =>
+        (kind is null || a.mediaKind == kind) && (after is null || a.takenAt >= after) && (before is null || a.takenAt <= before) && (rating is null || a.rating >= rating));
+    public Asset[] FilterAssets(Space space, MediaKind? mediaKind, long? takenAfter, long? takenBefore, byte? minRating, uint offset, uint limit) =>
+        Locked(() => Page(Filter(mediaKind, takenAfter, takenBefore, minRating), offset, limit));
+    public ulong FilterCount(Space space, MediaKind? mediaKind, long? takenAfter, long? takenBefore, byte? minRating) =>
+        Locked(() => (ulong)Filter(mediaKind, takenAfter, takenBefore, minRating).Count());
+    public Task<Asset[]> FilterItemsRemote(Space space, long? startTime, long? endTime, long? personId, long? geocodingId, uint offset, uint limit) =>
+        Task.FromResult(Locked(() => Page(Filter(null, startTime, endTime, null).Where(a => a.id % 9 == (personId ?? geocodingId) % 9), offset, limit)));
+    public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => Task.FromResult(Locked(() => Page(Visible.Where(a => collection switch
+    {
+        DiscoveryCollection.Favorites => a.rating == 5, DiscoveryCollection.Album c => a.id % 40 == c.id, DiscoveryCollection.Person c => a.id % 60 == c.id,
+        DiscoveryCollection.Place c => a.id % 50 == c.id, DiscoveryCollection.Tag c => a.id % 70 == c.id, _ => false,
+    }), offset, limit)));
+    public Task<Asset[]> SearchAssets(string keyword, uint offset, uint limit) => SearchAssetsFiltered(keyword, new(null, null), offset, limit);
+    public Task<Asset[]> SearchAssetsFiltered(string keyword, SearchFilters filters, uint offset, uint limit) =>
+        Task.FromResult(Locked(() => Page(Visible.Where(a => a.filename.Contains(keyword, StringComparison.OrdinalIgnoreCase)), offset, limit)));
+
+    // Collections
+    private static Task<T[]> Once<T>(uint offset, IEnumerable<T> items) => Task.FromResult<T[]>(offset == 0 ? [.. items] : []);
+    public Task<Album[]> FetchAlbums(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 12).Select(i => new Album(i, $"Album {i}", 500, $"{i}_x", 100_000 + i, i == 2, i == 3, Space.Personal)));
+    public Album[] FetchLocalAlbums(Space space) => [];
+    public Task<Person[]> FetchPeople(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 9).Select(i => new Person(i, i == 9 ? "" : $"Person {i}", 333, 100_000 + i, true)));
+    public Task<Place[]> FetchPlaces(uint offset, uint limit) => Once(offset, Places.Select((p, i) => new Place(i + 1, p.Name, "", "", "", 400)));
+    public Task<Subject[]> FetchSubjects(uint offset, uint limit) => Once(offset, new[] { new Subject(1, "Beach", 12), new Subject(2, "Dog", 40) });
+    public Task<Tag[]> FetchTags(uint offset, uint limit) => Once(offset, new[] { new Tag(1, "family", 285), new Tag(2, "travel", 285) });
+    public Task<SearchFacets> FetchSearchFacets() => Task.FromResult(new SearchFacets([], [], [], []));
+
+    // Pictures: a colour and a hill per photo, as an uncompressed bitmap
+    private static byte[] Picture(long seed, int w, int h)
+    {
+        var r = new Random((int)seed);
+        byte[] sky = [(byte)r.Next(120, 256), (byte)r.Next(90, 220), (byte)r.Next(60, 220)], ground = [(byte)r.Next(100), (byte)r.Next(60, 160), (byte)r.Next(100)];
+        var (peak, high) = (r.NextDouble(), .3 + r.NextDouble() * .4);
+        var row = (w * 3 + 3) / 4 * 4;
+        var data = new byte[54 + row * h];
+        (data[0], data[1]) = ((byte)'B', (byte)'M');
+        BitConverter.TryWriteBytes(data.AsSpan(2), data.Length); data[10] = 54; data[14] = 40;
+        BitConverter.TryWriteBytes(data.AsSpan(18), w); BitConverter.TryWriteBytes(data.AsSpan(22), h); data[26] = 1; data[28] = 24;
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var hill = (double)y / h < high - Math.Abs((double)x / w - peak) * .6; // rows run from the bottom up
+                for (var c = 0; c < 3; c++) data[54 + y * row + x * 3 + c] = hill ? ground[c] : (byte)(sky[c] * (.7 + .3 * y / h));
+            }
+        return data;
+    }
+    public async Task<ThumbnailData> Thumbnail(Space space, long unitId, string cacheKey, ThumbnailSize size)
+    {
+        await Task.Delay(30);
+        return size == ThumbnailSize.Xl ? new("", Picture(unitId, 1280, 960)) : new("", Picture(unitId, 320, 240));
+    }
+    public async Task<string> DownloadOriginal(Space space, long unitId, string cacheKey)
+    {
+        await Task.Delay(400);
+        var folder = Directory.CreateDirectory(Path.Combine(_cache, "originals")).FullName;
+        var path = Path.Combine(folder, $"syno-orig-{unitId}");
+        await File.WriteAllBytesAsync(path, Picture(unitId, 4032, 3024));
+        return path;
+    }
+    public Task<VideoPlaybackSource> VideoPlaybackSource(Space space, Asset asset) => throw new CoreException.Network("demo");
+
+    // Changes, in memory only
+    public Task<RecycleBinStatus> RecycleBinStatus() => Task.FromResult(Interop.RecycleBinStatus.Enabled);
+    public Task DeleteAssets(Space space, long[] assetIds)
+    {
+        lock (_lock)
+            foreach (var asset in _assets.Where(a => assetIds.Contains(a.id)).ToArray())
+            {
+                _assets.Remove(asset);
+                _bin.Add((asset, new($"/home/#recycle/Photos/{asset.id}/{asset.filename}", asset.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), asset.fileSize!.Value, asset.mediaKind)));
+            }
+        return Task.CompletedTask;
+    }
+    public Task<RecycleItem[]> FetchRecentlyDeleted(uint offset, uint limit) => Task.FromResult(Locked(() => _bin.Skip((int)offset).Take((int)limit).Select(b => b.Item).ToArray()));
+    public Task RestoreRecentlyDeleted(string[] recyclePaths)
+    {
+        lock (_lock)
+            foreach (var entry in _bin.Where(b => recyclePaths.Contains(b.Item.recyclePath)).ToArray())
+            {
+                _bin.Remove(entry);
+                _assets.Insert(Math.Max(0, _assets.FindIndex(a => a.takenAt <= entry.Asset.takenAt)), entry.Asset);
+            }
+        return Task.CompletedTask;
+    }
+    public Task EmptyRecentlyDeleted(string[] recyclePaths) { lock (_lock) _bin.RemoveAll(b => recyclePaths.Contains(b.Item.recyclePath)); return Task.CompletedTask; }
+    public Task<byte[]> RecycleThumbnail(string recyclePath, string size) => Task.FromResult(Picture(100_000 + long.Parse(recyclePath.Split('/')[4]), 320, 240));
+    public async Task SaveEditedPhoto(string filename, byte[] jpeg)
+    {
+        await File.WriteAllBytesAsync(Path.Combine(_cache, filename), jpeg);
+        lock (_lock) _assets.Insert(0, _assets[0] with { id = 900_000 + _assets.Count, unitId = 900_000 + _assets.Count, cacheKey = filename, filename = filename });
+    }
+}

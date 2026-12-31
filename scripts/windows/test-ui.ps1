@@ -1,0 +1,136 @@
+<#
+Drives the real Windows app through every page with the made up library of the
+Debug build (argument "demo"): no NAS, no network, no real settings.
+It uses Windows UI Automation, the interface of screen readers, so it moves no
+mouse, needs no focus and also works while the screen is off. It cannot see
+drawing mistakes.
+Usage: scripts/windows/test-ui.ps1 [-NoBuild]
+#>
+param([switch]$NoBuild)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\common.ps1"
+if (-not $NoBuild) { & "$PSScriptRoot\build-app.ps1" -Configuration Debug }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+
+$element = [System.Windows.Automation.AutomationElement]
+$below = [System.Windows.Automation.TreeScope]::Descendants
+$data = Join-Path ([System.IO.Path]::GetTempPath()) 'MySynologyPhotos-demo'
+$script:checks = 0
+
+# WinUI and UI Automation both work with delays, so everything waits for a result.
+function Wait-For([string]$What, [scriptblock]$Test, [int]$Seconds = 15) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    do {
+        if ($app.HasExited) { throw "The app stopped with code $($app.ExitCode) while waiting for: $What" }
+        try { $result = & $Test } catch [System.Windows.Automation.ElementNotAvailableException] { $result = $null }
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $end)
+    throw "Timed out: $What"
+}
+function Get-Window { $app.Refresh(); $element::FromHandle($app.MainWindowHandle) }
+function Find-All($Property, $Value) { (Get-Window).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($Property, $Value)) }
+function Find-Id([string]$Id) { Wait-For "control $Id" { @(Find-All $element::AutomationIdProperty $Id)[0] } }
+function Find-Text([string]$Pattern) { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text)) | Where-Object { $_.Current.Name -like $Pattern } | Select-Object -First 1 }
+# Cells are reused, so they come in no order. The newest sample photo has the highest name.
+function Find-Photos { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -match '^(Photo|Video) ' } | Sort-Object { $_.Current.Name -replace '^\w+ ', '' } -Descending }
+function Get-Pattern($Control, $Pattern) { $found = $null; if ($Control.TryGetCurrentPattern($Pattern, [ref]$found)) { $found } }
+function Invoke-Control($Control) {
+    if ($Control -is [string]) { $id = $Control; $Control = Wait-For "enabled $id" { $c = Find-Id $id; if ($c.Current.IsEnabled) { $c } } }
+    $p = Get-Pattern $Control ([System.Windows.Automation.InvokePattern]::Pattern)
+    if ($p) { $p.Invoke(); return }
+    $p = Get-Pattern $Control ([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($p) { $p.Toggle(); return }
+    (Get-Pattern $Control ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+}
+# A dialog ignores its buttons until it is fully open.
+function Close-Dialog([string]$Button) { Wait-For "the dialog to close with $Button" { $b = @(Find-All $element::AutomationIdProperty $Button)[0]; if ($b) { Invoke-Control $b; Start-Sleep -Milliseconds 300 }; @(Find-All $element::AutomationIdProperty $Button).Count -eq 0 } | Out-Null; $script:checks++ }
+function Set-Text([string]$Id, [string]$Value) { (Get-Pattern (Find-Id $Id) ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue($Value) }
+function Select-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; (Get-Pattern $p ([System.Windows.Automation.SelectionItemPattern]::Pattern)).AddToSelection() }
+function Open-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; Invoke-Control $p }
+function Assert-Text([string]$Pattern) { [void](Wait-For "text '$Pattern'" { Find-Text $Pattern }); $script:checks++ }
+function Assert-Gone([string]$Id) { [void](Wait-For "$Id to close" { @(Find-All $element::AutomationIdProperty $Id).Count -eq 0 }); $script:checks++ }
+
+if (Test-Path $data) { Remove-Item $data -Recurse -Force } # only ever holds the made up library
+$exe = Join-Path $RepoRoot 'build\windows\dotnet\bin\MySynologyPhotos.App\debug_win-x64\MySynologyPhotos.exe'
+$app = Start-Process $exe -ArgumentList 'demo' -PassThru
+$watch = [System.Diagnostics.Stopwatch]::StartNew()
+try {
+    [void](Wait-For 'the window' { $app.Refresh(); $app.MainWindowHandle -ne 0 } 30)
+
+    Write-Step 'Sign in: certificate, then two-factor code'
+    Set-Text Host 'http://demo-nas'; Set-Text Username 'demo'; Set-Text Password 'secret'
+    Invoke-Control SignIn
+    Assert-Text 'Use an https:// address*'
+    Set-Text Host 'demo-nas'; Invoke-Control SignIn
+    Assert-Text '10:11:12:*'
+    Invoke-Control ApproveCertificate
+    Assert-Text 'Enter your two-factor code*'
+    Set-Text Otp '000000'; Invoke-Control SignIn
+    Assert-Text 'That code was not accepted*'
+    Set-Text Otp '123456'; Invoke-Control SignIn
+    Assert-Text '20,000 items'
+
+    Write-Step 'Delete: cancel, confirm, undo'
+    Select-Photo 0; Select-Photo 2
+    Assert-Text '2 of 20,000 items selected'
+    Invoke-Control Delete; Assert-Text 'Delete 2 items?*'
+    Close-Dialog CloseButton
+    Assert-Text '2 of 20,000 items selected'
+    Invoke-Control Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Assert-Text '19,998 items'
+
+    Write-Step 'Recently Deleted: restore, delete permanently'
+    Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'
+    $items = (Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+    (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Invoke-Control Trash.Restore; Assert-Text '1 item in your Synology recycle bin'
+    $items = (Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+    (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog CloseButton
+    Assert-Text '1 of 1 selected'
+    Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton; Assert-Text 'Nothing here'
+    Invoke-Control Nav.Library; Assert-Text '19,999 items'
+
+    Write-Step 'Viewer and editor'
+    $second = (Wait-For 'photos' { $all = @(Find-Photos); if ($all.Count -gt 1) { $all } })[1].Current.Name -replace '^\w+ ([^,]+),.*', '$1'
+    Open-Photo 0
+    Invoke-Control Viewer.Next
+    [void](Wait-For "the viewer to show $second" { (Find-Id Viewer.Name).Current.Name -eq $second }); $script:checks++
+    Invoke-Control Viewer.Info; Assert-Text 'Demo Camera'
+    Invoke-Control Viewer.Edit
+    Invoke-Control Editor.Right; Invoke-Control Editor.Save
+    Assert-Gone Editor.Save
+    Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
+    Assert-Text '20,000 items'
+
+    Write-Step 'Search, collections, map'
+    $box = (Find-Id Search).FindFirst($below, [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, 'TextBox'))
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990')
+    Invoke-Control Search
+    [void](Wait-For 'the search result' { (Find-Text '3 items') -and @(Find-Photos).Count -eq 3 -and @(Find-Photos)[0].Current.Name -like '*IMG_9990*' }); $script:checks++
+    foreach ($page in @('Albums', 'Album 1'), @('People', 'Person 1'), @('Places', 'Oslo'), @('Tags', 'family')) {
+        Invoke-Control "Nav.$($page[0])"
+        $tile = Wait-For "tile $($page[1])" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$($page[1])*" } | Select-Object -First 1 }
+        Invoke-Control $tile
+        [void](Wait-For "photos of $($page[1])" { (Find-Id Title).Current.Name -like "$($page[1])*" -and @(Find-Photos).Count -gt 0 }); $script:checks++
+    }
+    Invoke-Control Nav.Subjects; Assert-Text 'Beach*'
+    Invoke-Control Nav.Favorites
+    [void](Wait-For 'favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 }); $script:checks++
+    Invoke-Control Nav.Map; Assert-Text '*photos with a location'
+
+    Write-Step 'Settings and sign out'
+    Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'
+    Invoke-Control SignOut; Assert-Text 'Sign in to your NAS'
+    if ((Get-Pattern (Find-Id Username) ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value -ne 'demo') { throw 'The username is not kept after sign out.' }
+    $log = Join-Path $data 'last-error.txt'
+    if (Test-Path $log) { throw "The app logged an error:`n$(Get-Content $log -Raw)" }
+    Write-Step ("UI test passed: {0} checks in {1:0} s" -f $script:checks, $watch.Elapsed.TotalSeconds)
+}
+catch {
+    Write-Host "UI test failed after $($script:checks) checks: $_"
+    if (-not $app.HasExited) { Write-Host 'On screen:'; (Get-Window).FindAll($below, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name } | Select-Object -First 80 | ForEach-Object { Write-Host "  $($_.Current.AutomationId) | $($_.Current.Name)" } }
+    throw
+}
+finally { if (-not $app.HasExited) { Stop-Process -Id $app.Id } }
