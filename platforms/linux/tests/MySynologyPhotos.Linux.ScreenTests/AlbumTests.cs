@@ -12,7 +12,7 @@ using MySynologyPhotos.Desktop.Demo;
 namespace MySynologyPhotos.ScreenTests;
 
 /// <summary>Albums and favorites, from the grid, the viewer and the page with the albums.</summary>
-public class AlbumScreens
+public partial class AlbumScreens
 {
     // Helpers
 
@@ -77,12 +77,15 @@ public class AlbumScreens
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             object? Run() => method!.Invoke(Library, BindingFlags.DoNotWrapExceptions, null, args, null);
-            // Only the calls that the tests break: these three kinds of answers.
+            // Only the calls that the tests break or hold. Pages of an album have the place of their first photo behind the name.
             if (method!.ReturnType == typeof(Task)) return First(async () => { await (Task)Run()!; return true; });
             if (method.ReturnType == typeof(Task<Album[]>)) return First(() => (Task<Album[]>)Run()!);
+            if (method.ReturnType == typeof(Task<Album>)) return First(() => (Task<Album>)Run()!);
+            if (method.ReturnType == typeof(Task<RecycleBinStatus>)) return First(() => (Task<RecycleBinStatus>)Run()!);
+            if (method.Name == nameof(IPhotosCore.FetchAssetsFor)) return First(() => (Task<Asset[]>)Run()!, $" {args![1]}");
             return Run();
 
-            async Task<T> First<T>(Func<Task<T>> run) { if (Before is not null) await Before(method.Name); return await run(); }
+            async Task<T> First<T>(Func<Task<T>> run, string page = "") { if (Before is not null) await Before(method.Name + page); return await run(); }
         }
     }
 
@@ -167,6 +170,67 @@ public class AlbumScreens
         await s.Text("1 item added to \"Album 11\"");
         Assert.Equal((500u, 501u), (await Count(s, "Album 10"), await Count(s, "Album 11")));
         Assert.Equal(12, (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Length); // no "Winter"
+    });
+
+    [Fact]
+    public Task Enter_in_the_list_never_adds_to_an_album_that_was_not_shown_as_chosen() => Screen.Run(async s =>
+    {
+        async Task<ListBox> Open()
+        {
+            s.Click(s.Photos[0], button: MouseButton.Right);
+            await s.Menu("Add to album...");
+            var list = await s.Find<ListBox>("Album.List");
+            s.Window.KeyTextInput("Winter");
+            s.Press(Key.Tab);
+            Assert.True(list.IsKeyboardFocusWithin);
+            Assert.Null(list.SelectedItem); // the keyboard alone chooses nothing
+            await s.Enabled("Dialog.Action");
+            return list;
+        }
+        async Task Unchanged()
+        {
+            await Task.Delay(100);
+            Assert.NotNull(s.Now("Dialog"));
+            Assert.Null(s.Now("Toast"));
+            Assert.Equal((500u, 500u), (await Count(s, "Album 1"), await Count(s, "Album 10")));
+        }
+        var list = await Open();
+        s.Down(Key.Enter); // chooses, and the name goes away
+        s.Down(Key.Enter); // the same press, held down
+        s.Up(Key.Enter);
+        await Unchanged();
+        Assert.Equal("Album 1", (list.SelectedItem as Library.Tile)?.Name);
+        Assert.Equal("", (await s.Find<TextBox>("Album.Name")).Text);
+        // Ctrl and an arrow moves the keyboard only. Then Enter means another album than the chosen one.
+        s.Press(Key.Down, RawInputModifiers.Control);
+        s.Press(Key.Enter);
+        await Unchanged();
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+
+        list = await Open();
+        s.Press(Key.Space);
+        await Unchanged();
+        Assert.Equal("Album 1", (list.SelectedItem as Library.Tile)?.Name);
+        s.Press(Key.Down);
+        Assert.Equal("Album 10", (list.SelectedItem as Library.Tile)?.Name);
+        s.Press(Key.Up);
+        await Unchanged();
+        // Two clicks choose and add nothing.
+        var at = s.Middle(s.Every<ListBoxItem>().First(i => AutomationProperties.GetName(i)?.StartsWith("Album 10,", StringComparison.Ordinal) == true));
+        s.Click(at);
+        s.Click(at);
+        await Unchanged();
+        Assert.Equal("Album 10", (list.SelectedItem as Library.Tile)?.Name);
+        s.Press(Key.Enter); // it was chosen before
+        await s.Text("1 item added to \"Album 10\"");
+        Assert.Equal((500u, 501u), (await Count(s, "Album 1"), await Count(s, "Album 10")));
+        Assert.Equal(12, (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Length); // no "Winter"
+
+        await Open();
+        s.Press(Key.Tab, RawInputModifiers.Shift); // back in the name box, Enter means the name
+        s.Press(Key.Enter);
+        await s.Text("Album \"Winter\" created with 1 item");
     });
 
     [Fact]

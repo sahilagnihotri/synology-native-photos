@@ -155,8 +155,8 @@ public sealed class MainWindow : Window
             var actionButton = Ui.Button(action, "Dialog.Action", () => answer.TrySetResult(true), accent: form is not null);
             if (form is not null)
             {
-                actionButton.IsEnabled = form.IsComplete;
-                form.Changed += () => actionButton.IsEnabled = form.IsComplete;
+                actionButton.IsEnabled = form.Choice is not null;
+                form.Changed += () => actionButton.IsEnabled = form.Choice is not null;
             }
             buttons.Children.Add(actionButton);
         }
@@ -169,11 +169,14 @@ public sealed class MainWindow : Window
             Child = Ui.Column(16, Ui.Title(title).Id("Dialog.Title"), content, buttons),
         }.Paint(Border.BackgroundProperty, Ui.Card).Paint(Border.BorderBrushProperty, Ui.Line).Id("Dialog", title);
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
-        // Also what a control took already: Enter in a list chooses the item, and then it is done. On a button it means that button.
+        // Enter also chooses the item of a list. It accepts only what was chosen before, so that the user has seen what it will be.
+        object? shown = null;
+        card.AddHandler(KeyDownEvent, (_, _) => shown = form?.Choice, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Also what a control took already, as the list does with Enter. On a button it means that button.
         card.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape) answer.TrySetResult(false);
-            else if (e.Key == Key.Enter && e.Source is not Button && form is { IsComplete: true }) answer.TrySetResult(true);
+            else if (e.Key == Key.Enter && e.Source is not Button && !Ui.IsHeld && shown is not null && shown.Equals(form?.Choice)) answer.TrySetResult(true);
             // A key that counts as handled writes nothing into a text box.
             else if (e.Key == Key.Tab || e.Source is TextBox) return;
             e.Handled = true;

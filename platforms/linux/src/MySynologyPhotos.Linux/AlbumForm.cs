@@ -10,8 +10,8 @@ namespace MySynologyPhotos.Desktop;
 /// <summary>What a dialog shows when the user has to fill something in. See <see cref="MainWindow.ShowFormAsync"/>.</summary>
 public abstract class DialogForm : Decorator
 {
-    /// <summary>Everything needed is there, so the dialog can be accepted.</summary>
-    public abstract bool IsComplete { get; }
+    /// <summary>What accepting the dialog now would act on. Null while something is missing.</summary>
+    public abstract object? Choice { get; }
     public event Action? Changed;
     /// <summary>Where the keyboard starts.</summary>
     public abstract Control First { get; }
@@ -54,7 +54,7 @@ internal sealed class AlbumForm : DialogForm
 
     public Tile? Album => _albums.SelectedItem as Tile;
     public string? NewName => Collections.AlbumName(_name.Text);
-    public override bool IsComplete => Album is not null || NewName is not null;
+    public override object? Choice => (object?)Album ?? NewName;
     public override Control First => _name;
 
     private async Task LoadAsync()
