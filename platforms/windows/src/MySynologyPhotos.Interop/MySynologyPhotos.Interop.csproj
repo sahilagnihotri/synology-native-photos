@@ -1,17 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The generated bindings and the native core. Build the core first with
-       scripts/windows/build-core.ps1; the check below says so when it is missing. -->
+       scripts/windows/build-core.ps1 or scripts/linux/build.sh; the check below says so when it is missing. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CoreConfiguration Condition="'$(CoreConfiguration)' == '' and '$(Configuration)' == 'Debug'">debug</CoreConfiguration>
     <CoreConfiguration Condition="'$(CoreConfiguration)' == ''">release</CoreConfiguration>
-    <CoreDll>$(RepoRoot)build\windows\core\$(CoreConfiguration)\photoscore.dll</CoreDll>
+    <CoreDll Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(RepoRoot)build\windows\core\$(CoreConfiguration)\photoscore.dll</CoreDll>
+    <CoreDll Condition="'$(CoreDll)' == ''">$(RepoRoot)build/linux/core/$(CoreConfiguration)/libphotoscore.so</CoreDll>
+    <CoreScript Condition="$([MSBuild]::IsOSPlatform('Windows'))">pwsh scripts/windows/build-core.ps1 -Configuration</CoreScript>
+    <CoreScript Condition="'$(CoreScript)' == ''">scripts/linux/build.sh</CoreScript>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="$(CoreDll)" Link="photoscore.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CoreDll)" Link="$([System.IO.Path]::GetFileName('$(CoreDll)'))" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CheckCoreDll" BeforeTargets="BeforeBuild">
-    <Error Condition="!Exists('$(CoreDll)')" Text="Missing $(CoreDll). Run: pwsh scripts/windows/build-core.ps1 -Configuration $(CoreConfiguration)" />
+    <Error Condition="!Exists('$(CoreDll)')" Text="Missing $(CoreDll). Run: $(CoreScript) $(CoreConfiguration)" />
   </Target>
 </Project>

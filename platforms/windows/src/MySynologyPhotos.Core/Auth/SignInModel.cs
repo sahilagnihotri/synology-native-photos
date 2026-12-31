@@ -115,7 +115,7 @@ public sealed partial class SignInModel : ObservableObject
             return;
         }
         try { _secrets.SaveCertificate(_certificateHost, certificate.der); }
-        catch (Exception) { Fail("Could not save the certificate in Windows Credential Manager."); return; }
+        catch (Exception) { Fail($"Could not save the certificate in {Words.SecretStore}."); return; }
         Certificate = null;
         Stage = SignInStage.Ready;
         await SubmitAsync();
@@ -261,8 +261,8 @@ public sealed partial class SignInModel : ObservableObject
         var saved = _settings.Save();
         if (Try(() => _secrets.ClearSession(_account.Host, _account.Username))) return null;
         return saved
-            ? "You are signed out, but Windows Credential Manager did not remove the old session. It will not be used again."
-            : "The saved session could not be removed. Open Credential Manager in Windows and delete the MySynologyPhotos entries.";
+            ? $"You are signed out, but {Words.SecretStore} did not remove the old session. It will not be used again."
+            : "The saved session could not be removed. " + Words.RemoveSecrets;
     }
 
     private static bool Try(Action action)

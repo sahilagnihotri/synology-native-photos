@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Linux app: Avalonia screens on the C# logic that the Windows app has too. Builds on Linux only. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>MySynologyPhotos</AssemblyName>
+    <RootNamespace>MySynologyPhotos.Desktop</RootNamespace>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>1.0.0</Version>
+    <Product>MySynology Photos</Product>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="LibVLCSharp" Version="3.10.2" />
+    <ProjectReference Include="../../../windows/src/MySynologyPhotos.Core/MySynologyPhotos.Core.csproj" />
+    <Using Include="MySynologyPhotos.Interop" />
+    <InternalsVisibleTo Include="MySynologyPhotos.Linux.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../../windows/src/MySynologyPhotos.App/Services.cs;../../../windows/src/MySynologyPhotos.App/ThumbnailService.cs" LinkBase="Shared" />
+    <Compile Include="../../../windows/src/MySynologyPhotos.App/Demo/DemoLibrary.cs" LinkBase="Shared" Condition="'$(Configuration)' == 'Debug'" />
+    <None Include="../../../windows/src/MySynologyPhotos.App/Assets/world.bin;../../../windows/src/MySynologyPhotos.App/Assets/AppIcon.png" LinkBase="Assets" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

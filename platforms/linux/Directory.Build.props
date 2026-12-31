@@ -1,0 +1,4 @@
+<Project>
+  <!-- The same settings as the Windows app. That file sends the output to build/linux on Linux. -->
+  <Import Project="../windows/Directory.Build.props" />
+</Project>

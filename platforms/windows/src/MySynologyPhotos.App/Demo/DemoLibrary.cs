@@ -5,7 +5,7 @@ namespace MySynologyPhotos.Desktop.Demo;
 /// <summary>
 /// A made up library for development: start a Debug build with the argument
 /// "demo". No NAS, no network and no real settings are touched. Not compiled
-/// into Release builds. Any password signs in; the two-factor code is 123456.
+/// into Release builds. The Linux app compiles this file too. Any password signs in; the two-factor code is 123456.
 /// "demo away" starts with a remembered session while the NAS does not answer the
 /// first time; "demo full-bin" starts with 3,000 items in the recycle bin.
 /// </summary>
@@ -172,15 +172,34 @@ internal sealed class DemoCore : IPhotosCore
         var path = Path.Combine(folder, $"syno-orig-{unitId}");
         if ((unitId - 100_001) % 17 == 5) // the videos of the constructor
         {
+#if WINDOWS
             var clips = new Windows.Media.Editing.MediaComposition();
             clips.Clips.Add(Windows.Media.Editing.MediaClip.CreateFromColor(Microsoft.UI.Colors.SteelBlue, TimeSpan.FromSeconds(20)));
             var target = await (await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder)).CreateFileAsync($"syno-orig-{unitId}", Windows.Storage.CreationCollisionOption.ReplaceExisting);
             await clips.RenderToFileAsync(target, Windows.Media.Editing.MediaTrimmingPreference.Fast, Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(Windows.Media.MediaProperties.VideoEncodingQuality.Qvga));
+#else
+            await File.WriteAllBytesAsync(path, Clip());
+#endif
             return path;
         }
         await File.WriteAllBytesAsync(path, Picture(unitId, 4032, 3024));
         return path;
     }
+#if !WINDOWS
+    /// <summary>20 seconds in the simplest video format there is: a header, then every picture as it is. It gets brighter.</summary>
+    private static byte[] Clip()
+    {
+        const int width = 160, height = 120, frames = 200;
+        using var file = new MemoryStream();
+        file.Write("YUV4MPEG2 W160 H120 F10:1 Ip A1:1 C420jpeg\n"u8);
+        for (var i = 0; i < frames; i++)
+        {
+            file.Write("FRAME\n"u8);
+            file.Write([.. Enumerable.Repeat((byte)(60 + i / 2), width * height), .. Enumerable.Repeat((byte)170, width * height / 4), .. Enumerable.Repeat((byte)90, width * height / 4)]);
+        }
+        return file.ToArray();
+    }
+#endif
     public Task<VideoPlaybackSource> VideoPlaybackSource(Space space, Asset asset) => throw new CoreException.Network("demo");
 
     // Changes, in memory only

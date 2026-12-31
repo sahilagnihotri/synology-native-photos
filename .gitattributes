@@ -26,3 +26,6 @@ Cargo.lock text eol=lf
 *.xaml text eol=lf
 *.csproj text eol=lf
 *.iss text eol=lf
+Dockerfile text eol=lf
+*.props text eol=lf
+*.desktop text eol=lf

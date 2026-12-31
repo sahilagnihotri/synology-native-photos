@@ -10,7 +10,8 @@
     <Deterministic>true</Deterministic>
     <Platforms>x64</Platforms>
     <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</RepoRoot>
-    <ArtifactsPath>$(RepoRoot)build\windows\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(RepoRoot)build\windows\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(RepoRoot)build/linux/dotnet</ArtifactsPath>
     <UseArtifactsOutput>true</UseArtifactsOutput>
   </PropertyGroup>
 </Project>

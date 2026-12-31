@@ -203,11 +203,11 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
         return isVideo ? (Extensions.Contains(container) ? container : "mov") : "jpg";
     }
 
-    /// <summary>A name for a copy the user saves: only a file name, valid on Windows, with a media extension.</summary>
+    /// <summary>A name for a copy the user saves: only a file name, valid on Windows (also on Linux, where a disk may be shared with it), with a media extension.</summary>
     public static string CopyName(Asset asset)
     {
         var last = asset.filename.Replace('\\', '/').Split('/')[^1];
-        var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ', '.');
+        var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => c < 32 || "<>:\"/\\|?*".Contains(c) ? '_' : c)).Trim(' ', '.');
         if (DeviceName().IsMatch(stem)) stem = "_" + stem;
         return $"{(stem.Length == 0 ? "photo" : stem)}.{Extension(asset)}";
     }

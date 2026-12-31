@@ -8,7 +8,10 @@ Last Updated: 2026-12-31 (Windows 1.0.0 is finished and the installer in `build/
 
 - [ ] LNX-1: an app for Linux with a package. WinUI does not run on Linux, so
   the screens are new; the Rust core and most of the C# logic are shared. Plan:
-  `documentation/plans/2026-12-31-linux-app.md`.
+  `documentation/plans/2026-12-31-linux-app.md`. Done so far: the core and the
+  shared C# logic build and pass their tests on Linux (135 of 135).
+- [ ] LNX-2: other package formats (Flatpak, AppImage, rpm). Only a `.deb` is planned.
+- [ ] LNX-3: Linux on ARM.
 
 ## 2026-12-31: Windows app 1.0.0
 

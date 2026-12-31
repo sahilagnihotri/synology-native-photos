@@ -4,7 +4,7 @@ using MySynologyPhotos.Trash;
 
 namespace MySynologyPhotos.Desktop;
 
-/// <summary>Everything the pages share, made once at start.</summary>
+/// <summary>Everything the pages share, made once at start. The Linux app compiles this file too.</summary>
 public sealed class Services
 {
     public AppSettings Settings { get; }

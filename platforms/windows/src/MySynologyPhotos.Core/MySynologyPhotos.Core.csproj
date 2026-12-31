@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared with the Linux app (platforms/linux), which compiles it without the Windows parts. -->
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('Windows'))">net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+    <TargetPlatformMinVersion Condition="$([MSBuild]::IsOSPlatform('Windows'))">10.0.19041.0</TargetPlatformMinVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
@@ -9,5 +11,9 @@
     <ProjectReference Include="..\MySynologyPhotos.Interop\MySynologyPhotos.Interop.csproj" />
     <Using Include="MySynologyPhotos.Interop" />
     <InternalsVisibleTo Include="MySynologyPhotos.Tests" />
+    <InternalsVisibleTo Include="MySynologyPhotos.Linux.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <Compile Remove="Auth\CredentialManagerStore.cs;Editing\ImageEditor.cs" />
   </ItemGroup>
 </Project>
