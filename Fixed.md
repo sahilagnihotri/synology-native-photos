@@ -33,6 +33,9 @@ Completed work with commit hashes. Newest at top.
 - Gates on `5d3b7cc`: `ci.ps1 core` and `ci.ps1 windows` exit 0 (core 512 passed, 0
   failed, 1 ignored; app 133/0/0 in Debug and in Release; UI test 76 checks).
   Not run: the Mac gate, see WIN-4.
+- The installer was built again from this and `test-installer.ps1` passed.
+  SHA-256 of `MySynologyPhotos-Setup-1.0.0.exe`:
+  `1A2794A95DAAD0E24331533975B3BE44C835709B0D78F99CA51318EC65B286D2`.
 
 ## Session 2026-12-31: Windows app, the rest of the Mac features
 
