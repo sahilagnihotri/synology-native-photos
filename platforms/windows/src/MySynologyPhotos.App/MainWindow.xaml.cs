@@ -45,7 +45,12 @@ public sealed partial class MainWindow : Window
         services.Client.SessionLost += () => DispatcherQueue.TryEnqueue(services.SignIn.SessionLost);
         services.Sync.Completed += () => { if (IsIdle) Reload(); else _reloadWaiting = true; };
         services.Trash.Restored += () => _ = services.Sync.SyncAsync(Space.Personal);
-        _actions.LibraryChanged += Reload;
+        _actions.LibraryChanged += deleted =>
+        {
+            if (_source.Query is PhotoQuery.Fixed list && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
+            else Reload();
+        };
+        AppWindow.Closing += OnClosing;
         _timer.Tick += (_, _) => AutoSync(SyncModel.AutomaticInterval);
         _toastTimer.Tick += (_, _) => { Toast.IsOpen = false; _toastTimer.Stop(); };
         Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) AutoSync(SyncModel.MinimumInterval); };
@@ -60,6 +65,35 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } p) p.Restore();
         AppWindow.MoveInZOrderAtTop();
         Activate();
+    }
+
+    // Closing the window would throw an edit away without a word.
+
+    private bool _discard;
+    private ViewerPage? Viewer => Overlay.Children.OfType<ViewerPage>().FirstOrDefault();
+
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (_discard || Viewer?.Editor is not { IsChanged: true } editor) return;
+        e.Cancel = true;
+        if (editor.IsSaving) { ShowToast("Your edit is being saved. Close the window when it is done.", InfoBarSeverity.Warning); return; }
+        if (!await _actions.AskAsync("Discard Edit", EditorPage.DiscardQuestion, "Discard")) return;
+        _discard = true;
+        Close();
+    }
+
+    // Dialogs. WinUI throws when a second one opens.
+
+    private ContentDialog? _dialog;
+
+    /// <summary>Null when it could not be shown, because another one is open or the window is closing.</summary>
+    public async Task<ContentDialogResult?> ShowDialogAsync(ContentDialog dialog)
+    {
+        if (_dialog is not null) return null;
+        _dialog = dialog;
+        try { return await dialog.ShowAsync(); }
+        catch (COMException) { return null; }
+        finally { _dialog = null; }
     }
 
     [LibraryImport("user32.dll")]
@@ -93,7 +127,10 @@ public sealed partial class MainWindow : Window
         }
         // Nothing of the old account stays on screen or in memory.
         _timer.Stop();
+        _dialog?.Hide(); // counts as Cancel
+        var lost = Viewer?.Editor is { IsChanged: true } editor ? editor : null;
         CloseViewer();
+        _services.Trash.Forget();
         _services.Delete.ForgetUndo();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
@@ -102,6 +139,9 @@ public sealed partial class MainWindow : Window
         PageHost.Children.Clear();
         SearchBox.Text = "";
         _ = _source.ShowAsync(new PhotoQuery.Fixed(Space.Personal, []));
+        if (lost is not null)
+            ShowToast(lost.IsSaving ? "You were signed out while your edit was being saved. Look in the Edited folder to see if it arrived."
+                : "You were signed out before you saved your edit, so it is gone. The original is unchanged.", InfoBarSeverity.Warning);
     }
 
     // Sync
@@ -191,7 +231,7 @@ public sealed partial class MainWindow : Window
     private async void OpenViewer(int index)
     {
         if (_source[index] is null) await _source.EnsureAsync(index, index);
-        if (_source[index] is null || Overlay.Visibility == Visibility.Visible) return;
+        if (_source[index] is null || Overlay.Visibility == Visibility.Visible || _actions.IsBusy) return;
         ShowOverlay(new ViewerPage(_services, _source, _actions, index, last =>
         {
             CloseViewer();
@@ -204,6 +244,8 @@ public sealed partial class MainWindow : Window
         Overlay.Children.Clear();
         Overlay.Children.Add(page);
         Overlay.Visibility = Visibility.Visible;
+        // Covered is not enough: the keyboard and screen readers would still reach the grid and its Delete button.
+        Nav.IsEnabled = false;
         AppTitleBar.Content = null;
     }
 
@@ -213,6 +255,7 @@ public sealed partial class MainWindow : Window
         foreach (var page in Overlay.Children.OfType<ViewerPage>()) page.Stop();
         Overlay.Children.Clear();
         Overlay.Visibility = Visibility.Collapsed;
+        Nav.IsEnabled = true;
         AppTitleBar.Content = SearchBox;
         if (_reloadWaiting && IsIdle) Reload();
     }

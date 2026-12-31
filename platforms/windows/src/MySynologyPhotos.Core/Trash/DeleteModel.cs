@@ -44,12 +44,13 @@ public sealed class DeleteModel(PhotosClient client)
         // The NAS answers for home folders only. Shared photos have another recycle bin.
         if (space != Space.Personal) status = RecycleBinStatus.Unknown;
         return new DeleteCheck.Ask(new DeleteRequest(space, [.. assets]),
-            assets.Count == 1 ? "Delete Photo" : "Delete Photos", Question(assets.Count, status));
+            assets.Count == 1 ? "Delete Photo" : "Delete Photos", Question(assets, status));
     }
 
-    internal static string Question(int count, RecycleBinStatus status)
+    internal static string Question(IReadOnlyList<Asset> assets, RecycleBinStatus status)
     {
-        var question = count == 1 ? "Delete 1 item?" : $"Delete {count:N0} items?";
+        var count = assets.Count;
+        var question = count == 1 ? $"Delete \"{assets[0].filename}\"?" : $"Delete {count:N0} items?";
         // Anything but a clear "on" gets the warning.
         return status == RecycleBinStatus.Enabled
             ? $"{question} {(count == 1 ? "It moves" : "They move")} to your Synology recycle bin and can be restored."

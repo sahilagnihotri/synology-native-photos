@@ -104,12 +104,14 @@ internal sealed partial class PhotoCell : UserControl
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
         protected override object GetPatternCore(PatternInterface pattern) =>
             pattern is PatternInterface.Invoke or PatternInterface.SelectionItem ? this : base.GetPatternCore(pattern);
-        public void Invoke() { if (cell.Asset is not null) cell.OpenRequested?.Invoke(cell.Index); }
+        // Not while the viewer covers the grid.
+        private void Check() { if (!cell.IsEnabled) throw new ElementNotEnabledException(); }
+        public void Invoke() { Check(); if (cell.Asset is not null) cell.OpenRequested?.Invoke(cell.Index); }
         public bool IsSelected => cell._selected;
         public IRawElementProviderSimple? SelectionContainer => null;
-        public void AddToSelection() { if (!cell._selected) cell.SelectRequested?.Invoke(cell.Index, true); }
-        public void RemoveFromSelection() { if (cell._selected) cell.SelectRequested?.Invoke(cell.Index, true); }
-        public void Select() => cell.SelectRequested?.Invoke(cell.Index, false);
+        public void AddToSelection() { Check(); if (!cell._selected) cell.SelectRequested?.Invoke(cell.Index, true); }
+        public void RemoveFromSelection() { Check(); if (cell._selected) cell.SelectRequested?.Invoke(cell.Index, true); }
+        public void Select() { Check(); cell.SelectRequested?.Invoke(cell.Index, false); }
     }
 
     private void Describe()

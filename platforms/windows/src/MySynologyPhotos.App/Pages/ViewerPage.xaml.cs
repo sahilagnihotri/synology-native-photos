@@ -23,6 +23,13 @@ public sealed partial class ViewerPage : UserControl
     private readonly int _generation;
     private int _index, _version;
     private Asset _asset;
+    private bool _stopped, _editLoading;
+
+    /// <summary>The open editor. The viewer below it takes no input.</summary>
+    internal EditorPage? Editor { get; private set; }
+
+    /// <summary>False while a delete is under way: what is on screen must stay what the question is about.</summary>
+    private bool IsFree => !_stopped && Editor is null && !_actions.IsBusy;
 
     private Space Space => _source.Query.Home;
 
@@ -43,6 +50,7 @@ public sealed partial class ViewerPage : UserControl
     public void Stop()
     {
         _version++;
+        _stopped = true;
         var player = Player.MediaPlayer;
         if (player is null) return;
         player.Pause();
@@ -132,10 +140,10 @@ public sealed partial class ViewerPage : UserControl
     private async void Go(int step)
     {
         var to = _index + step;
-        if (to < 0 || to >= _source.Count) return;
+        if (!IsFree || to < 0 || to >= _source.Count) return;
         if (_generation != _source.Generation) { _close(-1); return; } // places mean other photos now
         if (_source[to] is null) await _source.EnsureAsync(to, to);
-        if (_generation != _source.Generation || _source[to] is not { } asset || Visibility == Visibility.Collapsed) return;
+        if (!IsFree || _generation != _source.Generation || _source[to] is not { } asset) return;
         (_index, _asset) = (to, asset);
         await ShowAsync();
     }
@@ -156,14 +164,17 @@ public sealed partial class ViewerPage : UserControl
         }
     }
 
+    private void Close() { if (IsFree) _close(_index); }
+
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
         e.Handled = true;
+        if (!IsFree) return;
         switch (e.Key)
         {
             case VirtualKey.Left when Scroller.ZoomFactor <= 1.01: Go(-1); break;
             case VirtualKey.Right when Scroller.ZoomFactor <= 1.01: Go(1); break;
-            case VirtualKey.Escape: _close(_index); break;
+            case VirtualKey.Escape: Close(); break;
             case VirtualKey.Delete: Delete(); break;
             case VirtualKey.I: InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e); break;
             default: e.Handled = false; break;
@@ -178,7 +189,7 @@ public sealed partial class ViewerPage : UserControl
     }
 
     private void OnInfo(object sender, RoutedEventArgs e) => InfoPanel.Visibility = InfoButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-    private void OnClose(object sender, RoutedEventArgs e) => _close(_index);
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
     private void OnPrevious(object sender, RoutedEventArgs e) => Go(-1);
     private void OnNext(object sender, RoutedEventArgs e) => Go(1);
     private void OnDelete(object sender, RoutedEventArgs e) => Delete();
@@ -186,9 +197,12 @@ public sealed partial class ViewerPage : UserControl
 
     private async void Delete()
     {
+        if (!IsFree) return;
         Player.MediaPlayer?.Pause();
         // The photo on screen, not whatever is at its place in the list.
-        if (await _actions.DeleteAsync(Space, new[] { _asset })) _close(-1);
+        var deleted = await _actions.DeleteAsync(Space, new[] { _asset });
+        if (_stopped) return;
+        if (deleted) _close(-1);
         else Focus(FocusState.Programmatic);
     }
 
@@ -205,31 +219,41 @@ public sealed partial class ViewerPage : UserControl
 
     private async void OnEdit(object sender, RoutedEventArgs e)
     {
+        if (!IsFree || _editLoading) return;
         var asset = _asset;
-        Busy.IsActive = true;
+        _editLoading = Busy.IsActive = true;
+        EditButton.IsEnabled = false;
         EditorPage editor;
         try
         {
             var path = await _services.Originals.GetAsync(Space, asset);
-            if (asset != _asset) return;
-            editor = new EditorPage(_services, asset, path);
+            if (!IsFree || asset != _asset) return;
+            editor = new EditorPage(_services, asset, path, () => _actions.AskAsync("Discard Edit", EditorPage.DiscardQuestion, "Discard"));
             await editor.PrepareAsync();
         }
         catch (Exception error)
         {
-            Tell(error is CoreException ? error.UserMessage() : "Windows cannot open the original of this photo, so it cannot be edited here.", InfoBarSeverity.Warning);
+            if (!_stopped && asset == _asset) Tell(error is CoreException ? error.UserMessage() : "Windows cannot open the original of this photo, so it cannot be edited here.", InfoBarSeverity.Warning);
             return;
         }
+        finally
+        {
+            _editLoading = false;
+            if (!_stopped) EditButton.IsEnabled = true;
+        }
+        if (!IsFree || asset != _asset) return;
         Busy.IsActive = false;
-        if (asset != _asset) return;
         editor.Closed += async saved =>
         {
-            Surface.Children.Remove(editor);
+            if (_stopped) return;
+            Editor = null;
+            Layers.Children.Remove(editor);
+            Under.IsEnabled = true;
             Focus(FocusState.Programmatic);
             if (saved) await _actions.CopySavedAsync();
         };
-        Microsoft.UI.Xaml.Controls.Grid.SetRowSpan(editor, 2);
-        Microsoft.UI.Xaml.Controls.Grid.SetColumnSpan(editor, 2);
-        Surface.Children.Add(editor);
+        Editor = editor;
+        Under.IsEnabled = false;
+        Layers.Children.Add(editor);
     }
 }

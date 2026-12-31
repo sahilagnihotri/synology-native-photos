@@ -9,8 +9,9 @@ namespace MySynologyPhotos.Desktop;
 /// <summary>What the user can do with photos, from the grid and from the viewer.</summary>
 public sealed class PhotoActions(MainWindow window, Services services)
 {
-    /// <summary>Photos were deleted or the NAS got new ones.</summary>
-    public event Action? LibraryChanged;
+    /// <summary>Photos were deleted, with their ids. Empty when it is not known which ones.</summary>
+    public event Action<IReadOnlySet<long>>? LibraryChanged;
+    /// <summary>A delete is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy { get; private set; }
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
@@ -30,7 +31,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                     if (await services.Delete.ConfirmAsync(ask.Request) is { } error)
                     {
                         window.ShowToast(error, InfoBarSeverity.Error);
-                        LibraryChanged?.Invoke(); // a part may be gone
+                        LibraryChanged?.Invoke(new HashSet<long>()); // a part may be gone
                         return false;
                     }
                     break;
@@ -40,7 +41,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         finally { IsBusy = false; }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", InfoBarSeverity.Success,
             services.Delete.CanUndo ? "Undo" : null, Undo);
-        LibraryChanged?.Invoke();
+        LibraryChanged?.Invoke(assets.Select(a => a.id).ToHashSet());
         return true;
     }
 
@@ -104,18 +105,22 @@ public sealed class PhotoActions(MainWindow window, Services services)
     }
 
     public async Task<bool> AskAsync(string title, string message, string action) =>
-        await new ContentDialog
+        await window.ShowDialogAsync(new ContentDialog
         {
             XamlRoot = window.XamlRoot, Title = title, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = action, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
             RequestedTheme = ((FrameworkElement)window.Content).ActualTheme,
-        }.ShowAsync() == ContentDialogResult.Primary;
+        }) == ContentDialogResult.Primary;
 
-    private async Task TellAsync(string title, string message) => await new ContentDialog
+    private async Task TellAsync(string title, string message)
     {
-        XamlRoot = window.XamlRoot, Title = title, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-        CloseButtonText = "OK", RequestedTheme = ((FrameworkElement)window.Content).ActualTheme,
-    }.ShowAsync();
+        var shown = await window.ShowDialogAsync(new ContentDialog
+        {
+            XamlRoot = window.XamlRoot, Title = title, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+            CloseButtonText = "OK", RequestedTheme = ((FrameworkElement)window.Content).ActualTheme,
+        });
+        if (shown is null) window.ShowToast(message, InfoBarSeverity.Warning);
+    }
 
     public void Tell(string message, InfoBarSeverity severity) => window.ShowToast(message, severity);
 }

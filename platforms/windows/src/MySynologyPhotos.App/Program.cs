@@ -19,6 +19,8 @@ public static class Program
 #if DEBUG
         if (args.Contains("demo")) key = "demo";
 #endif
+        // The uninstaller looks for this name: files in use would stay behind.
+        if (key == "main") _running = new Mutex(false, RunningName);
         var instance = AppInstance.FindOrRegisterForKey(key);
         if (!instance.IsCurrent)
         {
@@ -35,9 +37,14 @@ public static class Program
         return 0;
     }
 
+    private const string RunningName = "MySynologyPhotos.Running"; // also in installer/setup.iss
+    private static Mutex? _running;
+
     /// <summary>The uninstaller calls this when the user also wants the sign in and the local copies gone.</summary>
     private static int Forget()
     {
+        // A running app would write its files again.
+        if (Mutex.TryOpenExisting(RunningName, out var running)) { running.Dispose(); return 1; }
         var code = 0;
         // The sign in first: it matters most, also when a file is still in use.
         try { new Auth.CredentialManagerStore().DeleteAll(); } catch (Exception) { code = 1; }

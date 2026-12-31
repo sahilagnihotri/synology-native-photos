@@ -32,7 +32,7 @@ public sealed partial class PhotoGrid : UserControl
     private Point? _pressed;
     private HashSet<int> _beforeMarquee = [];
 
-    public Selection Selection { get; } = new();
+    public Selection Selection { get; }
     /// <summary>The list the selection was made on, see <see cref="PhotoSource.Generation"/>.</summary>
     public int SelectionGeneration { get; private set; }
     public event Action<int>? Opened;
@@ -42,6 +42,8 @@ public sealed partial class PhotoGrid : UserControl
 
     public PhotoGrid()
     {
+        // What the cell shows, not what the list holds at that place by now.
+        Selection = new Selection { Identify = i => _cells.GetValueOrDefault(i)?.Asset?.id };
         _marquee = new Border
         {
             BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed, IsHitTestVisible = false,

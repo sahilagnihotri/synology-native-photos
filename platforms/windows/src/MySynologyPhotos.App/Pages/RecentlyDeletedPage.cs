@@ -85,7 +85,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
             Content = new TextBlock { Text = request.Message, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "Delete permanently", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) await _services.Trash.ConfirmEmptyAsync(request);
+        if (await _window.ShowDialogAsync(dialog) == ContentDialogResult.Primary) await _services.Trash.ConfirmEmptyAsync(request);
     }
 
     private FrameworkElement View(RecycleItem item)
@@ -106,7 +106,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
             },
         };
         AutomationProperties.SetName(panel, item.filename);
-        panel.Loaded += async (_, _) => picture.Source ??= await _services.Thumbnails.LoadRecycledAsync(item.recyclePath, _gone.Token);
+        panel.Loaded += async (_, _) => picture.Source ??= await _services.Thumbnails.LoadRecycledAsync(item, _gone.Token);
         return panel;
     }
 }

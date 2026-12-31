@@ -28,13 +28,19 @@ internal sealed partial class EditorPage : UserControl
     private int _turns;
     private double _aspect = 1;
     private bool _busy;
+    private Control? _focused;
+    private readonly Func<Task<bool>> _confirmDiscard;
+    internal const string DiscardQuestion = "Your changes to this photo are not saved. The original is unchanged.";
+
+    internal bool IsChanged => _turns != 0 || _crop != Crop.Full;
+    internal bool IsSaving { get; private set; }
 
     /// <summary>True when a copy was saved.</summary>
     public event Action<bool>? Closed;
 
-    public EditorPage(Services services, Asset asset, string path)
+    public EditorPage(Services services, Asset asset, string path, Func<Task<bool>> confirmDiscard)
     {
-        (_services, _asset, _path) = (services, asset, path);
+        (_services, _asset, _path, _confirmDiscard) = (services, asset, path, confirmDiscard);
         IsTabStop = true;
         AutomationProperties.SetAutomationId(this, "Editor");
         _corners = [.. Enumerable.Range(0, 4).Select(_ => new Border
@@ -67,7 +73,7 @@ internal sealed partial class EditorPage : UserControl
             Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(12, 8, 12, 8),
             Children =
             {
-                Tool("Cancel", "Editor.Cancel", () => { if (!_busy) Closed?.Invoke(false); }),
+                Tool("Cancel", "Editor.Cancel", Cancel),
                 Tool("Turn left", "Editor.Left", () => Turn(-1)), Tool("Turn right", "Editor.Right", () => Turn(1)),
                 Tool("Reset", "Editor.Reset", Reset), _save, _status,
             },
@@ -86,7 +92,7 @@ internal sealed partial class EditorPage : UserControl
         };
         _area = area;
         // Arrow keys and Escape must not reach the viewer behind.
-        KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape && !_busy) Closed?.Invoke(false); e.Handled = true; };
+        KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) Cancel(); e.Handled = true; };
         Loaded += (_, _) => Focus(FocusState.Programmatic);
     }
 
@@ -104,6 +110,12 @@ internal sealed partial class EditorPage : UserControl
         Arrange(_area);
     }
 
+    private async void Cancel()
+    {
+        if (_busy) return;
+        if (!IsChanged || await _confirmDiscard()) Closed?.Invoke(false);
+    }
+
     private async void Turn(int step)
     {
         if (_busy) return;
@@ -118,14 +130,17 @@ internal sealed partial class EditorPage : UserControl
     private async void Reset()
     {
         if (_busy) return;
+        SetBusy(true, "");
         (_turns, _crop) = (0, Crop.Full);
-        try { await PrepareAsync(); } catch (Exception) { }
+        try { await PrepareAsync(); SetBusy(false, ""); }
+        catch (Exception) { SetBusy(false, "Could not show the photo."); }
     }
 
     private async void Save()
     {
         if (_busy) return;
         SetBusy(true, "Saving...");
+        IsSaving = true;
         try
         {
             var bytes = await Task.Run(() => ImageEditor.RenderAsync(_path, _turns, _crop, _asset.takenAt));
@@ -133,17 +148,25 @@ internal sealed partial class EditorPage : UserControl
             Closed?.Invoke(true);
         }
         catch (Exception e) { SetBusy(false, e.UserMessage("Could not save the edited photo.")); }
+        finally { IsSaving = false; }
     }
 
     private void SetBusy(bool busy, string status)
     {
         _busy = busy;
+        if (busy)
+        {
+            // Disabled buttons lose the keyboard, so the page keeps it for them.
+            _focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as Control;
+            Focus(FocusState.Programmatic);
+        }
         _status.Text = status;
         foreach (var b in _tools.Children.OfType<Button>()) b.IsEnabled = !busy;
         UpdateSave();
+        if (!busy && XamlRoot is not null) (_focused is { IsEnabled: true } ? _focused : this).Focus(FocusState.Programmatic);
     }
 
-    private void UpdateSave() => _save.IsEnabled = !_busy && (_turns != 0 || _crop != Crop.Full);
+    private void UpdateSave() => _save.IsEnabled = !_busy && IsChanged;
 
     private void Draggable(UIElement element, bool left, bool top, bool right, bool bottom)
     {

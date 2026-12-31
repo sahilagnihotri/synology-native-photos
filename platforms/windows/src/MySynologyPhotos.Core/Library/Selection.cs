@@ -4,7 +4,16 @@ namespace MySynologyPhotos.Library;
 public sealed class Selection
 {
     private HashSet<int> _items = [];
+    private Dictionary<int, long> _shown = [];
     private int _anchor = -1;
+
+    /// <summary>The id of the photo that is on screen at a place, or null when none is.</summary>
+    public Func<int, long?>? Identify { get; init; }
+    /// <summary>
+    /// What the user saw at each selected place when they selected it. A list
+    /// can load again under the old pictures, and then another photo sits there.
+    /// </summary>
+    public IReadOnlyDictionary<int, long> Shown => _shown;
 
     /// <summary>The photo the keyboard acts on, or -1.</summary>
     public int Focus { get; private set; } = -1;
@@ -14,7 +23,7 @@ public sealed class Selection
 
     public bool Contains(int index) => _items.Contains(index);
 
-    public void Only(int index) => Set([index], index, index);
+    public void Only(int index) { _items = []; Set([index], index, index); } // looks again at what is there now
 
     public void Toggle(int index)
     {
@@ -26,17 +35,25 @@ public sealed class Selection
     public void ExtendTo(int index)
     {
         var anchor = _anchor < 0 ? index : _anchor;
+        _items.Remove(index);
         Set([.. Enumerable.Range(Math.Min(anchor, index), Math.Abs(anchor - index) + 1)], anchor, index);
     }
 
     public void Replace(IEnumerable<int> items) { var set = items.ToHashSet(); Set(set, set.Count > 0 ? set.Min() : -1, Focus); }
-    public void All(int count) => Set([.. Enumerable.Range(0, count)], 0, count > 0 ? count - 1 : -1);
+    public void All(int count) { _items = []; Set([.. Enumerable.Range(0, count)], 0, count > 0 ? count - 1 : -1); }
     public void Clear() => Set([], -1, Focus);
     /// <summary>The list changed: places no longer mean the same photos.</summary>
     public void Reset() => Set([], -1, -1);
 
     private void Set(HashSet<int> items, int anchor, int focus)
     {
+        if (Identify is not null)
+        {
+            var shown = new Dictionary<int, long>();
+            foreach (var i in items)
+                if ((_items.Contains(i) ? _shown.TryGetValue(i, out var id) ? id : (long?)null : Identify(i)) is { } seen) shown[i] = seen;
+            _shown = shown;
+        }
         (_items, _anchor, Focus) = (items, anchor, focus);
         Changed?.Invoke();
     }

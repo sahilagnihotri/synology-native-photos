@@ -114,6 +114,28 @@ public class DeleteTests
     }
 
     [Fact]
+    public async Task The_question_names_the_one_photo() =>
+        Assert.Contains("\"Beach.jpg\"", (await Ask(Make.Asset(1, "Beach.jpg"))).Message);
+
+    [Fact]
+    public void Sign_out_drops_the_recycle_bin_and_an_answer_still_on_its_way() => UiThread.Run(async () =>
+    {
+        var trash = new RecentlyDeletedModel(_client);
+        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("a") });
+        await trash.LoadAsync();
+        Assert.Single(trash.Items);
+        using var gate = new ManualResetEventSlim();
+        _fake.On("FetchRecentlyDeleted", _ => { gate.Wait(5000); return new[] { Make.Recycled("old account") }; });
+        var late = trash.LoadAsync();
+        trash.Forget();
+        Assert.Empty(trash.Items);
+        gate.Set();
+        await late;
+        Assert.Empty(trash.Items);
+        Assert.False(trash.IsBusy);
+    });
+
+    [Fact]
     public async Task A_restore_that_stops_halfway_shows_the_error_and_the_new_list()
     {
         var items = new List<RecycleItem> { Make.Recycled("a"), Make.Recycled("b") };

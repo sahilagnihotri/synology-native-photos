@@ -49,6 +49,7 @@ function Set-Text([string]$Id, [string]$Value) { (Get-Pattern (Find-Id $Id) ([Sy
 function Select-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; (Get-Pattern $p ([System.Windows.Automation.SelectionItemPattern]::Pattern)).AddToSelection() }
 function Open-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; Invoke-Control $p }
 function Assert-Text([string]$Pattern) { [void](Wait-For "text '$Pattern'" { Find-Text $Pattern }); $script:checks++ }
+function Assert-Off([string]$Id) { [void](Wait-For "$Id to be off" { -not (Find-Id $Id).Current.IsEnabled }); $script:checks++ }
 function Assert-Gone([string]$Id) { [void](Wait-For "$Id to close" { @(Find-All $element::AutomationIdProperty $Id).Count -eq 0 }); $script:checks++ }
 
 if (Test-Path $data) { Remove-Item $data -Recurse -Force } # only ever holds the made up library
@@ -97,9 +98,26 @@ try {
     Open-Photo 0
     Invoke-Control Viewer.Next
     [void](Wait-For "the viewer to show $second" { (Find-Id Viewer.Name).Current.Name -eq $second }); $script:checks++
+    Assert-Off Nav.Library
+    if (@(Find-Photos)[0].Current.IsEnabled) { throw 'The grid behind the viewer still takes input.' }
     Invoke-Control Viewer.Info; Assert-Text 'Demo Camera'
+    Invoke-Control Viewer.Delete; Assert-Text "Delete ""$second""?*"
+    Close-Dialog CloseButton
+    Assert-Text $second
     Invoke-Control Viewer.Edit
-    Invoke-Control Editor.Right; Invoke-Control Editor.Save
+    Invoke-Control Editor.Right
+    Assert-Off Viewer.Close; Assert-Off Viewer.Delete
+    [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })
+    Invoke-Control Editor.Cancel; Assert-Text 'Your changes to this photo are not saved*'
+    Close-Dialog CloseButton
+    Invoke-Control Editor.Save
+    Assert-Gone Editor.Save
+    Invoke-Control Viewer.Edit
+    Invoke-Control Editor.Right
+    [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })
+    (Get-Pattern (Get-Window) ([System.Windows.Automation.WindowPattern]::Pattern)).Close() # an edit is open, so the window asks first
+    Assert-Text 'Your changes to this photo are not saved*'; Close-Dialog CloseButton
+    Invoke-Control Editor.Cancel; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
     Assert-Gone Editor.Save
     Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
     Assert-Text '20,000 items'

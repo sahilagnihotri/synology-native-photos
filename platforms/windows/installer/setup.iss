@@ -42,6 +42,20 @@ Name: "{autodesktop}\MySynology Photos"; Filename: "{app}\MySynologyPhotos.exe";
 Filename: "{app}\MySynologyPhotos.exe"; Description: "Start MySynology Photos"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Files of a running app would stay behind. No AppMutex in [Setup]: it would
+// also stop a silent update, which closes the app by itself.
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while CheckForMutexes('MySynologyPhotos.Running') do
+  begin
+    Result := (not UninstallSilent) and
+      (MsgBox('MySynology Photos is running. Close it, then choose Retry.', mbError, MB_RETRYCANCEL) = IDRETRY);
+    if not Result then
+      Exit;
+  end;
+end;
+
 // The question comes before the files go, because the app itself does the cleaning.
 // A silent uninstall keeps everything, since nobody was asked.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

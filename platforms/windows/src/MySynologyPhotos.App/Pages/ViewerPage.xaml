@@ -2,7 +2,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" IsTabStop="True" UseSystemFocusVisuals="False"
     AutomationProperties.AutomationId="Viewer" AutomationProperties.Name="Photo viewer">
-    <Grid x:Name="Surface" x:FieldModifier="private" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+    <Grid x:Name="Layers" x:FieldModifier="private">
+    <ContentControl x:Name="Under" x:FieldModifier="private" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <Grid Grid.ColumnSpan="2" Margin="12,8" ColumnSpacing="12">
@@ -33,5 +35,7 @@
                       BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
             <StackPanel x:Name="InfoRows" x:FieldModifier="private" Spacing="12" />
         </ScrollViewer>
+    </Grid>
+    </ContentControl>
     </Grid>
 </UserControl>

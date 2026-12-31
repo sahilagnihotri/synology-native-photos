@@ -170,10 +170,22 @@ public sealed class OriginalsStoreTests : IDisposable
     {
         var copy = await _store.CopyToOpenAsync(Space.Personal, Make.Asset(1, "Beach.exe"));
         Assert.Equal("Beach.jpg", Path.GetFileName(copy));
-        File.WriteAllText(copy, "changed");
-        Assert.Equal(100, new FileInfo(await _store.GetAsync(Space.Personal, Make.Asset(1, "Beach.exe"))).Length);
+        // It is removed later, so nobody may save work into it.
+        Assert.Throws<UnauthorizedAccessException>(() => File.WriteAllText(copy, "changed"));
         _store.Forget();
         Assert.False(File.Exists(copy));
+    }
+
+    [Fact]
+    public async Task A_copy_that_is_still_open_does_not_keep_the_others()
+    {
+        var copies = new List<string>();
+        for (var i = 1; i <= 3; i++) copies.Add(await _store.CopyToOpenAsync(Space.Personal, Make.Asset(i)));
+        copies.Sort(); // the first folder is the one in use
+        using (File.Open(copies[0], FileMode.Open, FileAccess.Read, FileShare.Read)) _store.RemoveOpened();
+        Assert.Equal([true, false, false], copies.Select(File.Exists));
+        _store.RemoveOpened();
+        Assert.False(File.Exists(copies[0]));
     }
 
     [Fact]

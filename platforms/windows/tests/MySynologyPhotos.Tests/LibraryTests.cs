@@ -183,6 +183,53 @@ public class PhotoSourceTests
     });
 
     [Fact]
+    public void A_click_on_an_old_picture_never_means_the_photo_that_took_its_place() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        await _source.EnsureAsync(0, 5);
+        var selection = new Selection { Identify = i => _source[i]?.id };
+        // The same number of photos, one new at the front: every place moved by one.
+        _fake.On("FetchAssets", a => Enumerable.Range((int)(uint)a[1]!, 10).Select(i => Make.Asset(i - 1)).ToArray());
+        await _source.ReloadAsync();
+        selection.Only(3); // the old picture is still on screen
+        await _source.EnsureAsync(0, 5);
+        Assert.NotEqual(3, _source[3]!.id);
+        Assert.Null(await _source.ResolveAsync(selection.Items, _source.Generation, selection.Shown));
+        selection.Only(3);
+        Assert.Equal([2L], (await _source.ResolveAsync(selection.Items, _source.Generation, selection.Shown))!.Select(a => a.id));
+    });
+
+    [Fact]
+    public void A_selection_over_an_index_that_moved_between_pages_is_void() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        await _source.EnsureAsync(0, 0);
+        _fake.On("FetchAssets", a => Enumerable.Range((int)(uint)a[1]!, 10).Select(i => Make.Asset(i - 1)).ToArray());
+        Assert.Null(await _source.ResolveAsync(Enumerable.Range(5, 10).ToArray(), _source.Generation));
+    });
+
+    [Fact]
+    public void Deleted_photos_leave_a_given_list() => UiThread.Run(async () =>
+    {
+        var list = new PhotoQuery.Fixed(Space.Personal, new[] { Make.Asset(1), Make.Asset(2), Make.Asset(3) });
+        await _source.ShowAsync(list.Without(new HashSet<long> { 2 }));
+        await _source.EnsureAsync(0, 5);
+        Assert.Equal((2, 1L, 3L), (_source.Count, _source[0]!.id, _source[1]!.id));
+    });
+
+    [Fact]
+    public void Another_list_clears_the_screen_at_once() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        var counts = new List<int>();
+        _source.LayoutChanged += () => counts.Add(_source.Count);
+        var next = _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.Equal([0], counts);
+        await next;
+        Assert.Equal([0, 25], counts);
+    });
+
+    [Fact]
     public void A_selection_made_before_a_reload_is_void() => UiThread.Run(async () =>
     {
         await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
@@ -250,6 +297,28 @@ public class SmallRulesTests
         Assert.Equal(9, s.Focus);
         s.Reset();
         Assert.Equal((0, -1), (s.Count, s.Focus));
+    }
+
+    [Fact]
+    public void Selection_remembers_what_was_on_screen_when_it_was_made()
+    {
+        var offset = 100;
+        var s = new Selection { Identify = i => i == 9 ? null : i + offset };
+        s.Only(1);
+        offset = 200;
+        s.Toggle(2); s.Toggle(9);
+        Assert.Equal([(1, 101L), (2, 202L)], s.Shown.Select(p => (p.Key, p.Value)).Order());
+        s.Only(1); // a new click means what is there now
+        Assert.Equal(201L, s.Shown[1]);
+        offset = 300;
+        s.ExtendTo(2);
+        Assert.Equal((201L, 302L), (s.Shown[1], s.Shown[2]));
+        offset = 350;
+        s.ExtendTo(2);
+        Assert.Equal((201L, 352L), (s.Shown[1], s.Shown[2]));
+        offset = 400;
+        s.All(2);
+        Assert.Equal((400L, 401L), (s.Shown[0], s.Shown[1]));
     }
 
     [Fact]

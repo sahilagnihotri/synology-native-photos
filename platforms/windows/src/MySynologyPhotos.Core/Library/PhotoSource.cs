@@ -8,7 +8,11 @@ public abstract record PhotoQuery
     public sealed record Collection(DiscoveryCollection Id) : PhotoQuery;
     public sealed record Search(string Keyword, SearchFilters Filters) : PhotoQuery;
     /// <summary>A given list, for example the photos of one map marker.</summary>
-    public sealed record Fixed(Space Space, IReadOnlyList<Asset> Assets) : PhotoQuery;
+    public sealed record Fixed(Space Space, IReadOnlyList<Asset> Assets) : PhotoQuery
+    {
+        /// <summary>It does not come from the index, so deleted photos must be taken out here.</summary>
+        public Fixed Without(IReadOnlySet<long> deleted) => this with { Assets = Assets.Where(a => !deleted.Contains(a.id)).ToArray() };
+    }
 
     /// <summary>The space its photos live in, which every action on them needs.</summary>
     public Space Home => this switch
@@ -83,6 +87,7 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
         Count = 0;
         Days = [];
         IsReady = false;
+        LayoutChanged?.Invoke(); // the old photos must not stay on screen, where a click would mean a new one
         return StartAsync();
     }
 
@@ -204,7 +209,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     /// on whatever moved into those places, would be wrong.
     /// </summary>
     /// <param name="generation">The <see cref="Generation"/> the places were selected in.</param>
-    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices, int generation)
+    /// <param name="shown">The photos the user saw there, by id. Another one there now also gives null.</param>
+    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices, int generation, IReadOnlyDictionary<int, long>? shown = null)
     {
         if (generation != _generation) return null;
         foreach (var page in indices.Select(i => i / pageSize).Distinct().Order())
@@ -213,9 +219,13 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
             if (generation != _generation) return null;
         }
         var found = new List<Asset>(indices.Count);
+        var ids = new HashSet<long>();
         foreach (var index in indices.Order())
         {
             if (!_items.TryGetValue(index, out var asset)) return null;
+            if (shown is not null && shown.TryGetValue(index, out var id) && id != asset.id) return null;
+            // The index moved between two pages when a photo is there twice.
+            if (!ids.Add(asset.id)) return null;
             found.Add(asset);
         }
         return found;

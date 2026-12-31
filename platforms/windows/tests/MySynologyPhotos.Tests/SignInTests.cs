@@ -216,7 +216,28 @@ public class SignInTests
         Assert.Equal(1, lost);
     }
 
-    /// <summary>The real Credential Manager, under a name of its own that is removed again.</summary>
+    [Fact]
+    public void Uninstall_removes_the_rest_when_one_file_is_in_use()
+    {
+        var root = Directory.CreateTempSubdirectory("msp-tests-").FullName;
+        try
+        {
+            var paths = AppPaths.Under(root);
+            paths.Create();
+            var photo = Path.Combine(paths.Cache, "opened.jpg");
+            File.WriteAllText(photo, "");
+            File.SetAttributes(photo, FileAttributes.ReadOnly);
+            File.WriteAllText(paths.Settings, "{}");
+            using (File.Open(Path.Combine(paths.Database, "index"), FileMode.Create, FileAccess.Write, FileShare.None))
+                Assert.Throws<IOException>(paths.Remove);
+            Assert.False(File.Exists(photo));
+            Assert.False(File.Exists(paths.Settings));
+            paths.Remove();
+            Assert.False(Directory.Exists(root));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public void Uninstall_removes_only_the_files_of_the_app()
     {
@@ -238,6 +259,7 @@ public class SignInTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    /// <summary>The real Credential Manager, under a name of its own that is removed again.</summary>
     [Fact]
     public void Credential_manager_keeps_small_and_large_values()
     {

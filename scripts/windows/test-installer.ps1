@@ -46,6 +46,12 @@ try {
     Assert 'the old app was closed' $app.WaitForExit(5000)
     Assert 'the data is still there' (Test-Path "$data\db")
     $app = Start-App
+
+    Write-Step 'Uninstall while the app runs'
+    $p = Start-Process "$folder\unins000.exe" -ArgumentList $silent -PassThru -Wait
+    Assert 'it refuses and leaves everything' ($p.ExitCode -ne 0 -and (Test-Path $exe) -and -not $app.HasExited)
+    $p = Start-Process $exe -ArgumentList 'forget' -PassThru -Wait
+    Assert 'the cleanup refuses too' ($p.ExitCode -eq 1 -and (Test-Path "$data\db"))
     Stop-Process -Id $app.Id; $app.WaitForExit()
 
     Write-Step 'Clean up and uninstall'

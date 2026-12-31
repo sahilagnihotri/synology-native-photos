@@ -12,9 +12,11 @@ $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64
     Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
 if (-not $signtool) { throw 'signtool.exe not found. Install the "Windows SDK Signing Tools" of the Windows SDK.' }
 $thumbprint = & "$PSScriptRoot\cert.ps1"
+# signtool looks in your own store unless told to use the one of the machine.
+$store = if (Test-Path "Cert:\CurrentUser\My\$thumbprint") { @() } else { @('/sm') }
 
 foreach ($server in 'http://timestamp.digicert.com', 'http://timestamp.sectigo.com', 'http://timestamp.acs.microsoft.com') {
-    try { Invoke-Native $signtool.FullName sign /q /sha1 $thumbprint /fd SHA256 /tr $server /td SHA256 $Files; $signed = $true; break }
+    try { Invoke-Native $signtool.FullName sign /q $store /sha1 $thumbprint /fd SHA256 /tr $server /td SHA256 $Files; $signed = $true; break }
     catch { Write-Host "No signature with ${server}: $_" }
 }
 if (-not $signed) { throw 'Signing failed.' }

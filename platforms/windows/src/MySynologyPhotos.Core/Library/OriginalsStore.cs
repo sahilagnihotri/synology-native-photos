@@ -32,24 +32,37 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
     public void Forget()
     {
         lock (_running) { _account++; _running.Clear(); }
-        try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) TryDelete(file.FullName); }
+        try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) LocalFiles.TryDelete(file.FullName); }
         catch (IOException) { }
         RemoveOpened();
     }
 
-    /// <summary>A copy for another program, which could write to it. Removed at the next start and at sign out.</summary>
+    /// <summary>
+    /// A copy for another program. Read only, because it is removed at the next
+    /// start and at sign out: work saved into it would be lost without a word.
+    /// </summary>
     public async Task<string> CopyToOpenAsync(Space space, Asset asset)
     {
+        int account;
+        lock (_running) account = _account;
         var source = await GetAsync(space, asset).ConfigureAwait(false);
         var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_opened, Guid.NewGuid().ToString("N"))).FullName, CopyName(asset));
         await Task.Run(() => File.Copy(source, target)).ConfigureAwait(false);
-        return target;
+        lock (_running) if (account == _account)
+        {
+            File.SetAttributes(target, FileAttributes.ReadOnly);
+            return target;
+        }
+        LocalFiles.TryDeleteFolder(Path.GetDirectoryName(target)!);
+        throw new OperationCanceledException("Signed out.");
     }
 
     public void RemoveOpened()
     {
-        try { if (Directory.Exists(_opened)) Directory.Delete(_opened, recursive: true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still open: next time
+        if (!Directory.Exists(_opened)) return;
+        // One by one, so a copy that is still open keeps only itself. It goes next time.
+        try { foreach (var folder in Directory.GetDirectories(_opened)) LocalFiles.TryDeleteFolder(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>The path of the full file, from disk when it was downloaded before.</summary>
@@ -81,7 +94,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
             if (account == _account) File.Move(downloaded, path, overwrite: true);
             else
             {
-                TryDelete(downloaded);
+                LocalFiles.TryDelete(downloaded);
                 throw new OperationCanceledException("Signed out.");
             }
         }
@@ -100,7 +113,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
             {
                 total += file.Length;
                 if (total <= limitBytes() || file.FullName == keep) continue;
-                if (TryDelete(file.FullName)) total -= file.Length; // in use: next time
+                if (LocalFiles.TryDelete(file.FullName)) total -= file.Length; // in use: next time
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -126,12 +139,6 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
         var last = asset.filename.Replace('\\', '/').Split('/')[^1];
         var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ', '.');
         return $"{(stem.Length == 0 ? "photo" : stem)}.{Extension(asset)}";
-    }
-
-    private static bool TryDelete(string path)
-    {
-        try { File.Delete(path); return true; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static void Touch(string path)

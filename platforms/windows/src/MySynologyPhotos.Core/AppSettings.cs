@@ -49,14 +49,19 @@ public sealed record AppPaths(string Database, string Cache, string Settings)
     public static AppPaths Standard() => Under(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MySynologyPhotos"));
 
-    /// <summary>Removes what the app made and nothing else, for the uninstaller. The photos are on the NAS.</summary>
+    /// <summary>
+    /// Removes what the app made and nothing else, for the uninstaller. The
+    /// photos are on the NAS. One file in use does not keep the rest.
+    /// </summary>
+    /// <exception cref="IOException">Something is left.</exception>
     public void Remove()
     {
-        foreach (var folder in new[] { Database, Cache }) if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         var root = Path.GetDirectoryName(Settings)!;
-        if (!Directory.Exists(root)) return;
-        foreach (var file in new[] { Settings, Settings + ".new", Path.Combine(root, "last-error.txt") }) File.Delete(file);
-        if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+        var gone = true;
+        foreach (var folder in new[] { Database, Cache }) gone &= Library.LocalFiles.TryDeleteFolder(folder);
+        foreach (var file in new[] { Settings, Settings + ".new", Path.Combine(root, "last-error.txt") }) gone &= Library.LocalFiles.TryDelete(file);
+        if (!gone) throw new IOException("Some files are in use.");
+        if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
     }
 
     public void Create()

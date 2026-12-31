@@ -21,10 +21,18 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
     [ObservableProperty] public partial IReadOnlyList<RecycleItem> Items { get; private set; } = [];
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial string? Error { get; private set; }
+    private int _account;
     public bool IsTruncated => Items.Count >= RecycleBin.Maximum;
 
     /// <summary>Files came back to the library.</summary>
     public event Action? Restored;
+
+    /// <summary>The account signed out. An answer that is still on its way is dropped.</summary>
+    public void Forget()
+    {
+        _account++;
+        (Items, Error, IsBusy) = ([], null, false);
+    }
 
     public Task LoadAsync() => Run(() => Task.CompletedTask, "Could not load Recently Deleted.");
 
@@ -32,7 +40,9 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
     {
         string[] paths = [.. items.Select(i => i.recyclePath)];
         if (paths.Length == 0 || IsBusy) return;
+        var account = _account;
         await Run(() => client.Remote(c => c.RestoreRecentlyDeleted(paths)), "Could not restore the selected items.");
+        if (account != _account) return;
         // Also after an error: the core stops at the first failure, and the ones before it came back.
         Restored?.Invoke();
     }
@@ -55,9 +65,14 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
     {
         if (IsBusy) return;
         IsBusy = true;
+        var account = _account;
         string? error = null;
         try { await action(); } catch (Exception e) { error = e.UserMessage(fallback); }
-        try { Items = await RecycleBin.ListAsync(client); } catch (Exception e) { error ??= e.UserMessage(fallback); }
+        if (account != _account) return;
+        IReadOnlyList<RecycleItem>? items = null;
+        try { items = await RecycleBin.ListAsync(client); } catch (Exception e) { error ??= e.UserMessage(fallback); }
+        if (account != _account) return;
+        if (items is not null) Items = items;
         Error = error;
         IsBusy = false;
     }

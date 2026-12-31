@@ -12,6 +12,7 @@ public sealed partial class LibraryPage : UserControl
     private readonly PhotoSource _source;
     private readonly PhotoActions _actions;
     private Action? _back;
+    private int _facets;
     private bool _isLibrary, _settingUp, _facetsLoaded;
 
     public event Action<int>? Opened;
@@ -48,7 +49,7 @@ public sealed partial class LibraryPage : UserControl
         source.LayoutChanged += Update;
         services.Sync.PropertyChanged += (_, _) => Update();
         ((Flyout)FilterButton.Flyout).Opened += (_, _) => _ = LoadFacetsAsync();
-        services.SignIn.PropertyChanged += (_, _) => { if (services.SignIn.Stage != Auth.SignInStage.SignedIn) _facetsLoaded = false; };
+        services.SignIn.PropertyChanged += (_, _) => { if (services.SignIn.Stage != Auth.SignInStage.SignedIn) Forget(); };
         Update();
     }
 
@@ -65,10 +66,20 @@ public sealed partial class LibraryPage : UserControl
         Update();
     }
 
+    /// <summary>The names of the people and places of the old account.</summary>
+    private void Forget()
+    {
+        _facets++;
+        _facetsLoaded = false;
+        _settingUp = true;
+        PersonBox.ItemsSource = PlaceBox.ItemsSource = null;
+        _settingUp = false;
+    }
+
+    /// <summary>Back from the viewer. The keyboard goes to the grid, also when the photo is gone.</summary>
     public void FocusPhoto(int index)
     {
-        if (index < 0 || index >= _source.Count) return;
-        Photos.BringIntoView(index);
+        if (index >= 0 && index < _source.Count) Photos.BringIntoView(index);
         Photos.Focus(FocusState.Programmatic);
     }
 
@@ -103,7 +114,7 @@ public sealed partial class LibraryPage : UserControl
 
     private async Task<IReadOnlyList<Asset>?> SelectedAsync()
     {
-        var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration);
+        var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration, Selection.Shown);
         if (assets is null) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
         return assets;
     }
@@ -161,13 +172,16 @@ public sealed partial class LibraryPage : UserControl
     {
         if (_facetsLoaded) return;
         _facetsLoaded = true;
+        var account = _facets;
         try
         {
             var (people, places) = (Tile.LoadAsync(_services.Client, TileKind.People), Tile.LoadAsync(_services.Client, TileKind.Places));
+            await Task.WhenAll(people, places);
+            if (account != _facets) return;
             PersonBox.ItemsSource = (await people).Where(p => p.Name.Length > 0).OrderBy(p => p.Name).ToList();
             PlaceBox.ItemsSource = (await places).OrderBy(p => p.Name).ToList();
         }
-        catch (Exception) { _facetsLoaded = false; } // tried again the next time it opens
+        catch (Exception) { if (account == _facets) _facetsLoaded = false; } // tried again the next time it opens
     }
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();

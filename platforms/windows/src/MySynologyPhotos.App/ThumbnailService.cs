@@ -28,14 +28,18 @@ public sealed class ThumbnailService(PhotosClient client)
             }
         }, cancel);
 
-    public Task<BitmapImage?> LoadRecycledAsync(string path, CancellationToken cancel) =>
-        LoadAsync($"recycled:{path}", () => client.Remote(c => c.RecycleThumbnail(path, "medium")), cancel);
+    /// <summary>A path in the recycle bin can be used again by another file, so the key has more than the path.</summary>
+    public Task<BitmapImage?> LoadRecycledAsync(RecycleItem item, CancellationToken cancel) =>
+        LoadAsync($"recycled:{item.deletedAt}/{item.fileSize}/{item.recyclePath}", () => client.Remote(c => c.RecycleThumbnail(item.recyclePath, "medium")), cancel);
 
-    public void Clear() { _cache.Clear(); _order.Clear(); }
+    /// <summary>The account signed out. Pictures still on their way are not kept.</summary>
+    public void Clear() { _account++; _cache.Clear(); _order.Clear(); }
+    private int _account;
 
     private async Task<BitmapImage?> LoadAsync(string key, Func<Task<byte[]>> fetch, CancellationToken cancel)
     {
         if (Find(key) is { } known) return known;
+        var account = _account;
         try
         {
             await _slots.WaitAsync(cancel);
@@ -43,6 +47,7 @@ public sealed class ThumbnailService(PhotosClient client)
             {
                 if (Find(key) is { } meanwhile) return meanwhile;
                 var image = await DecodeAsync(await fetch());
+                if (account != _account) return null;
                 Keep(key, image);
                 return cancel.IsCancellationRequested ? null : image;
             }
