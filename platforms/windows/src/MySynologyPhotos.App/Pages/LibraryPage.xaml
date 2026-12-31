@@ -17,7 +17,7 @@
             </Button>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock x:Name="TitleText" x:FieldModifier="private" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="Title" />
-                <TextBlock x:Name="Status" x:FieldModifier="private" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="Status" />
+                <TextBlock x:Name="Status" x:FieldModifier="private" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="Status" />
             </StackPanel>
             <StackPanel Grid.Column="2" Margin="8,0,0,0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <StackPanel x:Name="SelectionTools" x:FieldModifier="private" Orientation="Horizontal" Spacing="8">

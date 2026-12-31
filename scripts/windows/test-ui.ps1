@@ -12,6 +12,55 @@ $ErrorActionPreference = 'Stop'
 if (-not $NoBuild) { & "$PSScriptRoot\build-app.ps1" -Configuration Debug }
 . "$PSScriptRoot\ui-common.ps1"
 
+# The menu that a right click or the menu key opens, asked for as a screen reader does. The .NET classes lack this call.
+Add-Type -IgnoreWarnings -WarningAction SilentlyContinue @'
+using System; using System.Runtime.InteropServices;
+public static class ContextMenu {
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FromHandle(IntPtr self, IntPtr window, out IntPtr element);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Condition(IntPtr self, int property, [MarshalAs(UnmanagedType.Struct)] object value, out IntPtr condition);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Find(IntPtr self, int scope, IntPtr condition, out IntPtr element);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Show(IntPtr self);
+  // The numbers are the places of the functions in UIAutomationClient.h.
+  static T Call<T>(IntPtr o, int place) { return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), place * IntPtr.Size), typeof(T)); }
+  static void Check(int result, IntPtr o, string what) { Marshal.ThrowExceptionForHR(result); if (o == IntPtr.Zero) throw new InvalidOperationException("Not found: " + what); }
+  public static void Open(IntPtr window, string name) {
+    var client = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("e22ad333-b25f-460c-83d0-0581107395c9")));
+    IntPtr automation = Marshal.GetIUnknownForObject(client), main, root, named, found, item;
+    Guid first = new Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), third = new Guid("8471df34-aee0-4a01-a7de-7db9af12c296");
+    Marshal.ThrowExceptionForHR(Marshal.QueryInterface(automation, ref first, out main));
+    Check(Call<FromHandle>(main, 6)(main, window, out root), root, "the window");
+    Check(Call<Condition>(main, 23)(main, 30005, name, out named), named, "the condition");
+    Check(Call<Find>(root, 5)(root, 4, named, out found), found, name);
+    Marshal.ThrowExceptionForHR(Marshal.QueryInterface(found, ref third, out item));
+    Marshal.ThrowExceptionForHR(Call<Show>(item, 91)(item));
+    foreach (var o in new[] { item, found, named, root, main, automation }) Marshal.Release(o);
+  }
+}
+'@
+function Open-Menu($Control) { [ContextMenu]::Open($app.MainWindowHandle, $Control.Current.Name) }
+function Get-Tile([string]$Name) { Wait-For "tile $Name" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$Name, *" } | Select-Object -First 1 } }
+function Open-Album([string]$Name, [int]$Count) {
+    Invoke-Control Nav.Albums; Assert-Name "$Name, $Count item*"; Invoke-Control (Get-Tile $Name)
+    [void](Wait-For "$Count photos of $Name" { (Find-Id Title).Current.Name -eq $Name -and (Find-Id Status).Current.Name -like "$Count item*" -and @(Find-Photos).Count -gt 0 }); $script:checks++
+}
+function Assert-Name([string]$Pattern) { [void](Wait-For "tile '$Pattern'" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like $Pattern } }); $script:checks++ }
+function Assert-Toast([string]$Pattern) { [void](Wait-For "message '$Pattern'" { (Find-Id Toast).FindAll($below, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $Pattern } }); $script:checks++ }
+function Get-Name([int]$Number) { (Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number].Current.Name -replace ', selected$', '' }
+function Find-Named([string]$Name) { @(Find-Photos) | Where-Object { ($_.Current.Name -replace ', selected$', '') -eq $Name } | Select-Object -First 1 }
+function Select-Named([string]$Name) { (Get-Pattern (Wait-For $Name { Find-Named $Name }) ([System.Windows.Automation.SelectionItemPattern]::Pattern)).AddToSelection(); Assert-Text '1 of *selected' }
+function Assert-Photo([string]$Name) { [void](Wait-For "$Name in the list" { Find-Named $Name }); $script:checks++ }
+function Assert-NoPhoto([string]$Name) { [void](Wait-For "$Name to leave the list" { -not (Find-Named $Name) }); $script:checks++ }
+# Opens a "..." menu and gives one of its items. Windows closes a menu when the focus moves, for example to another program. Closed every time means the app does it.
+function Open-More([string]$Button, [string]$Item) {
+    for ($try = 1; ; $try++) {
+        Invoke-Control $Button
+        try { return Wait-For "$Item in the menu" { @(Find-All $element::AutomationIdProperty $Item)[0] } 5 } catch { if ($try -eq 3 -or $app.HasExited) { throw } }
+        Write-Host 'The menu was closed. Once more.'
+    }
+}
+# After a control of the same menu or page is there, one that is missing stays missing.
+function Assert-Missing([string]$Id) { if (@(Find-All $element::AutomationIdProperty $Id).Count) { throw "$Id must not be offered here." }; $script:checks++ }
+
 if (Test-Path $data) { Remove-Item $data -Recurse -Force } # only ever holds the made up library
 $exe = Join-Path $RepoRoot 'build\windows\dotnet\bin\MySynologyPhotos.App\debug_win-x64\MySynologyPhotos.exe'
 $app = Start-Process $exe -ArgumentList 'demo' -PassThru
@@ -136,6 +185,100 @@ try {
     Invoke-Control Nav.Favorites
     [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -like 'Favorites*' -and @(Find-Photos).Count -gt 0 }); $script:checks++
     Invoke-Control Nav.Map; Assert-Text '*photos with a location'
+
+    Write-Step 'Albums and favorites'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'
+    $first, $third = (Get-Name 0), (Get-Name 2)
+    Select-Photo 0; Select-Photo 2; Assert-Text '2 of 20,000 items selected'
+    [void](Open-More More Selected.AddToAlbum); Assert-Missing Selected.RemoveFromAlbum
+    Invoke-Control Selected.AddToAlbum; Assert-Text 'Add 2 items to an album'
+    Assert-Name 'Album 1, *'; Assert-Off PrimaryButton
+    $offered = @((Find-Id Album.List).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)) | ForEach-Object { $_.Current.Name -replace ',.*' })
+    if ($offered -contains 'Album 2' -or $offered -contains 'Album 3') { throw 'A shared or smart album is offered for photos.' }; $script:checks++
+    Set-Text Album.Name '   '; Assert-Off PrimaryButton
+    Set-Text Album.Name 'Trip'; [void](Wait-For 'a name to be enough' { (Find-Id PrimaryButton).Current.IsEnabled })
+    $choice = Get-Pattern (Get-Tile 'Album 1') ([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $choice.Select() # an album or a name, never both
+    [void](Wait-For 'the name to go' { (Get-Pattern (Find-Id Album.Name) ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value -eq '' -and (Find-Id PrimaryButton).Current.IsEnabled }); $script:checks++
+    Set-Text Album.Name ' Trip '; [void](Wait-For 'the album to be let go' { -not $choice.Current.IsSelected }); $script:checks++
+    Close-Dialog PrimaryButton; Assert-Toast 'Album "Trip" created with 2 items'
+    Open-Album 'Trip' 2; Assert-Photo $first; Assert-Photo $third
+
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; $fourth = Get-Name 3
+    Select-Named $fourth; Open-Menu (Find-Named "$fourth") # the menu of the photos offers the same
+    [void](Find-Id Selected.Favorite); Invoke-Control Selected.AddToAlbum
+    (Get-Pattern (Get-Tile 'Trip') ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Close-Dialog PrimaryButton
+    Assert-Toast '1 item added to "Trip"'
+    Open-Album 'Trip' 3; Assert-Photo $fourth
+    Select-Named $first; Invoke-Control (Open-More More Selected.RemoveFromAlbum)
+    Assert-Text '2 items'; Assert-NoPhoto $first; Assert-Photo $third; Assert-Toast '1 item removed from the album, and still in your library'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Assert-Photo $first
+    Open-Album 'Trip' 2
+
+    Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 })
+    $before = (Find-Id Status).Current.Name; $marked = @(Find-Photos | ForEach-Object { $_.Current.Name })
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'
+    [void](Get-Name 5); $plain = @(Find-Photos | ForEach-Object { $_.Current.Name } | Where-Object { $marked -notcontains $_ -and $_ -notin $first, $third, $fourth })[0..1]
+    Select-Named $plain[0]; $item = Open-More More Selected.Favorite
+    if ($item.Current.Name -ne 'Add to Favorites') { throw 'The library does not offer to add a favorite.' }; $script:checks++
+    Invoke-Control Selected.Favorite; Assert-Toast '1 item added to Favorites'
+    Invoke-Control Nav.Favorites; Assert-Photo $plain[0]
+    Select-Named $plain[0]; $item = Open-More More Selected.Favorite
+    if ($item.Current.Name -ne 'Remove from Favorites') { throw 'Favorites does not offer to remove one.' }; $script:checks++
+    Assert-Missing Selected.RemoveFromAlbum
+    Invoke-Control Selected.Favorite; Assert-Toast '1 item removed from Favorites'; Assert-NoPhoto $plain[0]; Assert-Text $before
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Assert-Photo $plain[0]
+
+    Write-Step 'Albums and favorites in the viewer'
+    Invoke-Control (Find-Named $plain[1]); Invoke-Control (Open-More Viewer.More Viewer.Favorite); Assert-Toast '1 item added to Favorites'
+    Invoke-Control (Open-More Viewer.More Viewer.AddToAlbum); Assert-Text 'Add 1 item to an album'; Close-Dialog CloseButton
+    Invoke-Control (Open-More Viewer.More Viewer.AddToAlbum)
+    (Get-Pattern (Get-Tile 'Trip') ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Close-Dialog PrimaryButton
+    Assert-Toast '1 item added to "Trip"'
+    Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
+    Open-Album 'Trip' 3; Assert-Photo $plain[1]
+    Invoke-Control Nav.Favorites; Assert-Photo $plain[1]
+    Invoke-Control (Find-Named $plain[1]); [void](Open-More Viewer.More Viewer.AddToAlbum); Assert-Missing Viewer.Favorite
+    Invoke-Control Viewer.AddToAlbum; Close-Dialog CloseButton
+    Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
+
+    Write-Step 'New and deleted albums'
+    Invoke-Control Nav.Albums; Invoke-Control Albums.New; Assert-Text 'New Album'; Assert-Off PrimaryButton
+    Set-Text Album.Name 'Later'; Close-Dialog CloseButton
+    Invoke-Control Albums.New; Set-Text Album.Name 'Empty one'; Close-Dialog PrimaryButton
+    Assert-Toast 'Album "Empty one" created'; Assert-Name 'Empty one, 0 items'
+    if (@(Find-All $element::NameProperty 'Later, 0 items').Count) { throw 'A cancelled album was made.' }; $script:checks++
+    Open-Menu (Get-Tile 'Trip'); Invoke-Control Albums.Delete; Assert-Text 'Delete the album "Trip"? Its photos stay in your library.'
+    Close-Dialog CloseButton; Assert-Name 'Trip, 3 items'
+    Open-Menu (Get-Tile 'Trip'); Invoke-Control Albums.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Assert-Toast 'Album "Trip" deleted. Its photos are still in your library.'
+    [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Trip, 3 items').Count }); $script:checks++
+    Assert-Name 'Empty one, 0 items'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; foreach ($photo in $third, $fourth, $plain[1]) { Assert-Photo $photo }
+    foreach ($album in 'Album 2', 'Album 3') { # shared, smart
+        Invoke-Control Nav.Albums; Open-Menu (Get-Tile $album); Start-Sleep -Milliseconds 700; Assert-Missing Albums.Delete
+        Invoke-Control (Get-Tile $album); [void](Wait-For "photos of $album" { (Find-Id Title).Current.Name -eq $album -and @(Find-Photos).Count -gt 0 })
+        Select-Photo 0; [void](Open-More More Selected.AddToAlbum); Assert-Missing Selected.RemoveFromAlbum
+        Invoke-Control Selected.AddToAlbum; Close-Dialog CloseButton
+    }
+
+    Write-Step 'No albums and favorites in the shared space, and a narrow window'
+    Invoke-Control Nav.Shared; Assert-Text '500 items'; Select-Photo 0; Assert-Text '1 of 500 items selected'
+    [void](Find-Id SaveCopy); Assert-Missing More
+    Open-Menu (@(Find-Photos)[0])
+    $open = Wait-For 'the menu' { @(Find-All $element::NameProperty 'Open') | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } | Select-Object -First 1 }
+    Assert-Missing Selected.Favorite; Assert-Missing Selected.AddToAlbum; Assert-Missing Selected.RemoveFromAlbum
+    Invoke-Control $open; [void](Find-Id Viewer.Close); Assert-Missing Viewer.More
+    Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Select-Photo 0
+    $size = (Get-Window).Current.BoundingRectangle
+    $shape = Get-Pattern (Get-Window) ([System.Windows.Automation.TransformPattern]::Pattern)
+    $shape.Resize(100, 100) # the app stops at its smallest size
+    [void](Wait-For 'every button inside the narrow window' {
+        $edge = (Get-Window).Current.BoundingRectangle; $status = (Find-Id Status).Current.BoundingRectangle; $sync = (Find-Id Sync).Current.BoundingRectangle
+        $edge.Width -lt $size.Width -and $sync.Right -le $edge.Right -and $sync.Width -gt 20 -and $status.Width -gt 60
+    }); $script:checks++
+    $shape.Resize($size.Width, $size.Height)
 
     Write-Step 'Settings and sign out'
     Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'
