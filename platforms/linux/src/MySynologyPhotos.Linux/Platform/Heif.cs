@@ -1,0 +1,123 @@
+using System.Runtime.InteropServices;
+using SkiaSharp;
+
+namespace MySynologyPhotos.Desktop;
+
+/// <summary>
+/// HEIC, HEIF and AVIF through the libheif of the system, version 1.12 or newer.
+/// Without that library every call throws a DllNotFoundException.
+/// </summary>
+internal static unsafe class Heif
+{
+    private const string Lib = "libheif.so.1";
+    private const int Rgb = 1, InterleavedRgba = 11, InterleavedChannel = 10;
+
+    /// <summary>All files of this family start with an ftyp box.</summary>
+    public static bool Is(ReadOnlySpan<byte> file) => file.Length > 12 && file[4..8].SequenceEqual("ftyp"u8);
+
+    /// <summary>The main picture. libheif has applied its rotation and mirroring already.</summary>
+    public static SKImage Decode(byte[] file, long maxPixels) => WithMainPicture(file, handle =>
+    {
+        PictureFile.CheckSize(heif_image_handle_get_width(handle), heif_image_handle_get_height(handle), maxPixels);
+        var profile = Profile(handle);
+        IntPtr image = 0, options = heif_decoding_options_alloc();
+        if (options == 0) throw new OutOfMemoryException();
+        try
+        {
+            // Since version 2 of this struct: 10 bit pictures come as 8 bit.
+            if (((byte*)options)[0] >= 2) ((byte*)options)[40] = 1;
+            Check(heif_decode_image(handle, out image, Rgb, InterleavedRgba, options));
+            // What was decoded counts, not what the header promised.
+            int width = heif_image_get_width(image, InterleavedChannel), height = heif_image_get_height(image, InterleavedChannel);
+            PictureFile.CheckSize(width, height, maxPixels);
+            var pixels = heif_image_get_plane_readonly(image, InterleavedChannel, out var stride);
+            if (pixels == 0 || stride < width * 4L) throw new InvalidDataException("libheif gave no pixels.");
+            var alpha = heif_image_handle_has_alpha_channel(handle) != 0 ? SKAlphaType.Unpremul : SKAlphaType.Opaque;
+            using var map = new SKPixmap(new SKImageInfo(width, height, SKColorType.Rgba8888, alpha, profile), pixels, stride);
+            var decoded = image;
+            var result = SKImage.FromPixels(map, (_, _) => heif_image_release(decoded)) ?? throw new InvalidDataException("Skia did not take the pixels.");
+            image = 0; // belongs to the result now
+            return result;
+        }
+        finally
+        {
+            if (image != 0) heif_image_release(image);
+            heif_decoding_options_free(options);
+        }
+    });
+
+    /// <summary>The EXIF block of the main picture, or an empty one.</summary>
+    public static byte[] Exif(byte[] file) => WithMainPicture(file, handle =>
+    {
+        if (heif_image_handle_get_list_of_metadata_block_IDs(handle, "Exif", out var id, 1) < 1) return [];
+        var size = heif_image_handle_get_metadata_size(handle, id);
+        if (size == 0 || size > (nuint)file.Length) return [];
+        var block = new byte[size];
+        fixed (byte* p = block) Check(heif_image_handle_get_metadata(handle, id, p));
+        return block;
+    });
+
+    private static SKColorSpace Profile(IntPtr handle)
+    {
+        var size = heif_image_handle_get_raw_color_profile_size(handle);
+        if (size is > 0 and < 1 << 24)
+        {
+            var icc = new byte[size];
+            fixed (byte* p = icc) Check(heif_image_handle_get_raw_color_profile(handle, p));
+            // Null for a broken one.
+            using var profile = SKColorSpaceIccProfile.Create(icc);
+            if (profile is not null && SKColorSpace.CreateIcc(profile) is { } space) return space;
+        }
+        return SKColorSpace.CreateSrgb();
+    }
+
+    private static T WithMainPicture<T>(byte[] file, Func<IntPtr, T> use)
+    {
+        var context = heif_context_alloc();
+        if (context == 0) throw new OutOfMemoryException();
+        IntPtr handle = 0;
+        try
+        {
+            fixed (byte* p = file)
+            {
+                Check(heif_context_read_from_memory_without_copy(context, p, (nuint)file.Length, 0));
+                Check(heif_context_get_primary_image_handle(context, out handle));
+                return use(handle);
+            }
+        }
+        finally
+        {
+            if (handle != 0) heif_image_handle_release(handle);
+            heif_context_free(context);
+        }
+    }
+
+    internal static void Check(Error error)
+    {
+        if (error.Code != 0) throw new InvalidDataException($"libheif: {Marshal.PtrToStringUTF8(error.Message)} ({error.Code}.{error.Subcode})");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly struct Error { public readonly int Code, Subcode; public readonly IntPtr Message; }
+
+    [DllImport(Lib)] private static extern IntPtr heif_context_alloc();
+    [DllImport(Lib)] private static extern void heif_context_free(IntPtr context);
+    [DllImport(Lib)] private static extern Error heif_context_read_from_memory_without_copy(IntPtr context, byte* bytes, nuint size, IntPtr options);
+    [DllImport(Lib)] private static extern Error heif_context_get_primary_image_handle(IntPtr context, out IntPtr handle);
+    [DllImport(Lib)] private static extern void heif_image_handle_release(IntPtr handle);
+    [DllImport(Lib)] private static extern int heif_image_handle_get_width(IntPtr handle);
+    [DllImport(Lib)] private static extern int heif_image_handle_get_height(IntPtr handle);
+    [DllImport(Lib)] private static extern int heif_image_handle_has_alpha_channel(IntPtr handle);
+    [DllImport(Lib)] private static extern nuint heif_image_handle_get_raw_color_profile_size(IntPtr handle);
+    [DllImport(Lib)] private static extern Error heif_image_handle_get_raw_color_profile(IntPtr handle, byte* data);
+    [DllImport(Lib)] private static extern int heif_image_handle_get_list_of_metadata_block_IDs(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string type, out uint id, int count);
+    [DllImport(Lib)] private static extern nuint heif_image_handle_get_metadata_size(IntPtr handle, uint id);
+    [DllImport(Lib)] private static extern Error heif_image_handle_get_metadata(IntPtr handle, uint id, byte* data);
+    [DllImport(Lib)] private static extern IntPtr heif_decoding_options_alloc();
+    [DllImport(Lib)] private static extern void heif_decoding_options_free(IntPtr options);
+    [DllImport(Lib)] private static extern Error heif_decode_image(IntPtr handle, out IntPtr image, int colorspace, int chroma, IntPtr options);
+    [DllImport(Lib)] private static extern void heif_image_release(IntPtr image);
+    [DllImport(Lib)] private static extern int heif_image_get_width(IntPtr image, int channel);
+    [DllImport(Lib)] private static extern int heif_image_get_height(IntPtr image, int channel);
+    [DllImport(Lib)] private static extern IntPtr heif_image_get_plane_readonly(IntPtr image, int channel, out int stride);
+}
