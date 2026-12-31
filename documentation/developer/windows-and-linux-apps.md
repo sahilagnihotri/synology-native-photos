@@ -89,6 +89,7 @@ the same rules and the rules can be tested.
 | `Library/OriginalsStore.cs` | `OriginalsStore` | Downloads originals, keeps them up to a size limit, hands out copies. |
 | `Library/LocalFiles.cs` | `LocalFiles` | Deletes local files of the app without failing when one is in use. |
 | `Library/Tile.cs` | `Tile`, `TileKind` | Lists of albums, people, places, subjects and tags. |
+| `Library/Collections.cs` | `Collections`, `Change` | Changes to albums and favorites, and the text to show after one. Refuses shared photos, and albums that are smart or shared. |
 | `Library/AssetInfo.cs` | `AssetInfo` | Texts of the info panel: date, size, duration. |
 | `Editing/Crop.cs` | `Crop`, `EditedCopy` | Crop arithmetic, and the name of an edited copy. |
 | `Editing/ImageEditor.cs` | `ImageEditor` | Turns and crops with the Windows image library. Linux has its own class with the same name. |
@@ -136,6 +137,12 @@ classDiagram
         ConfirmAsync(request)
         UndoAsync()
     }
+    class Collections {
+        AlbumsAsync()
+        CreateAsync(account, name, assets)
+        AddAsync(account, album, assets)
+        SetFavoriteAsync(account, assets, favorite)
+    }
     class OriginalsStore {
         GetAsync(space, asset)
         CopyToOpenAsync(space, asset)
@@ -151,6 +158,7 @@ classDiagram
     Services *-- SyncModel
     Services *-- DeleteModel
     Services *-- RecentlyDeletedModel
+    Services *-- Collections
     Services *-- ThumbnailService
     Services *-- OriginalsStore
     SignInModel --> AccountSecrets
@@ -161,6 +169,7 @@ classDiagram
     SyncModel --> PhotosClient
     DeleteModel --> PhotosClient
     RecentlyDeletedModel --> PhotosClient
+    Collections --> PhotosClient
     ThumbnailService --> PhotosClient
     OriginalsStore --> PhotosClient
     PhotoSource --> PhotosClient
@@ -176,7 +185,7 @@ classDiagram
 | Method of `PhotosClient` | Use it for | What is special |
 |---|---|---|
 | `Remote` | Every call that goes to the NAS | A refused session raises `SessionLost`, and the error still reaches the caller. |
-| `Local` | Reads of the index on this PC | A sync holds the index for moments. The read is tried again for about three seconds. |
+| `Local` | Reads of the index on this PC | Works while a sync runs. A read that finds the index busy is still tried again for about three seconds, which older cores needed. |
 | `Account` | Sign in, sign out, restore a session | A refusal here never raises `SessionLost`. |
 | `Aside` | Ending an old session that is not the live one | Its result says nothing about the live session. |
 
@@ -569,6 +578,7 @@ Files in Core and the shared files count for both systems.
 | A key in the viewer | | `OnKey` in `Pages/ViewerPage.xaml.cs` | `Pages/ViewerPage.cs` |
 | An entry in the photo menu | | `Pages/LibraryPage.xaml.cs`, `PhotoActions.cs` | `Pages/LibraryPage.cs`, `PhotoActions.cs` |
 | Question or rule before a delete | `Trash/DeleteModel.cs` | | |
+| Albums and favorites | `Library/Collections.cs` | `PhotoActions.cs`, `Pages/TilesPage.cs` | `PhotoActions.cs`, `Pages/TilesPage.cs` |
 | Recently Deleted | `Trash/RecentlyDeletedModel.cs` | `Pages/RecentlyDeletedPage.cs` | `Pages/RecentlyDeletedPage.cs` |
 | Rows of the info panel | `Library/AssetInfo.cs` | | |
 | A new edit, for example brightness | `Editing/Crop.cs` for arithmetic | `Editing/ImageEditor.cs` in Core, `Pages/EditorPage.cs` | `Platform/ImageEditor.cs`, `Pages/EditorPage.cs` |

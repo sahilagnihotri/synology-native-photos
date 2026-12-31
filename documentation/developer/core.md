@@ -3,7 +3,7 @@
 This guide is for a developer who takes over `core/`. It explains what is where, how the main flows run, and how to change things safely.
 Read [the architecture page](../architecture.md) first for the whole picture. The commands below run from the repo root.
 
-Contents: [crates](#1-crates), [files](#2-files), [flows](#3-main-flows), [database](#4-the-sqlite-index), [FFI](#5-the-ffi-surface), [safety rules](#6-safety-rules), [platform code](#7-platform-specific-code), [API quirks](#8-quirks-of-the-synology-api), [tests](#9-tests-and-debugging), [old comments](#10-where-older-text-is-wrong).
+Contents: [crates](#1-crates), [files](#2-files), [flows](#3-main-flows), [database](#4-the-sqlite-index), [FFI](#5-the-ffi-surface), [safety rules](#6-safety-rules), [platform code](#7-platform-specific-code), [API quirks](#8-quirks-of-the-synology-api), [tests](#9-tests-and-debugging).
 
 ## 1. Crates
 
@@ -70,11 +70,12 @@ All files are in `core/synology-api/src/`.
 | `discovery.rs` | `list_people`, `list_places`, `list_tags`, `list_subjects` |
 | `search_filter.rs` | `search_facets` |
 | `thumbnail.rs` | `fetch_thumbnail` |
-| `download.rs` | `download_original`. Holds the whole file in memory |
+| `download.rs` | `download_original`. Writes each part to its target as it arrives |
 | `upload.rs` | `upload_file`. Only adds files |
 | `delete_item.rs` | `permanent_delete`: removes photos from the library |
 | `recycle.rs` | The recycle bin through File Station: `walk_recycle_photos`, `restore_recycle_item`, `delete_recycle_item`, `recycle_thumbnail`, `recycle_bin_status`, `trigger_reindex`, `ensure_recycle_photos_path` |
-| `album_write.rs` | `create_album`, `add_items`, `remove_items`, `delete_album`. Tested, but not offered to the apps yet |
+| `album_write.rs` | `create_album`, `add_items`, `remove_items`, `delete_album`. None of them changes a photo |
+| `favorite.rs` | `set_favorite`: a mark in Synology Photos, not in the file |
 
 ### persistence
 
@@ -115,16 +116,18 @@ All files are in `core/sync-engine/src/`.
 | Field | Purpose |
 | --- | --- |
 | `store` | The database. `None` while a sync has taken it out |
+| `reader` | A second connection to the same database, for all local reads. Always there |
 | `live` | The current session (`Live`): connection, session, API versions, account |
 | `trash_lock` | Lets one delete, restore or empty run at a time |
 | `pending_local_deletes` | Rows still to be removed locally after a delete on the NAS |
 | `recycle_listing` | The kept walk of the recycle bin |
 
-If you need two locks, take `store` before `live`, `store` before `pending_local_deletes`, and `live` before `recycle_listing`.
+If you need two locks, take `store` before `reader`, `store` before `live`, `store` before `pending_local_deletes`, and `live` before `recycle_listing`.
 Never hold `store` or `live` across an `.await`.
 
 `Store` cannot be shared between threads. `run_with_store` therefore takes it out, runs the sync on its own thread, and puts it back, also after a panic.
-During that time every local read fails with `CoreError::Storage` and the text "store busy". The apps retry or wait.
+Local reads go through `reader` (`read_index`) and see each page as soon as the sync has written it. SQLite runs in WAL mode, so a reader never waits for the writer.
+A second sync during that time fails with `CoreError::Storage` and the text "store busy".
 
 ## 3. Main flows
 
@@ -147,6 +150,7 @@ sequenceDiagram
     A->>P: login(..., otp_code)
     P->>N: login with enable_device_token=yes
     N-->>P: sid, SynoToken, device token
+    P->>N: SYNO.API.Info query, the API versions
     P->>P: bind the index to this account
     P-->>A: Session
     Note over A: The app stores the session and the device token.
@@ -158,6 +162,8 @@ sequenceDiagram
 - The core stores no secrets. The app keeps them in the secret store of its system.
 - `Session.device_did` is the device token. Pass it as `device_token` next time and DSM asks for no code. If DSM no longer accepts it, the answer is `OtpRequired` again.
 - At the next start the app calls `restore_session`. It reads the API versions, then lists one photo to prove that the session still works. It returns `Valid` or `Expired`. A network error stays an error, so the app can keep the session and try later.
+- A code works once. So `login` first waits until no sync of another account holds the index (`wait_for_index`, up to 15 seconds), and only then sends it. The same account can sign in at any time.
+- If the NAS does not answer the question about versions, sign in still works, with the versions written in the code.
 - `bind_index_to_account` compares the address and user name with those of the index. For another account it empties the index and the file caches.
 
 ### First crawl and later reconciles
@@ -218,7 +224,7 @@ sequenceDiagram
     P-->>A: ThumbnailData with path and bytes
     A->>P: download_original(space, unit_id, cache_key)
     P->>N: SYNO.Foto.Download download
-    P->>F: write into originals
+    P->>F: write a temp file as it arrives, then rename it
     P-->>A: path of the file
 ```
 
@@ -259,7 +265,7 @@ sequenceDiagram
     P-->>A: Ok
 ```
 
-- The database changes only after the NAS confirmed the delete. If a sync holds the database, the removal waits in `pending_local_deletes`.
+- The database changes only after the NAS confirmed the delete. If a sync holds the database, `reader` removes the rows at once, and `pending_local_deletes` repeats it after the sync, which may have listed the photos before the delete.
 - The core has no undo method. The app remembers the last delete, finds the files in the recycle bin and calls `restore_recently_deleted`. The bin knows only file names, no photo ids. See `DeleteModel.cs` (Windows and Linux) and `DeleteController.swift` (macOS).
 - File Station only queues a move. `wait_until_gone_from_recycle` checks for about 20 seconds whether it happened.
 - A restore never overwrites. If the old folder already has a file with that name, it stops.
@@ -346,6 +352,7 @@ Methods with `async` need the network. Methods without it read only the database
 | Collections, live | `fetch_albums`, `fetch_people`, `fetch_places`, `fetch_subjects`, `fetch_tags`, `fetch_assets_for`, `filter_items_remote` |
 | Search, live | `search_assets`, `search_assets_filtered`, `fetch_search_facets` |
 | Files | `thumbnail`, `download_original`, `video_playback_source` |
+| Albums and favorites | `create_album`, `add_to_album`, `remove_from_album`, `delete_album`, `set_favorite`. Personal space only. Not used by the Mac app yet |
 | Edit | `save_edited_photo` |
 | Delete and recycle bin | `delete_assets`, `recycle_bin_status`, `fetch_recently_deleted`, `recycle_thumbnail`, `restore_recently_deleted`, `empty_recently_deleted` |
 
@@ -411,7 +418,7 @@ Things to know:
 
 | Rule | Where it is enforced |
 | --- | --- |
-| An original is never changed | No method writes to an existing file. `upload_file` always sends `overwrite=false` and treats `blSkip` as an error |
+| An original is never changed | No method writes to an existing file. `Browse.Item` `set` with a rating or a description would, so it is not used. `upload_file` always sends `overwrite=false` and treats `blSkip` as an error |
 | A delete can be undone | `delete_assets` stops when `recycle_bin_status` says `Disabled`. For `Unknown` it goes on, and the app must warn |
 | The user confirms a delete | In the apps. The core cannot ask |
 | Final deletes only inside the recycle bin | `ensure_recycle_photos_path`, called in `photoscore` and again in `recycle.rs`. `ensure_is_recycled_file` refuses folders |
@@ -433,7 +440,7 @@ Shared code must be right for every platform. Anything else needs a `#[cfg]`.
 | File | What differs |
 | --- | --- |
 | `auth.rs` | `DEVICE_NAME`, the name DSM shows in its list of devices: one each for Windows, Linux and everything else (the Mac) |
-| `core/photoscore/src/lib.rs` | On Windows a file that is open cannot be replaced or deleted. `is_file_in_use` and `holds_exactly` accept the existing file if it is equal. `clear_cache_dir` removes the other files one by one |
+| `core/photoscore/src/lib.rs` | On Windows a file that is open cannot be replaced or deleted. `is_file_in_use` and `same_content` accept the existing file if it is equal. `clear_cache_dir` removes the other files one by one |
 | `temp_sweep.rs` | Only its tests differ, because links are made differently |
 
 From a Mac, `scripts/windows/check-core.sh` checks that the Windows code compiles. It needs `cargo-xwin`.
@@ -449,7 +456,7 @@ Requests:
 - An upload needs the token in the URL as well, and the file must be the last part of the body.
 - Thumbnails and downloads need `unit_id`. With the item `id` you get an HTML page.
 - `Browse.Item` needs version 2 for EXIF and similar data. Version 1 answers 120.
-- Subjects need version 4 (`concept_id`). Favorites need version 7 and the method `list_with_filter`.
+- Subjects need version 4 (`concept_id`). Favorites need version 7: `list_with_filter` to list them, `set_favorite` to change them.
 - Filter ids are plain numbers. `geocoding_id=[1]` answers 120.
 - Most unknown parameters are ignored without an error, and you get the whole library. Always test a new filter with an id that does not exist.
 - Search uses the method `list_item` and the parameter `keyword`. Only the date range filters. Camera, aperture and place do not.
@@ -503,7 +510,7 @@ On Windows use `pwsh scripts/ci/ci.ps1 core`. The Rust version is fixed in `rust
 | `core_tests` in `core/photoscore/src/lib.rs` | The whole core against `mockito`. `core_at` makes a core in a temp folder |
 | `core/photoscore/tests/` | The crate from outside, as an app uses it |
 
-**A real NAS.** `core/synology-api/tests/real_nas_ignored.rs` signs in, lists one page and signs out. It changes nothing. It is skipped unless you ask for it with `scripts/test.sh core --include-integration`. It needs `SYNO_HOST`, `SYNO_USER`, `SYNO_PASS` and, with two factor sign in, `SYNO_OTP`. It has no pinned certificate, so a self signed one fails. It also asks for version 1 of `Browse.Item`, which section 8 says is refused. Change it to 2 if you see error 120.
+**A real NAS.** `core/synology-api/tests/real_nas_ignored.rs` signs in, lists one page and signs out. It changes nothing. It is skipped unless you ask for it with `scripts/test.sh core --include-integration`. It needs `SYNO_HOST`, `SYNO_USER`, `SYNO_PASS` and, with two factor sign in, `SYNO_OTP`. It has no pinned certificate, so a self signed one fails.
 
 **Finding a bug.**
 
@@ -513,11 +520,3 @@ On Windows use `pwsh scripts/ci/ci.ps1 core`. The Rust version is fixed in `rust
 4. The code writes warnings with `tracing`, but nothing receives them: no subscriber is installed. To see them, add `tracing-subscriber` to your test program for the time being.
 
 Before a delete, edit or sync change goes out, run the core tests and the FFI tests of the apps: `scripts/macos/ffi-smoke.sh`, `scripts/windows/test-app.ps1` and `scripts/linux/test.sh`.
-
-## 10. Where older text is wrong
-
-The code is right in each case.
-
-- The top comment of `delete_item.rs` describes a method `permanently_delete` and a trash album. Both are gone. `delete_assets` calls it.
-- The comment on `Subject` in `models` says that its photos cannot be fetched. `DiscoveryCollection::Subject` does that now.
-- `Connection.verify_tls` is not read by any code. Only `pinned_cert_der` and `allow_untrusted_tls` count.
