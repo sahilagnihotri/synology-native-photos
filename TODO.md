@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (all items that needed the real NAS are measured: WIN-6, FAV-1, R2-3, NAS-COMMA-1, subjects, albums, restore. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (second full review done and its findings fixed, new installer. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 

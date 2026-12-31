@@ -29,6 +29,14 @@ compile of the Swift code. None found a way to lose an original. Fixed:
   (`58b88ad`).
 - Tests: 1 core, 1 Mac and 9 Windows ways to undo these fixes, each caught. Without a
   test: the thumbnail refresh on the Mac, the look of "Try again", the crop keys.
+- Gates on `58b88ad`: `ci.ps1 all` exits 0 (core 514 passed, 0 failed, 1 ignored;
+  app 147/0/0 in Debug and in Release; UI test 82 checks). The UI test had failed
+  once before at the open Filter panel, not reproduced since. The likely cause is
+  another window that took the focus, which closes such a panel; the test now
+  tries that step again. Libraries: no known vulnerability. Not run: the Mac gate, see WIN-4.
+- The installer was built from `39ee842` and `test-installer.ps1` passed. SHA-256
+  of `MySynologyPhotos-Setup-1.0.0.exe`, which replaces the one below:
+  `92457B8DF1E220B4A414C7381DEE231F3C7D19C41B91A0B43D5AB307C2920E50`.
 
 ## Session 2026-12-31: everything that needed the real NAS
 
