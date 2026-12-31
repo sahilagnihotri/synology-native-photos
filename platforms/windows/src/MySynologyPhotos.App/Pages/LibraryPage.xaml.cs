@@ -96,6 +96,7 @@ public sealed partial class LibraryPage : UserControl
         FacetPanel.Visibility = Show(search);
         Photos.ScrollToTop();
         _ = _source.ShowAsync(Narrowed());
+        if (FilterButton.Flyout.IsOpen) _ = LoadFacetsAsync(); // a search can start just after the panel opened
         Update();
     }
 

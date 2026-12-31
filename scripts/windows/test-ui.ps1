@@ -194,7 +194,9 @@ try {
     Invoke-Control Filter; [void](Get-Person 'guest 1')
     if (@(Find-All $element::NameProperty 'Person 1').Count) { throw 'The Filter panel still names people of the other account.' }; $script:checks++
     (Get-Pattern (Find-Id Filter.Person) ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Collapse()
-    Invoke-Control Filter
+    $box = (Find-Id Search).FindFirst($below, [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, 'TextBox'))
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990'); Assert-Text '*Cameras: Demo Camera*' # the open panel follows the page
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue(''); Assert-Text '20,000 items'
     New-Item (Join-Path $data 'cache\end-session') -ItemType File -Force | Out-Null # the made up NAS ends the session at the next upload
     Open-Photo 0; Invoke-Control Viewer.Edit; Invoke-Control Editor.Right
     [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })

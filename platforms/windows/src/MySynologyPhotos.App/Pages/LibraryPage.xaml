@@ -39,8 +39,8 @@
                                 <ComboBox AutomationProperties.AutomationId="Filter.Place" x:Name="PlaceBox" x:FieldModifier="private" Header="Place" PlaceholderText="Anywhere" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
                                 <TextBlock x:Name="FilterHint" x:FieldModifier="private" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Text="Your NAS cannot combine a person or a place with type or rating." />
-                                <CalendarDatePicker x:Name="FromDate" x:FieldModifier="private" Header="From" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" AutomationProperties.AutomationId="Filter.From" />
-                                <CalendarDatePicker x:Name="ToDate" x:FieldModifier="private" Header="To" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" />
+                                <CalendarDatePicker x:Name="FromDate" x:FieldModifier="private" Header="From" PlaceholderText="Any date" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" AutomationProperties.AutomationId="Filter.From" />
+                                <CalendarDatePicker x:Name="ToDate" x:FieldModifier="private" Header="To" PlaceholderText="Any date" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" />
                                 <StackPanel x:Name="FacetPanel" x:FieldModifier="private" Spacing="4">
                                     <TextBlock Text="Cameras and places in your library" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock x:Name="FacetText" x:FieldModifier="private" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" AutomationProperties.AutomationId="Filter.Facets" />
