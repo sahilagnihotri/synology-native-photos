@@ -29,7 +29,7 @@ internal sealed class Screen
 
     public static Task Run(Func<Screen, Task> test, bool away = false, bool fullBin = false, bool signIn = true, Action<SlowCore>? slow = null) => Session.Dispatch(async () =>
     {
-        if (Directory.Exists(DemoLibrary.Folder)) Directory.Delete(DemoLibrary.Folder, recursive: true); // made by the demo, in the folder for temporary files
+        await EmptyAsync(DemoLibrary.Folder);
         var services = DemoLibrary.Services(away, fullBin);
         if (slow is not null)
         {
@@ -56,6 +56,16 @@ internal sealed class Screen
         if (thrown is not null) throw new InvalidOperationException("An error reached the event loop.", thrown);
         return true;
     }, CancellationToken.None);
+
+    /// <summary>Made by the demo, in the folder for temporary files. A download of the test before can still put a file there.</summary>
+    private static async Task EmptyAsync(string folder)
+    {
+        for (var attempt = 1; Directory.Exists(folder); attempt++)
+        {
+            try { Directory.Delete(folder, recursive: true); }
+            catch (IOException) when (attempt < 50) { await Task.Delay(100); }
+        }
+    }
 
     public async Task SignIn(string count = "20,000 items")
     {
