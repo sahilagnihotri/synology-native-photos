@@ -10,6 +10,6 @@ The Windows app is recorded in `Fixed.md`; open items are WIN-4 to WIN-14 in
 
 | ID | Goal | Owned paths | Status |
 |---|---|---|---|
-| T7 | WIN-6, R2-3, NAS-COMMA-1 on the real NAS | none yet | queued, needs a fresh two-factor code |
+| T10 | Independent review of the core, the Mac changes and the Windows app | read only | in-progress |
 
-Blocked on the user: DSM password change, `photosclient` user, a test album for album verification.
+Blocked on the user: DSM password change, `photosclient` user.

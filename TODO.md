@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (WIN-9, WIN-11, REV-F2a, VC-4, VC-5, VF-2 and R6-10 closed, most of WIN-12 too. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (all items that needed the real NAS are measured: WIN-6, FAV-1, R2-3, NAS-COMMA-1, subjects, albums, restore. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -16,11 +16,9 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   Swift tests cannot run on Windows. Since then also: the core items REV-F2a,
   VC-4, VC-5 and VF-2, the library updates with SQLite 3.46.0 to 3.55.0,
   and the copyright line in `project.yml` and the Xcode project.
-- [ ] WIN-6 (low, both apps): day headings use UTC days, the time under a photo
-  uses the time zone of the computer. A photo of 00:35 can sit under the day
-  before. Find out on the NAS whether Synology's `time` is the camera's clock
-  written as UTC; then both apps should show it in UTC. The check is written and
-  waits for one fresh two-factor code, together with R2-3 and NAS-COMMA-1.
+  Swift changed on Windows without a compiler (`bb64f77`, `928e238`, `818ea65`):
+  look at the info panel's date, both date filters, Favorites, Subjects (back
+  in the sidebar), the album badges and the note in Recently Deleted.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-8: try with a real mouse and keyboard what UI Automation cannot do:
@@ -72,12 +70,11 @@ Dispatch state and owned paths are in `tasks.md`.
   ever needs the dylib on macOS, set `strip = false` for the whole release
   profile and measure the app size change first.
 - [ ] REV-2026-11 (open remainder): the review reported 72 findings against
-  `1c2c107`. 51 are fixed (counting R6-4), most with a test that failed first; the
+  `1c2c107`. 52 are fixed (counting R6-4), most with a test that failed first; the
   exceptions are in `Fixed.md` and VF-1.
-  The 21 below were not fixed in this pass. Reports with evidence and suggested
+  The 20 below were not fixed in this pass. Reports with evidence and suggested
   fixes: `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
   - [ ] R1-12 (low): Most mock tests do not assert the session or the parameters actually sent.
-  - [ ] R2-3 (medium): a saved edit can be silently dropped: upload uses overwrite=false, which DSM treats as "skip". Partly done: a skipped upload is now an error (`7544243`) and the edited file name carries the date (`465d445`). Open: the skip reply shape (`data.blSkip`) is unverified on the real NAS, needs one measured upload.
   - [ ] R2-7 (medium): every local read fails for the whole duration of a crawl or Refresh.
   - [ ] R2-9 (medium): download_original and video playback hold the whole original in memory and re-download it every time.
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
@@ -141,10 +138,6 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] AV-6 (medium to low, part of SYNC-1): the sweep confirmation needs two
     identical listings, so it never confirms while a phone keeps uploading, and
     a stable truncated listing is confirmed on the second Refresh.
-  - [ ] NAS-COMMA-1 (not from the AV report): a comma inside a JSON path array is unverified on the real NAS
-    (restore and delete of a file under a folder such as "Paris, France"). A
-    wrong split fails with a File Station error: a folder name ending in a
-    comma is refused, so no piece after a comma can be an absolute path.
 - [ ] SYNC-1 (decision for Sahil): since `05240b6` a reconcile never applies an
   EMPTY server listing as deletions, and applies a drop of more than 20 percent
   of a space with 100 or more rows only when the same listing comes back twice
@@ -187,27 +180,22 @@ richer info panel (EXIF/rating/description/video metadata), click-drag pan,
 timeline date-section headers + date scrubber, and Quick Filter (file type / date
 / rating). Remaining:
 
-- [ ] Share link: DEFERRED pending the exact API shape. Create is
-  `SYNO.Foto.Sharing.Passphrase set_shared` with a `policy` param whose type is
-  undocumented (a JSON object returns `{"reason":"type"}`); reads/updates key on a
-  `passphrase`; `SYNO.Foto.PublicSharing get` is the unauthenticated public read.
-  Next step: capture the real `set_shared` request from the Synology web app
-  (devtools or browser automation), then build create/list/revoke against it.
-- [ ] Timeline day bucketing is UTC (chosen for monotonicity with taken_at, which
-  the lazy windowed sections require). Photos near local midnight can land on an
-  adjacent day header. Switch to local-timezone day bucketing (still monotonic
-  with a fixed offset) as a follow-up.
 - [ ] Date scrubber drag-to-jump: read-only indicator shipped; add drag-to-jump
   (the prefix-sum geometry `GridDateSections`/`dayStart(forAbsolute:)` is in place).
-- [ ] FAV-1 (Mac bug): Favorites in the sidebar shows ALL photos. The NAS
-  ignores `favorite=true` on `Browse.Item` (same 183 items as with a made-up
-  param), `list_with_filter` answers "favorite is not supported", and
-  `SYNO.Foto.Favorite` v1..2 answers 103 to every read method tried (measured
-  2026-12-31). Windows no longer offers Favorites. Take it out of the Mac
-  sidebar too, or find the call that DSM's own web page uses.
-- [ ] Favorites in the Quick Filter: NOT feasible on this NAS (no server read
-  filter and no local `favorite` column). People + Geolocation landed (see
-  `Fixed.md`). Revisit only if a future DSM exposes a favorite filter.
+- [ ] NAS-W1 share link of an album. The calls are known now (measured
+  2026-12-31): `SYNO.Foto.Sharing.Passphrase` v1 `set_shared` with
+  `policy="album"` (with the quotes), `album_id` and `enabled=true` or `false`
+  answers `{passphrase, sharing_link}`; a new share is `private`.
+  `SYNO.Foto.Browse.Album get` v4 with `additional=["sharing_info"]` reads it.
+  Password and expiry (`update`) were not tried. Publishing photos needs a clear
+  question in the app first.
+- [ ] NAS-W2 mark a photo as favorite: `SYNO.Foto.Browse.Item` v7
+  `set_favorite` with `id=[..]` and `favorite=true` works (measured
+  2026-12-31). `set` v7 with `rating` or `description` works too, but writes into
+  the photo's own FILE, so it breaks "never change an original": do not use it
+  without a decision by Sahil.
+- [ ] Favorites in the Quick Filter: possible since `list_with_filter` v7 is
+  known, on the server only, like People.
 
 ## Needs visual confirmation (feedback 2026-07-26)
 
@@ -288,17 +276,19 @@ Bigger bets:
 
 ## Empirical NAS probes
 
-- [ ] Subjects (Concept) photo filter: no working `Browse.Item` filter param or dedicated item-list API was found for `SYNO.Foto.Browse.Concept` on this NAS (every candidate tried was rejected or silently ignored, see `documentation/plans/done/2026-07-25-discovery-browse.md`). Subject tiles currently list but do not drill into photos. Revisit if a future DSM update exposes one, or if a differently-shaped API (not a Browse.Item filter) turns up.
-- [ ] Timeline (`SYNO.Foto.Browse.Timeline`) date-grouped browse: not probed in the discovery-browse pass (deferred per that brief's own "optional, defer if it complicates" clause).
+- [ ] NAS-P1 (low): the list of a subject with photos in it was never seen,
+  because the NAS has found no subjects. `concept_id` is a checked filter, so it
+  should work. Look at one subject when there is one.
 
 ## Phase 2: manage (own plan)
 
-- [ ] Restore gives the photo a NEW Synology Photos id (measured 2026-10-16: 73610 came back as 74368). Anything keyed on the old id (album membership, favorite, rating, tags, people) is probably lost on restore, and the local index must treat the restored file as a new asset. Check what survives, and warn in the Recently Deleted UI if metadata is lost.
 - [ ] Albums (browse, create, add/remove); replace the sidebar Albums placeholder.
-- [ ] The old trash-album flow left a "Recently Deleted" album on the NAS. Nothing in the app reads or removes it any more. Delete it by hand in Synology Photos if unwanted (the app never touches it).
-- [ ] Albums next steps: the `synology-api` calls exist (`create_album`, `add_items`, `remove_items`, `list_album_items`, see `Fixed.md`); still to do are the `PhotosCore` FFI methods, the Mac Albums UI replacing the sidebar placeholder, and drag to album. The NAS account has ZERO albums, so the item list of a non empty album was never observed; the mock reuses the plain Item list element. Verify against a real album once Sahil approves creating a test album.
+- [ ] Albums next steps: the `synology-api` calls exist (`create_album`,
+  `add_items`, `remove_items`, `list_album_items`) and create, add, list and
+  delete were seen to work on the real NAS (2026-12-31). Still to do: the
+  `PhotosCore` methods, the UI in both apps, and drag to album.
 - [ ] Search filter facets (`SYNO.Foto.Search.Filter`): confirmed present and working (camera, geocoding, time buckets, folder_filter, etc.) but deferred this pass; plain keyword search shipped instead (see `Fixed.md`).
-- [ ] Favoriting/naming mutations: read-only People/Places/Tags/Favorites browsing shipped (see `Fixed.md`); toggling a favorite, naming a person, and creating/editing tags are still not implemented (mutations, gated separately).
+- [ ] Favoriting/naming mutations: toggling a favorite (NAS-W2), naming a person, and creating or editing tags are still not implemented. The calls: `Browse.Item` v7 `add_tag` and `remove_tag`, `GeneralTag` v2 `create`, `Person` v1 `set` (names from the NAS's own web page, not tried).
 - [ ] Plan: `documentation/plans/2026-07-25-phase2-manage-implementation.md`.
 
 ## Phase 3+

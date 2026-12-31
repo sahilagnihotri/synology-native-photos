@@ -30,7 +30,7 @@ noted in the table.
 | --- | --- | --- | --- |
 | SYNO.API.Auth | 1..7 | 3 (hardcoded) | `core/synology-api/src/auth.rs:69` `AUTH_VERSION`, used by `login`/`logout` |
 | SYNO.API.Info | 1 (issued at `/webapi/query.cgi`) | 1 (hardcoded) | `core/synology-api/src/info.rs:32` `INFO_VERSION`, used by `probe_capabilities` |
-| SYNO.Foto.Browse.Item | 1..7 | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:722` `page_source_for`; also `discovery_call_context` at `lib.rs:750` for `fetch_assets_for` |
+| SYNO.Foto.Browse.Item | 1..7 | 2 (pinned, desired 2); subjects 4, favorites and delete 7 | `core/photoscore/src/lib.rs:722` `page_source_for`; also `discovery_call_context` at `lib.rs:750` for `fetch_assets_for` |
 | SYNO.FotoTeam.Browse.Item | 1..7 | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:723` fallback in `page_source_for` |
 | SYNO.Foto.Thumbnail | 1..2 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` |
 | SYNO.FotoTeam.Thumbnail | not captured (Shared space returns 801; mirrors 1..2) | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` (Shared branch, api name from `namespace.rs:19`) |
@@ -43,7 +43,7 @@ noted in the table.
 | SYNO.Foto.Browse.Concept | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:384` via `discovery_call_context`; `discovery.rs:259` |
 | SYNO.Foto.Browse.GeneralTag | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:391` via `discovery_call_context`; `discovery.rs:228` |
 | SYNO.Foto.Browse.Album | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:355` via `discovery_call_context`; `list_albums` in `core/synology-api/src/browse.rs` |
-| SYNO.Foto.Favorite | advertised, but not used | not sent | No dedicated Favorite list API is called. `SYNO.Foto.Favorite.Item` returns error 102 on this NAS, and `favorite=true` on `Browse.Item` is ignored by the NAS (measured 2026-12-31), so favorites cannot be listed. See FAV-1 in `TODO.md` |
+| SYNO.Foto.Favorite | advertised, but not used | not sent | It has no list call. Favorites are a filter: `Browse.Item` v7 `list_with_filter` with `favorite=[true]` (measured 2026-12-31) |
 | SYNO.Core.RecycleBin | 1..1 (config/status only; does NOT list files) | not sent yet | No shipped code path sends it; the delete feature that will use it is in progress and out of scope for this doc |
 
 ## Gotchas

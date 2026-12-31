@@ -2,6 +2,35 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: everything that needed the real NAS
+
+Measured on DSM Photos 1.9.1 with test files that were removed again. The 183
+photos and the recycle bin of the user were the same before and after.
+
+- FAV-1 (`bb64f77`, both apps): Favorites works. The NAS filters only with
+  `list_with_filter`, version 7, `favorite=[true]`. The core listed exactly the
+  one marked photo. Windows has the page again; the Mac page showed all photos.
+- Subjects (`bb64f77`, both apps): a subject opens its photos, by `concept_id`
+  from version 4. No subject exists on the NAS, see NAS-P1.
+- Found on the way (`bb64f77`, both apps): every normal album was marked as smart
+  and no album as shared. The real markers are `type` and `shared`. Checked with a
+  normal, a smart and a shared album.
+- WIN-6 (`928e238`, both apps): the NAS stores the camera's clock as if it were
+  UTC, also for a photo with a time zone. Its own Timeline groups by the same
+  days as the app (61 of 61 days). Times and date filters now use UTC too: a
+  photo of 15 July 2021, 23:30 is shown so and found on that day only.
+- R2-3: a second upload of a name answers `blSkip:true` and the core reports it
+  as an error. The real reply is the test's fixture now.
+- NAS-COMMA-1: upload, delete, undo, list and permanent delete work in a folder
+  with a comma in its name.
+- Restore (`818ea65`, both apps): a restored photo keeps its rating and
+  description, which are in the file, and loses its albums and its favorite mark.
+  Recently Deleted says so.
+- Albums: a non empty album lists its photos. The old "Recently Deleted" album is
+  no longer on the NAS.
+- Tests: 9 ways to undo these fixes, each caught. The Swift part was changed
+  without a compiler, see WIN-4.
+
 ## Session 2026-12-31: open items of the list
 
 - WIN-9 (`3ae5602`): the installer carries the license texts of all 182 Rust
