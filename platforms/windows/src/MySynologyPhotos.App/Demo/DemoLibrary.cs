@@ -170,6 +170,14 @@ internal sealed class DemoCore : IPhotosCore
         await Task.Delay(400);
         var folder = Directory.CreateDirectory(Path.Combine(_cache, "originals")).FullName;
         var path = Path.Combine(folder, $"syno-orig-{unitId}");
+        if ((unitId - 100_001) % 17 == 5) // the videos of the constructor
+        {
+            var clips = new Windows.Media.Editing.MediaComposition();
+            clips.Clips.Add(Windows.Media.Editing.MediaClip.CreateFromColor(Microsoft.UI.Colors.SteelBlue, TimeSpan.FromSeconds(20)));
+            var target = await (await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder)).CreateFileAsync($"syno-orig-{unitId}", Windows.Storage.CreationCollisionOption.ReplaceExisting);
+            await clips.RenderToFileAsync(target, Windows.Media.Editing.MediaTrimmingPreference.Fast, Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(Windows.Media.MediaProperties.VideoEncodingQuality.Qvga));
+            return path;
+        }
         await File.WriteAllBytesAsync(path, Picture(unitId, 4032, 3024));
         return path;
     }
