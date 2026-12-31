@@ -81,7 +81,7 @@ internal static unsafe class Samples
     public static byte[] Heic(byte[]? tiff = null, byte[]? icc = null, int? turn = null, int w = 80, int h = 40, bool transparent = false)
     {
         var path = Path.GetTempFileName();
-        IntPtr context = heif_context_alloc(), image = 0, encoder = 0, handle = 0;
+        IntPtr context = heif_context_alloc(), options = heif_encoding_options_alloc(), image = 0, encoder = 0, handle = 0;
         try
         {
             Heif.Check(heif_image_create(w, h, 1, 11, out image));
@@ -93,7 +93,8 @@ internal static unsafe class Samples
             if (icc is not null) fixed (byte* p = icc) Heif.Check(heif_image_set_raw_color_profile(image, "prof", p, (nuint)icc.Length));
             Heif.Check(heif_context_get_encoder_for_format(context, 1, out encoder));
             Heif.Check(heif_encoder_set_lossy_quality(encoder, 90));
-            Heif.Check(heif_context_encode_image(context, image, encoder, 0, out handle));
+            ((byte*)options)[2] = 0; // no workaround for old Macs: an odd size gets a clap box
+            Heif.Check(heif_context_encode_image(context, image, encoder, options, out handle));
             if (tiff is not null) fixed (byte* p = tiff) Heif.Check(heif_context_add_exif_metadata(context, handle, p, tiff.Length));
             Heif.Check(heif_context_write_to_file(context, path));
             var file = File.ReadAllBytes(path);
@@ -112,6 +113,7 @@ internal static unsafe class Samples
             if (handle != 0) heif_image_handle_release(handle);
             if (encoder != 0) heif_encoder_release(encoder);
             if (image != 0) heif_image_release(image);
+            heif_encoding_options_free(options);
             heif_context_free(context);
             File.Delete(path);
         }
@@ -148,6 +150,8 @@ internal static unsafe class Samples
     private const string Lib = "libheif.so.1";
     [DllImport(Lib)] private static extern IntPtr heif_context_alloc();
     [DllImport(Lib)] private static extern void heif_context_free(IntPtr c);
+    [DllImport(Lib)] private static extern IntPtr heif_encoding_options_alloc();
+    [DllImport(Lib)] private static extern void heif_encoding_options_free(IntPtr o);
     [DllImport(Lib)] private static extern void heif_image_release(IntPtr i);
     [DllImport(Lib)] private static extern void heif_image_handle_release(IntPtr h);
     [DllImport(Lib)] private static extern void heif_encoder_release(IntPtr e);

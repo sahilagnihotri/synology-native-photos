@@ -104,10 +104,29 @@ public sealed class PicturesTests : IDisposable
         foreach (var bomb in new[] { png, heic })
         {
             var path = Save(bomb);
-            Assert.Contains("too large", Assert.Throws<InvalidDataException>(() => Pictures.Show(bomb)).Message);
-            Assert.Contains("too large", Assert.Throws<InvalidDataException>(() => Pictures.ShowFile(path, 100)).Message);
-            Assert.Contains("too large", (await Assert.ThrowsAsync<InvalidDataException>(() => ImageEditor.RenderAsync(path, 0, Crop.Full))).Message);
+            Assert.Matches("too large|exceeds the maximum", Assert.Throws<InvalidDataException>(() => Pictures.Show(bomb)).Message);
+            Assert.Matches("too large|exceeds the maximum", Assert.Throws<InvalidDataException>(() => Pictures.ShowFile(path, 100)).Message);
+            Assert.Matches("too large|exceeds the maximum", (await Assert.ThrowsAsync<InvalidDataException>(() => ImageEditor.RenderAsync(path, 0, Crop.Full))).Message);
         }
+    }
+
+    [Fact]
+    public void A_small_part_of_a_picture_that_is_too_large_fails_too()
+    {
+        // An odd size gets a box with the visible part (clap, 40 bytes) and one with the stored
+        // size (ispe, 20 bytes). Changed here to 8 x 8 visible, and in the order of a camera: ispe first.
+        var heic = Samples.Heic(w: 79, h: 39);
+        var at = Samples.Find(heic, "clap") - 4;
+        Assert.Equal(at + 44, Samples.Find(heic, "ispe"));
+        byte[] clap = heic[at..(at + 40)], ispe = heic[(at + 40)..(at + 60)];
+        foreach (var (place, value) in new[] { (8, 8), (12, 1), (16, 8), (20, 1), (24, 0), (28, 1), (32, 0), (36, 1) })
+            BinaryPrimitives.WriteInt32BigEndian(clap.AsSpan(place), value);
+        ispe.CopyTo(heic, at);
+        clap.CopyTo(heic, at + 20);
+        using (var image = Heif.Decode(heic, 10_000)) Assert.Equal((8, 8), (image.Width, image.Height));
+        Assert.Contains("too large", Assert.Throws<InvalidDataException>(() => Heif.Decode(heic, 1000).Dispose()).Message);
+        // Smaller than one side: libheif itself refuses, before there is a picture to ask about.
+        Assert.StartsWith("libheif: ", Assert.Throws<InvalidDataException>(() => Heif.Decode(Samples.Heic(), 50).Dispose()).Message);
     }
 
     private static uint Crc(ReadOnlySpan<byte> data)

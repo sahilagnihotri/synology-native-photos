@@ -16,8 +16,10 @@ internal static unsafe class Heif
     public static bool Is(ReadOnlySpan<byte> file) => file.Length > 12 && file[4..8].SequenceEqual("ftyp"u8);
 
     /// <summary>The main picture. libheif has applied its rotation and mirroring already.</summary>
-    public static SKImage Decode(byte[] file, long maxPixels) => WithMainPicture(file, handle =>
+    public static SKImage Decode(byte[] file, long maxPixels) => WithMainPicture(file, maxPixels, handle =>
     {
+        // The stored picture is decoded in full, however little of it is shown.
+        PictureFile.CheckSize(heif_image_handle_get_ispe_width(handle), heif_image_handle_get_ispe_height(handle), maxPixels);
         PictureFile.CheckSize(heif_image_handle_get_width(handle), heif_image_handle_get_height(handle), maxPixels);
         var profile = Profile(handle);
         IntPtr image = 0, options = heif_decoding_options_alloc();
@@ -47,7 +49,7 @@ internal static unsafe class Heif
     });
 
     /// <summary>The EXIF block of the main picture, or an empty one.</summary>
-    public static byte[] Exif(byte[] file) => WithMainPicture(file, handle =>
+    public static byte[] Exif(byte[] file) => WithMainPicture(file, PictureFile.MaxPixels, handle =>
     {
         if (heif_image_handle_get_list_of_metadata_block_IDs(handle, "Exif", out var id, 1) < 1) return [];
         var size = heif_image_handle_get_metadata_size(handle, id);
@@ -71,13 +73,14 @@ internal static unsafe class Heif
         return SKColorSpace.CreateSrgb();
     }
 
-    private static T WithMainPicture<T>(byte[] file, Func<IntPtr, T> use)
+    private static T WithMainPicture<T>(byte[] file, long maxPixels, Func<IntPtr, T> use)
     {
         var context = heif_context_alloc();
         if (context == 0) throw new OutOfMemoryException();
         IntPtr handle = 0;
         try
         {
+            LimitSize(context, maxPixels);
             fixed (byte* p = file)
             {
                 Check(heif_context_read_from_memory_without_copy(context, p, (nuint)file.Length, 0));
@@ -92,6 +95,27 @@ internal static unsafe class Heif
         }
     }
 
+    /// <summary>
+    /// The limit inside libheif, which also holds for the parts that a picture is
+    /// made of. Since 1.19 it is a number of pixels. Before, it is a length that
+    /// width and height each have to stay below.
+    /// </summary>
+    private static void LimitSize(IntPtr context, long maxPixels)
+    {
+        if (NativeLibrary.TryGetExport(Library.Value, "heif_context_get_security_limits", out var get))
+        {
+            // A struct of the context itself: a version, then the number of pixels.
+            var limits = ((delegate* unmanaged<IntPtr, byte*>)get)(context);
+            if (limits == null) throw new InvalidDataException("libheif has no limits.");
+            *(ulong*)(limits + 8) = (ulong)maxPixels;
+        }
+        else heif_context_set_maximum_image_size_limit(context, (int)Math.Min(maxPixels, MaxSide));
+    }
+
+    /// <summary>More than the widest phone pictures, which are panoramas of 16000 pixels.</summary>
+    private const int MaxSide = 20_000;
+    private static readonly Lazy<IntPtr> Library = new(() => NativeLibrary.Load(Lib));
+
     internal static void Check(Error error)
     {
         if (error.Code != 0) throw new InvalidDataException($"libheif: {Marshal.PtrToStringUTF8(error.Message)} ({error.Code}.{error.Subcode})");
@@ -105,6 +129,9 @@ internal static unsafe class Heif
     [DllImport(Lib)] private static extern Error heif_context_read_from_memory_without_copy(IntPtr context, byte* bytes, nuint size, IntPtr options);
     [DllImport(Lib)] private static extern Error heif_context_get_primary_image_handle(IntPtr context, out IntPtr handle);
     [DllImport(Lib)] private static extern void heif_image_handle_release(IntPtr handle);
+    [DllImport(Lib)] private static extern void heif_context_set_maximum_image_size_limit(IntPtr context, int side);
+    [DllImport(Lib)] private static extern int heif_image_handle_get_ispe_width(IntPtr handle);
+    [DllImport(Lib)] private static extern int heif_image_handle_get_ispe_height(IntPtr handle);
     [DllImport(Lib)] private static extern int heif_image_handle_get_width(IntPtr handle);
     [DllImport(Lib)] private static extern int heif_image_handle_get_height(IntPtr handle);
     [DllImport(Lib)] private static extern int heif_image_handle_has_alpha_channel(IntPtr handle);
