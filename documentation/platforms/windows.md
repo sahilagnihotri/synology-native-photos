@@ -54,8 +54,12 @@ with this one key and nothing else. In PowerShell as administrator, with the
 
 Signing out removes the session and the copies. The uninstaller asks whether to
 remove all of it, and it wants the app closed first. The photos on the NAS are
-not touched. "Open in default app" hands out a read only copy, because the copy
-is removed at the next start.
+not touched. "Open in default app" and a drag to another program hand out a read
+only copy, because the copy is removed at the next start and changes to it would
+be lost.
+
+The license texts of the libraries are in the folder `licenses` of the
+installation, and Settings opens them.
 
 ## Build
 
@@ -66,6 +70,7 @@ is removed at the next start.
 | `build-core.ps1` | `photoscore.dll` and the C# bindings |
 | `build-app.ps1` | the app, Release by default |
 | `installer.ps1` | the signed setup program in `build/windows` |
+| `licenses.ps1` | the license texts; stops when a library has none |
 | `cert.ps1` | finds or creates the signing certificate |
 | `sign.ps1` | the only place that signs |
 
@@ -91,5 +96,8 @@ A Debug build started with the argument `demo` shows a made up library of
 
 WinUI draws nothing while the screen is off. A screenshot from a sleeping PC is
 blank even when the app is fine.
+
+Before a release, also run `scripts/shared/audit-deps.sh` in Git Bash. It checks
+the libraries of both apps against the lists of known security problems.
 
 On a Mac, `scripts/windows/check-core.sh` cross checks the core.

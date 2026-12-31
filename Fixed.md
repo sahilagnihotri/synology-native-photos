@@ -2,6 +2,38 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: open items of the list
+
+- WIN-9 (`3ae5602`): the installer carries the license texts of all 182 Rust
+  crates and 10 packages in it, and Settings opens them. The build stops when a
+  library has no text.
+- Author and copyright in both apps, the installer and the README (`4a511d8`)
+  and in the Rust packages (`5d3b7cc`).
+- WIN-12 (`e68998a`): tests for a second dialog, the picture key of a reused
+  recycle bin path, people names after sign out, and the message when a sign out
+  ends an edit. Each failed without its fix. The viewer case stays in `TODO.md`.
+- WIN-11 (`4076d93`): the Filter panel was looked at in the library and in a
+  search. Found and fixed: it stayed empty when a search started while it was
+  open.
+- Review of `43afce0`, 7 of 8 findings fixed (`e68998a`). The eighth is on
+  purpose: files dragged out are read only, because changes to a temporary copy
+  would be lost.
+- REV-F2a (`2f6e287`): a restore or delete whose check keeps getting the same
+  File Station error stops after 5 answers, about a second instead of 20.
+- VC-4 (`987d0da`): a test that an account switch removes the cached originals.
+- VC-5 (`240ecbb`): originals that old builds left in the system temp folder are
+  removed at the start of the core. Only that exact file name, only files older
+  than a day, never folders or links. The rest is VC-5a.
+- VF-2 (`1437882`): the recycle bin is walked once per listing, not once per
+  page. The kept list is for display only: a restore or a permanent delete still
+  asks the NAS about each file. Tests: 7, and 15 ways to break it, each caught.
+- R6-10 (`5d3b7cc`): the Rust libraries had 20 known security problems and now have
+  none; SQLite went from 3.46.0 to 3.55.0. `scripts/shared/audit-deps.sh` checks
+  the libraries of both apps. It exits 1 on the old `Cargo.lock` and 0 now.
+- Gates on `5d3b7cc`: `ci.ps1 core` and `ci.ps1 windows` exit 0 (core 512 passed, 0
+  failed, 1 ignored; app 133/0/0 in Debug and in Release; UI test 76 checks).
+  Not run: the Mac gate, see WIN-4.
+
 ## Session 2026-12-31: Windows app, the rest of the Mac features
 
 - WIN-5: used with the real NAS. Sign in with a two-factor code and again

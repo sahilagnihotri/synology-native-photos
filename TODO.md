@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (Windows app 1.0.0 has the features of the Mac app and was used with the real NAS; C# 128/0/0, UI test 66 checks. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (WIN-9, WIN-11, REV-F2a, VC-4, VC-5, VF-2 and R6-10 closed, most of WIN-12 too. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -13,46 +13,40 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   touched the shared core with the new behaviour behind `#[cfg(windows)]`.
   `7439931` changes the shared sync for both apps: a changed photo is updated in
   the index also when the NAS sends no version for it. The Mac build and the
-  Swift tests cannot run on Windows.
+  Swift tests cannot run on Windows. Since then also: the core items REV-F2a,
+  VC-4, VC-5 and VF-2, the library updates with SQLite 3.46.0 to 3.55.0,
+  and the copyright line in `project.yml` and the Xcode project.
 - [ ] WIN-6 (low, both apps): day headings use UTC days, the time under a photo
   uses the time zone of the computer. A photo of 00:35 can sit under the day
   before. Find out on the NAS whether Synology's `time` is the camera's clock
-  written as UTC; then both apps should show it in UTC.
+  written as UTC; then both apps should show it in UTC. The check is written and
+  waits for one fresh two-factor code, together with R2-3 and NAS-COMMA-1.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-8: try with a real mouse and keyboard what UI Automation cannot do:
   drag photos to Explorer and to another program, Ctrl+Z, Ctrl+B, Ctrl with
   plus and minus, Ctrl with arrows and Space, Space on a video, Shift+F10 and
-  the right click menus, and moving an enlarged photo with the mouse. The code
+  the right click menus, the menu key on a photo, and moving an enlarged photo with the mouse. Files
+  dragged out are read only on purpose: see if that is a nuisance in practice. The code
   is written and reviewed, but nobody has used it by hand. The build PC was in
   use at the time.
-- [ ] WIN-9: before the installer is given to others, add the license texts of
-  the libraries in it (Win2D, CommunityToolkit, .NET, the Rust crates).
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
-
-- [ ] WIN-11 (low): look at the open Filter panel of the library and of a
-  search. It opens in a window of its own, so the screenshots of the pages did
-  not show it. All pages were looked at.
-- [ ] WIN-12 (low): fixes from the review of `085a03f` that no test covers,
-  checked by reading only: closing the viewer while the next page loads, a
-  second dialog, the picture key of a reused recycle bin path, people and place
-  names after sign out, and the message when a sign out ends an open edit.
-
-## 2026-11-29: after REV-F2, VC-1 and VC-3
-
-REV-F2 (`19db399`) and VC-3 with VC-1 (`159be4d`) are closed (`Fixed.md`).
-Found on the way, by reading unless stated:
-
-- [ ] REV-F2a (low): since `19db399` a File Station error on a restore or
-  delete completion poll is retried for the whole `TaskPolling` window (80
-  tries at 250 ms, about 20 s) before it fails, where it used to fail at once.
-  Safe (the outcome is reported as unknown either way) but slow. Fix: stop
-  retrying after a few identical File Station codes.
+- [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has
+  no test; the fix was checked by reading only.
+- [ ] WIN-13 (low): rustls marks `ring`, the cryptography behind the TLS
+  connections, as deprecated because it has no post-quantum key exchange. Moving
+  to aws-lc-rs needs a C toolchain (and NASM on Windows) on the build machines.
+  Until then `crypto_provider` in `transport.rs` allows it on purpose.
+- [ ] WIN-14 (low): `basic-toml`, a build tool of UniFFI, is no longer
+  maintained (RUSTSEC-2026-0374). No fix exists; it goes with a newer UniFFI.
+- [ ] VC-5a (low): the startup sweep leaves the temp files of builds from before
+  `f884666` (2026-07-24, `syno-orig-<id>-<cache_key>`) and `.tmp-*` files of a
+  crash, because those names are too general to delete safely.
 
 ## 2026-11-27: open items after closing VF and AV
 
-VF-3 to VF-12 (except the VF-2 cost), AV-7, AV-8, AV-9, AV-11 and the script
+VF-2 to VF-12, AV-7, AV-8, AV-9, AV-11 and the script
 part of REV-F6 are closed (`Fixed.md`), each checked by an independent
 falsification run. Left open, or found by those checks (found by reading
 unless stated):
@@ -63,17 +57,6 @@ unless stated):
   source text for the seam call, so a comment holding that text would pass
   it. The stale guard right after `setSearch` cannot be tested: `setSearch`
   has no suspension point. Needs a UI test.
-- [ ] VF-2 (cost): every `list_recycle_photos` call walks the whole recycle
-  tree whatever its offset and limit (one GET per folder plus one per further
-  1000 entries; 11000 files in one folder took 2.9 s in a debug build on a
-  loaded machine), and `photoscore/src/lib.rs` about line 1107 walks it again
-  for every page the UI asks for. Fix: cache one walk per listing session or
-  page lazily.
-- [ ] VC-4 (low): clearing cached originals on an account switch (not sign
-  out) has no test of its own; it is covered only because
-  `clear_account_caches` is shared with `sign_out`.
-- [ ] VC-5 (low): originals that builds before `3478f2b` wrote to the system
-  temp folder (`syno-orig-*`) are never removed. One startup sweep would do.
 - [ ] VC-6 (decision): `synology_api::list_items` (strict) has no caller
   outside tests since the crawl moved to `list_items_page`. Remove it or keep
   it as public API. Running assumption: keep.
@@ -99,7 +82,7 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] R2-9 (medium): download_original and video playback hold the whole original in memory and re-download it every time.
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
   - [ ] R3-9 (low): tests that cannot fail or pin the hazard.
-  - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: old temp files (VC-5), and the cache still grows across launches while signed in.
+  - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
   - [ ] R4-8 (medium): Session expiry during use never routes back to login (`markExpired` has no callers).
   - [ ] R4-9 (medium): Edited copy loses colour profile and metadata, and the decode path may upscale small originals.
   - [ ] R4-10 (medium): Sign-out leaves the local asset index of the previous account on disk and in the running core. Partly done: signing in as another account or NAS now clears the index (`5945810`, `0c3271c`). Open: Sign Out itself leaves the index on disk.
@@ -112,7 +95,6 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] R5-14 (low): The periodic and activation sync clears the user's selection and shifts the photo shown in an open detail viewer.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
   - [ ] R6-3 (low): 32 commit hashes in Fixed.md no longer exist. The list of 32 dead hashes is in `documentation/reviews/2026-11-26-full-repo-review/fixes/fd-scripts-docs.md`. They predate the author rewrite, and `Fixed.md` has no commit subjects to re-map them by.
-  - [ ] R6-10 (low): no advisory check, and the bundled SQLite is old.
 - [ ] REV-F1: session expiry (DSM codes 106, 107, 119) now surfaces as an auth
   error (`e942def`), but nothing signs in again with the saved device token, and
   the app never routes back to login (same root as R4-8).
