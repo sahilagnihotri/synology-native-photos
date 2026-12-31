@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (second full review done and its findings fixed, new installer. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (a replaced session is ended on the NAS; real mouse and keyboard test in progress, see WIN-8. The installer in `build/` is from before these changes. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -22,24 +22,21 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   adds the reason when a collection, search or filter cannot load, and new
   thumbnails for photos changed in place (`refreshVisibleCells`, no test).
   The Swift files without a user interface were compiled and tested with Swift
-  6.4 for Linux and the real core: 228 of 228 tests pass. The SwiftUI and AppKit
-  files were only parsed.
+  6.4 for Linux and the real core: 226 of 226 tests pass. The SwiftUI and AppKit
+  files were only parsed. `644faa6` adds `endSession` to the core and the Swift
+  bindings; the Mac app does not call it.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
-- [ ] WIN-8: try with a real mouse and keyboard what UI Automation cannot do:
-  drag photos to Explorer and to another program, Ctrl+Z, Ctrl+B, Ctrl with
-  plus and minus, Ctrl with arrows and Space, Space on a video, Shift+F10 and
-  the right click menus, the menu key on a photo, and moving an enlarged photo with the mouse, the crop with Tab and the arrow keys, "Try again" on the sign in page after a start without the NAS, and a recycle bin with thousands of items. Files
-  dragged out are read only on purpose: see if that is a nuisance in practice. The code
-  is written and reviewed, but nobody has used it by hand. The build PC was in
-  use at the time.
+- [ ] WIN-8: `scripts/windows/test-input.ps1` uses the app with a real mouse and
+  keyboard on the sample library, when nobody uses the PC. First run: "Try again"
+  works; Ctrl or Shift with the arrow keys did not add photos to the selection
+  (cause not known yet); then the PC was in use, so the rest is not tried yet:
+  Ctrl+B, Ctrl with plus and minus, Ctrl+Z, menus, dragging out, moving an
+  enlarged photo, the crop with the keyboard, Space on a video.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 - [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has
   no test; the fix was checked by reading only.
-- [ ] WIN-15 (low): when the user signs in under another address or name after a
-  start without the NAS, the old session is removed from the PC but not ended on
-  the NAS. It runs out by itself; ending it needs a second connection.
 - [ ] WIN-13 (low): rustls marks `ring`, the cryptography behind the TLS
   connections, as deprecated because it has no post-quantum key exchange. Moving
   to aws-lc-rs needs a C toolchain (and NASM on Windows) on the build machines.

@@ -84,6 +84,12 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
     catch {
         if ($_.Exception -is [InUseException] -or $_.Exception.InnerException -is [InUseException]) { throw }
         $failed.Add($Name); Write-Host "  FAILED  $Name : $($_.Exception.Message)"
+        try {
+            $f = $element::FocusedElement.Current
+            if ($f.ProcessId -eq $app.Id) { Write-Host "          focus: $($f.ControlType.ProgrammaticName) '$($f.AutomationId)' '$($f.Name)'" } else { Write-Host '          focus: another program' }
+            $texts = @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name }
+            Write-Host "          on screen: $(($texts | Select-Object -First 25) -join ' | ')"
+        } catch { Write-Host "          no details: $($_.Exception.Message)" }
     }
 }
 function Expect([string]$What, [scriptblock]$Test) { [void](Wait-For $What $Test 6) }
@@ -112,7 +118,7 @@ try {
     Test-Step 'click "Try again"' { Assert-Text '*The made up NAS is away.*'; Send-Click (Find-Id RetryRestore); Assert-Text '20,000 items' }
 
     Write-Step 'Shortcuts in the library'
-    Test-Step 'Ctrl with an arrow and Space adds a photo' { Send-Click (Get-Photo 0); Assert-Text '1 of 20,000 items selected'; Send-Keys $Ctrl, $Right; Send-Keys $Ctrl, $Right; Send-Keys $Ctrl, $Space; Assert-Text '2 of 20,000 items selected' }
+    Test-Step 'Ctrl with an arrow and Space adds a photo' { Send-Click (Get-Photo 0); Assert-Text '1 of 20,000 items selected'; Send-Keys $Ctrl, $Right; Send-Keys $Ctrl, $Right; Send-Keys $Ctrl, $Space; if (@(Find-All $element::AutomationIdProperty 'Viewer.Close').Count) { throw 'Ctrl+Space opened the photo.' }; Assert-Text '2 of 20,000 items selected' }
     Test-Step 'Shift with an arrow extends, Escape clears' { Send-Click (Get-Photo 0); Send-Keys $Shift, $Right; Send-Keys $Shift, $Right; Assert-Text '3 of 20,000 items selected'; Send-Keys $Esc; Assert-Text '20,000 items' }
     Test-Step 'Ctrl+B closes and opens the sidebar' {
         $wide = (Get-Photo 0).Current.BoundingRectangle.X

@@ -89,6 +89,7 @@ The version is `<Version>` in `MySynologyPhotos.App.csproj`.
 | `pwsh scripts/ci/ci.ps1 all` | the local gate: core, bindings, app tests, UI test |
 | `scripts/windows/test-app.ps1` | the logic, in Debug and Release |
 | `scripts/windows/test-ui.ps1` | drives the real app with a sample library |
+| `scripts/windows/test-input.ps1` | the same with a real mouse and keyboard; waits until nobody uses the PC and stops when somebody does |
 | `scripts/windows/test-installer.ps1` | installs, updates and uninstalls. Stops if the app is in use on this PC |
 
 A Debug build started with the argument `demo` shows a made up library of

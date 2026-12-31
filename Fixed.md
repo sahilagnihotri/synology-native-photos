@@ -2,6 +2,16 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: old sessions on the NAS
+
+- WIN-15 (`644faa6`): a remembered session that another sign in replaces is now
+  also ended on the NAS, in the background and only over the approved
+  certificate. New core function `end_session`, which leaves the live session
+  alone. 1 core and 4 Windows tests, 4 ways to undo it, each caught. Not tried
+  against the real NAS.
+- The Windows UI test covers "Try again" after a start without the NAS and a
+  recycle bin with 3,000 items (88 checks).
+
 ## Session 2026-12-31: second full review
 
 Four independent reviews: core and Mac, Windows app, security and privacy, and a
