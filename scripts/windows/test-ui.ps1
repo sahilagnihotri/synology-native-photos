@@ -102,6 +102,18 @@ function Open-More([string]$Button, [string]$Item) {
         Write-Host 'The menu was closed. Once more.'
     }
 }
+# Chooses from the menu of a photo or an album until the control $Then shows that it worked. Again up to three times, for the same reason.
+function Use-Menu([scriptblock]$Control, [string]$Item, [string]$Then, [scriptblock]$Check = {}) { # $Item: id or text
+    for ($try = 1; ; $try++) {
+        try {
+            Open-Menu (& $Control)
+            $found = Wait-For "$Item in the menu" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::MenuItem)) | Where-Object { $Item -in $_.Current.AutomationId, $_.Current.Name } | Select-Object -First 1 } 5
+            & $Check; Invoke-Control $found
+            [void](Wait-For "$Then after $Item" { @(Find-All $element::AutomationIdProperty $Then)[0] } 5); return
+        } catch { if ($try -eq 3 -or $app.HasExited) { throw } }
+        Write-Host "The menu was closed: $Item. Once more."
+    }
+}
 # After a control of the same menu or page is there, one that is missing stays missing.
 function Assert-Missing([string]$Id) { if (@(Find-All $element::AutomationIdProperty $Id).Count) { throw "$Id must not be offered here." }; $script:checks++ }
 
@@ -249,8 +261,7 @@ try {
     Open-Album 'Trip' 2; Assert-Photo $first; Assert-Photo $third
 
     Invoke-Control Nav.Library; Assert-Text '20,000 items'; $fourth = Get-Name 3
-    Select-Named $fourth; Open-Menu (Find-Named "$fourth") # the menu of the photos offers the same
-    [void](Find-Id Selected.Favorite); Invoke-Control Selected.AddToAlbum
+    Select-Named $fourth; Use-Menu { Find-Named $fourth } Selected.AddToAlbum Album.List { [void](Find-Id Selected.Favorite) } # the menu of the photos offers the same
     (Get-Pattern (Get-Tile 'Trip') ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Close-Dialog PrimaryButton
     Assert-Toast '1 item added to "Trip"'
     Open-Album 'Trip' 3; Assert-Photo $fourth
@@ -292,9 +303,9 @@ try {
     Invoke-Control Albums.New; Set-Text Album.Name 'Empty one'; Close-Dialog PrimaryButton
     Assert-Toast 'Album "Empty one" created'; Assert-Name 'Empty one, 0 items'
     if (@(Find-All $element::NameProperty 'Later, 0 items').Count) { throw 'A cancelled album was made.' }; $script:checks++
-    Open-Menu (Get-Tile 'Trip'); Invoke-Control Albums.Delete; Assert-Text 'Delete the album "Trip"? Its photos stay in your library.'
+    Use-Menu { Get-Tile 'Trip' } Albums.Delete CloseButton; Assert-Text 'Delete the album "Trip"? Its photos stay in your library.'
     Close-Dialog CloseButton; Assert-Name 'Trip, 3 items'
-    Open-Menu (Get-Tile 'Trip'); Invoke-Control Albums.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Use-Menu { Get-Tile 'Trip' } Albums.Delete CloseButton; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
     Assert-Toast 'Album "Trip" deleted. Its photos are still in your library.'
     [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Trip, 3 items').Count }); $script:checks++
     Assert-Name 'Empty one, 0 items'
@@ -309,10 +320,8 @@ try {
     Write-Step 'No albums and favorites in the shared space, and a narrow window'
     Invoke-Control Nav.Shared; Assert-Text '500 items'; Select-Photo 0; Assert-Text '1 of 500 items selected'
     [void](Find-Id SaveCopy); Assert-Missing More
-    Open-Menu (@(Find-Photos)[0])
-    $open = Wait-For 'the menu' { @(Find-All $element::NameProperty 'Open') | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } | Select-Object -First 1 }
-    Assert-Missing Selected.Favorite; Assert-Missing Selected.AddToAlbum; Assert-Missing Selected.RemoveFromAlbum
-    Invoke-Control $open; [void](Find-Id Viewer.Close); Assert-Missing Viewer.More
+    Use-Menu { @(Find-Photos)[0] } Open Viewer.Close { 'Selected.Favorite', 'Selected.AddToAlbum', 'Selected.RemoveFromAlbum' | ForEach-Object { Assert-Missing $_ } }
+    Assert-Missing Viewer.More
     Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
     Invoke-Control Nav.Library; Assert-Text '20,000 items'; Select-Photo 0
     $size = (Get-Window).Current.BoundingRectangle
@@ -350,6 +359,7 @@ try {
     Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 }); Assert-NoPhoto $held[0]
     Set-Demo hold-changes -Off; Assert-Photo $held[0]; Assert-Toast '1 item added to Favorites'
     Set-Demo hold-changes; Start-Change $held[0] Selected.Favorite; Assert-Toast 'Removing from Favorites...'
+    Open-Photo 0; Assert-Toast $wait; Assert-Missing Viewer.Close
     Invoke-Control Nav.Library; Assert-Text '20,000 items'; Invoke-Control Nav.Favorites; Assert-Photo $held[0] # left and opened again
     Set-Demo hold-changes -Off; Assert-NoPhoto $held[0]
 
@@ -368,7 +378,6 @@ try {
     if (Find-Text $wait) { throw 'A message about a running change while a dialog asks.' }; $script:checks++
     Close-Dialog PrimaryButton; Assert-Toast 'Adding to the album...'
     Send-Key 0x5A -Control; Assert-Toast $wait
-    Open-Photo 0; Assert-Missing Viewer.Close
     Invoke-Control Nav.Albums; Assert-Name 'Filling, 0 items'; Invoke-Control (Get-Tile 'Filling'); Assert-Text 'No photos'
     Set-Demo hold-changes -Off; Assert-Photo $held[1]; Assert-Text '1 item'
     foreach ($place in 'album', 'albums') { # an album that was there before, opened or listed during the change
@@ -391,7 +400,7 @@ try {
         & $viewer[$action]; Assert-Toast $wait; [void](Find-Id Viewer.Close); Assert-Missing Editor.Save; Assert-Missing PrimaryButton
     }
     Set-Demo hold-changes -Off; Assert-Toast '1 item added to Favorites'; Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
-    Set-Demo hold-changes; Invoke-Control Nav.Albums; Open-Menu (Get-Tile 'Filling'); Invoke-Control Albums.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Set-Demo hold-changes; Invoke-Control Nav.Albums; Use-Menu { Get-Tile 'Filling' } Albums.Delete CloseButton; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
     Assert-Toast 'Deleting the album...'; Set-Demo hold-changes -Off; Assert-Toast 'Album "Filling" deleted*'
     [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Filling, 2 items').Count }); $script:checks++
 
