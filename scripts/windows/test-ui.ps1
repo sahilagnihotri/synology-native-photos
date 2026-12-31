@@ -80,6 +80,7 @@ function Open-Tile([string]$Name) {
 }
 function Set-Focus { Open-Photo 0; Invoke-Control Viewer.Close; Assert-Gone Viewer.Close } # the grid gets the keys after the viewer
 function Clear-Selection { Invoke-Control (Wait-For 'Clear selection' { @(Find-All $element::NameProperty 'Clear selection')[0] }) }
+function Start-Change([string]$Photo, [string]$Item) { Select-Named $Photo; Invoke-Control (Open-More More $Item) }
 function Open-Menu($Control) { [ContextMenu]::Open($app.MainWindowHandle, $Control.Current.Name) }
 function Get-Tile([string]$Name) { Wait-For "tile $Name" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$Name, *" } | Select-Object -First 1 } }
 function Open-Album([string]$Name, [int]$Count) {
@@ -338,7 +339,65 @@ try {
     Open-Tile 'Album 1'; Set-Focus; Set-Demo fail-pages; Send-SelectAll; Assert-Toast $none; Assert-Missing SaveCopy
     Set-Demo fail-pages -Off; Send-SelectAll; Assert-Text '500 of 500 items selected'
 
+    Write-Step 'A change that takes long'
+    $wait = 'Another change is still running*'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'
+    $held = @(0..11 | ForEach-Object { Get-Name $_ } | Where-Object { $_ -notin $marked -and $_ -ne $plain[1] })
+    Set-Demo hold-changes
+    Start-Change $held[0] Selected.Favorite; Assert-Toast 'Adding to Favorites...'
+    Start-Sleep -Seconds 13; Assert-Toast 'Adding to Favorites...' # longer than other messages stay
+    Invoke-Control Delete; Assert-Toast $wait; Assert-Missing PrimaryButton
+    Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 }); Assert-NoPhoto $held[0]
+    Set-Demo hold-changes -Off; Assert-Photo $held[0]; Assert-Toast '1 item added to Favorites'
+    Set-Demo hold-changes; Start-Change $held[0] Selected.Favorite; Assert-Toast 'Removing from Favorites...'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Invoke-Control Nav.Favorites; Assert-Photo $held[0] # left and opened again
+    Set-Demo hold-changes -Off; Assert-NoPhoto $held[0]
+
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Set-Demo hold-changes # a sync that ends meanwhile
+    Start-Change $held[0] Selected.Favorite; Assert-Toast 'Adding to Favorites...'; Clear-Selection; Assert-Text '20,000 items'
+    Set-Demo new-photo; Invoke-Control Sync
+    [void](Wait-For 'the sync' { -not (Test-Path (Join-Path $data 'cache\new-photo')) }); Start-Sleep -Seconds 1; Assert-Text '20,000 items'
+    Set-Demo hold-changes -Off; Assert-Text '20,001 items'
+    $new = Get-Name 0; if ($new -notlike '*NEW_0001*') { $new = Wait-For 'the new photo' { @(Find-Photos) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like '*NEW_0001*' } | Select-Object -First 1 } }
+    Set-Demo hold-changes; Select-Named $new; Invoke-Control Delete; [void](Find-Id CloseButton)
+    Close-Dialog PrimaryButton; Assert-Toast 'Deleting...'; Set-Demo hold-changes -Off; Assert-Text '20,000 items'; Assert-Toast '1 item deleted'
+
+    Set-Focus; Set-Demo hold-changes # the last delete could be undone, but not now
+    Start-Change $held[1] Selected.AddToAlbum; Set-Text Album.Name 'Filling'
+    Invoke-Control Delete; Start-Sleep -Milliseconds 500 # the open question says enough
+    if (Find-Text $wait) { throw 'A message about a running change while a dialog asks.' }; $script:checks++
+    Close-Dialog PrimaryButton; Assert-Toast 'Adding to the album...'
+    Send-Key 0x5A -Control; Assert-Toast $wait
+    Open-Photo 0; Assert-Missing Viewer.Close
+    Invoke-Control Nav.Albums; Assert-Name 'Filling, 0 items'; Invoke-Control (Get-Tile 'Filling'); Assert-Text 'No photos'
+    Set-Demo hold-changes -Off; Assert-Photo $held[1]; Assert-Text '1 item'
+    foreach ($place in 'album', 'albums') { # an album that was there before, opened or listed during the change
+        $count, $photo = $(if ($place -eq 'album') { 2, $held[2] } else { 3, $held[3] })
+        Invoke-Control Nav.Library; Assert-Text '20,000 items'; Set-Demo hold-changes; Start-Change $photo Selected.AddToAlbum
+        (Get-Pattern (Get-Tile 'Filling') ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Close-Dialog PrimaryButton
+        if ($place -eq 'album') { Open-Tile 'Filling'; Assert-NoPhoto $photo } else { Invoke-Control Nav.Albums; Assert-Name 'Filling, 2 items' }
+        Set-Demo hold-changes -Off
+        if ($place -eq 'album') { Assert-Photo $photo } else { Assert-Name 'Filling, 3 items' }
+    }
+    Open-Tile 'Filling'; Set-Demo hold-changes; Start-Change $held[1] Selected.RemoveFromAlbum; Assert-Toast 'Removing from the album...'
+    Open-Tile 'Filling'; Assert-Photo $held[1]; Set-Demo hold-changes -Off; Assert-NoPhoto $held[1]; Assert-Photo $held[2]
+
+    Invoke-Control (Find-Named $held[2]); Set-Demo hold-changes; Invoke-Control (Open-More Viewer.More Viewer.Favorite)
+    $viewer = @{ Close = { Invoke-Control Viewer.Close }; Escape = { Send-Key 0x1B }; Next = { Invoke-Control Viewer.Next }; Delete = { Invoke-Control Viewer.Delete }; Edit = { Invoke-Control Viewer.Edit }
+        Favorite = { Invoke-Control (Open-More Viewer.More Viewer.Favorite) } }
+    foreach ($action in $viewer.Keys) {
+        Set-Demo hold-changes -Off; Assert-Toast '1 item added to Favorites'
+        Set-Demo hold-changes; Invoke-Control (Open-More Viewer.More Viewer.Favorite); Assert-Toast 'Adding to Favorites...'
+        & $viewer[$action]; Assert-Toast $wait; [void](Find-Id Viewer.Close); Assert-Missing Editor.Save; Assert-Missing PrimaryButton
+    }
+    Set-Demo hold-changes -Off; Assert-Toast '1 item added to Favorites'; Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
+    Set-Demo hold-changes; Invoke-Control Nav.Albums; Open-Menu (Get-Tile 'Filling'); Invoke-Control Albums.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Assert-Toast 'Deleting the album...'; Set-Demo hold-changes -Off; Assert-Toast 'Album "Filling" deleted*'
+    [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Filling, 2 items').Count }); $script:checks++
+
     Write-Step 'Settings and sign out'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; Set-Demo hold-changes # hangs on into the next session
+    Start-Change $held[4] Selected.Favorite; Assert-Toast 'Adding to Favorites...'
     Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'
     Assert-Text 'Now * file*'; Invoke-Control Cache.Clear; Assert-Text 'No originals are kept on this PC right now.'
     Assert-Text '*Author: Sahil Agnihotri*'
@@ -354,6 +413,9 @@ try {
     Set-Text Username 'guest'; Set-Text Password 'secret'; Invoke-Control SignIn
     Assert-Text 'Enter your two-factor code*'; Set-Text Otp '123456'; Invoke-Control SignIn
     Assert-Text '20,000 items'
+    Select-Photo 0; Invoke-Control (Open-More More Selected.AddToAlbum); Assert-Text 'Add 1 item to an album'; Close-Dialog CloseButton # the change of the last user holds nobody up
+    Set-Demo hold-changes -Off; Start-Sleep -Milliseconds 500; Clear-Selection; Assert-Text '20,000 items'
+    Assert-Missing Toast # nor does it tell this one how it went
     Invoke-Control Filter; [void](Get-Person 'guest 1')
     if (@(Find-All $element::NameProperty 'Person 1').Count) { throw 'The Filter panel still names people of the other account.' }; $script:checks++
     (Get-Pattern (Find-Id Filter.Person) ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Collapse()

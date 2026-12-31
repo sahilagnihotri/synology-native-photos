@@ -15,14 +15,21 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
     /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
     public event Action<IReadOnlySet<long>>? Undone;
-    /// <summary>A delete or a change of an album or a favorite is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
-    public bool IsBusy { get; private set; }
+    /// <summary>An album was made, filled, emptied or deleted, or a part of that was done. With its id, or null when it is not known, and whether photos may have left it.</summary>
+    public event Action<long?, bool>? AlbumsChanged;
+    /// <summary>With whether photos may have left Favorites.</summary>
+    public event Action<bool>? FavoritesChanged;
+    /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
+    public event Action? Finished;
+
+    private readonly OneAtATime _turns = new(() => services.Delete.Account);
+    /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
+    public bool IsBusy => _turns.IsBusy;
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
     public async Task<bool> DeleteAsync(Space space, IReadOnlyList<Asset> assets)
     {
-        if (IsBusy) return false;
-        IsBusy = true;
+        if (Start() is not { } turn) return false;
         var account = services.Delete.Account;
         try
         {
@@ -33,6 +40,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                     return false;
                 case DeleteCheck.Ask ask:
                     if (!await AskAsync(ask.Title, ask.Message, "Delete")) return false;
+                    window.ShowWorking("Deleting...");
                     var error = await services.Delete.ConfirmAsync(ask.Request);
                     if (account != services.Delete.Account) return false; // signed out meanwhile: nobody is there to tell
                     if (error is not null)
@@ -45,7 +53,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 default: return false;
             }
         }
-        finally { IsBusy = false; }
+        finally { End(turn, account); }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", InfoBarSeverity.Success,
             CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
@@ -54,10 +62,11 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     /// <summary>The last delete can come back, also after its message is gone.</summary>
     public bool CanUndo => services.Delete.CanUndo && !IsBusy;
+    public bool HasUndo => services.Delete.CanUndo;
 
     public async void Undo()
     {
-        if (!CanUndo) return;
+        if (!HasUndo || TellIfBusy()) return;
         var account = services.Delete.Account;
         window.ShowToast("Restoring...");
         var (problem, restored) = await services.Delete.UndoAsync();
@@ -68,48 +77,98 @@ public sealed class PhotoActions(MainWindow window, Services services)
         await services.Sync.SyncAsync();
     }
 
-    // Albums and favorites. The account is the one from before anything was asked or loaded. True when a
-    // list may have changed, also after a failure: a part may be done. False after Cancel and a sign out.
+    // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
 
-    public Task<bool> SetFavoriteAsync(int account, IReadOnlyList<Asset> assets, bool favorite) =>
-        ChangeAsync(() => services.Collections.SetFavoriteAsync(account, assets, favorite));
-
-    public Task<bool> AddToAlbumAsync(int account, IReadOnlyList<Asset> assets) => ChangeAsync(async () =>
+    public async Task SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite)
     {
-        var ask = new AlbumDialog(window, services.Collections, assets.Count);
-        if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary) return null;
-        if (ask.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
-        return ask.Name is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
-    });
+        if (await ChangeAsync(async account =>
+            {
+                window.ShowWorking(favorite ? "Adding to Favorites..." : "Removing from Favorites...");
+                return await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
+            })) FavoritesChanged?.Invoke(!favorite);
+    }
 
-    public Task<bool> RemoveFromAlbumAsync(int account, long album, IReadOnlyList<Asset> assets) =>
-        ChangeAsync(() => services.Collections.RemoveAsync(account, album, assets));
-
-    public Task<bool> NewAlbumAsync() => ChangeAsync(async () =>
+    public async Task RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album)
     {
-        var account = services.Collections.Account;
-        var ask = new AlbumDialog(window, services.Collections, 0);
-        return await window.ShowDialogAsync(ask.Dialog) == ContentDialogResult.Primary && ask.Name is { } name
-            ? await services.Collections.CreateAsync(account, name, []) : null;
-    });
+        if (await ChangeAsync(async account =>
+            {
+                window.ShowWorking("Removing from the album...");
+                return await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
+            })) AlbumsChanged?.Invoke(album, true);
+    }
 
-    public Task<bool> DeleteAlbumAsync(Tile album) => ChangeAsync(async () =>
+    /// <summary>Asks for an album, or for the name of a new one.</summary>
+    public async Task AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos)
     {
-        var account = services.Collections.Account;
-        return await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete") ? await services.Collections.DeleteAsync(account, album) : null;
-    });
+        long? changed = null;
+        if (await ChangeAsync(async account =>
+            {
+                if (await photos() is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+                var ask = new AlbumDialog(window, services.Collections, assets.Count);
+                if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary) return null;
+                window.ShowWorking("Adding to the album...");
+                changed = (ask.Album?.Collection as DiscoveryCollection.Album)?.id;
+                if (ask.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
+                return ask.Name is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
+            })) AlbumsChanged?.Invoke(changed, false);
+    }
 
-    private async Task<bool> ChangeAsync(Func<Task<Change?>> change)
+    /// <summary>Asks for a name and makes an empty album.</summary>
+    public async Task NewAlbumAsync()
     {
-        if (IsBusy) return false;
-        IsBusy = true;
+        if (await ChangeAsync(async account =>
+            {
+                var ask = new AlbumDialog(window, services.Collections, 0);
+                if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary || ask.Name is not { } name) return null;
+                window.ShowWorking("Creating the album...");
+                return await services.Collections.CreateAsync(account, name, []);
+            })) AlbumsChanged?.Invoke(null, false);
+    }
+
+    /// <summary>Always asks first.</summary>
+    public async Task DeleteAlbumAsync(Tile album)
+    {
+        if (await ChangeAsync(async account =>
+            {
+                if (!await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete")) return null;
+                window.ShowWorking("Deleting the album...");
+                return await services.Collections.DeleteAsync(account, album);
+            })) AlbumsChanged?.Invoke((album.Collection as DiscoveryCollection.Album)?.id, true);
+    }
+
+    /// <summary>Carries out one change and tells how it went. True when something changed, or may have: a failed one can be done in part.</summary>
+    private async Task<bool> ChangeAsync(Func<int, Task<Change?>> run)
+    {
+        if (Start() is not { } turn) return false;
+        var account = services.Collections.Account; // before anything is asked or loaded
         try
         {
-            if (await change() is not { } result) return false;
-            window.ShowToast(result.Text, result.Done ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+            if (await run(account) is not { } change) return false;
+            window.ShowToast(change.Text, change.Done ? InfoBarSeverity.Success : InfoBarSeverity.Error);
             return true;
         }
-        finally { IsBusy = false; }
+        finally { End(turn, account); }
+    }
+
+    /// <summary>Null, and the user is told, when another change is still running.</summary>
+    private IDisposable? Start()
+    {
+        TellIfBusy();
+        return _turns.Start();
+    }
+
+    private void End(IDisposable turn, int account)
+    {
+        turn.Dispose();
+        if (account == services.Collections.Account) window.EndWorking(); // else it is the message of the next user
+        Finished?.Invoke();
+    }
+
+    /// <summary>True when an action has to wait for another. Says so, but not while a dialog asks: that one is in plain sight.</summary>
+    public bool TellIfBusy()
+    {
+        if (IsBusy && !window.IsAsking) window.ShowToast("Another change is still running. Try again when it is done.", InfoBarSeverity.Warning);
+        return IsBusy;
     }
 
     public async Task SaveCopiesAsync(Space space, IReadOnlyList<Asset> assets)

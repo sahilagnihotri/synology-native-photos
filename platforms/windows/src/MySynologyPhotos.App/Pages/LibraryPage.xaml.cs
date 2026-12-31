@@ -227,28 +227,10 @@ public sealed partial class LibraryPage : UserControl
         if (_source.Query.Album is not null) Add("Remove from album", "Selected.RemoveFromAlbum", RemoveFromAlbum);
     }
 
-    private async void SetFavorite()
-    {
-        var (query, account) = (_source.Query, _services.Collections.Account);
-        if (await SelectedAsync() is { Count: > 0 } assets && await _actions.SetFavoriteAsync(account, assets, favorite: !query.IsFavorites) && query.IsFavorites)
-            await ReloadAsync(query);
-    }
-
-    private async void AddToAlbum()
-    {
-        var account = _services.Collections.Account;
-        if (await SelectedAsync() is { Count: > 0 } assets) await _actions.AddToAlbumAsync(account, assets);
-    }
-
-    private async void RemoveFromAlbum()
-    {
-        var (query, account) = (_source.Query, _services.Collections.Account);
-        if (query.Album is { } album && await SelectedAsync() is { Count: > 0 } assets && await _actions.RemoveFromAlbumAsync(account, album, assets))
-            await ReloadAsync(query);
-    }
-
-    /// <summary>Photos left the list, or a part of them. Also clears the selection. Not when the user went to another list meanwhile.</summary>
-    private Task ReloadAsync(PhotoQuery changed) => ReferenceEquals(_source.Query, changed) ? _source.ReloadAsync() : Task.CompletedTask;
+    // The main window loads the list again when a change ended that is about it.
+    private async void SetFavorite() => await _actions.SetFavoriteAsync(SelectedAsync, favorite: !_source.Query.IsFavorites);
+    private async void AddToAlbum() => await _actions.AddToAlbumAsync(SelectedAsync);
+    private async void RemoveFromAlbum() { if (_source.Query.Album is { } album) await _actions.RemoveFromAlbumAsync(SelectedAsync, album); }
 
     // Filter
 

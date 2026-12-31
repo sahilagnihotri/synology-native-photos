@@ -34,9 +34,12 @@ internal sealed partial class TilesPage : UserControl
             var make = new Button { Content = "New album" };
             AutomationProperties.SetAutomationId(make, "Albums.New");
             Microsoft.UI.Xaml.Controls.Grid.SetColumn(make, 1);
-            make.Click += async (_, _) => { if (await _actions.NewAlbumAsync()) await LoadAsync(kind); };
+            make.Click += async (_, _) => await _actions.NewAlbumAsync();
             head.Children.Add(make);
             _tiles.ContextRequested += OnMenu;
+            // Also a change that began on another page.
+            actions.AlbumsChanged += OnAlbumsChanged;
+            Unloaded += (_, _) => actions.AlbumsChanged -= OnAlbumsChanged;
         }
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(_tiles, 1);
@@ -57,6 +60,8 @@ internal sealed partial class TilesPage : UserControl
         _ = LoadAsync(kind);
     }
 
+    private void OnAlbumsChanged(long? album, bool removed) => _ = LoadAsync(TileKind.Albums);
+
     /// <summary>Right click, the menu key and Shift+F10. A smart or shared album has no menu.</summary>
     private void OnMenu(UIElement sender, ContextRequestedEventArgs e)
     {
@@ -66,13 +71,12 @@ internal sealed partial class TilesPage : UserControl
         e.Handled = true;
         var delete = new MenuFlyoutItem { Text = "Delete album" };
         AutomationProperties.SetAutomationId(delete, "Albums.Delete");
-        delete.Click += async (_, _) => { if (await _actions.DeleteAlbumAsync(album)) await LoadAsync(TileKind.Albums); };
+        delete.Click += async (_, _) => await _actions.DeleteAlbumAsync(album);
         new MenuFlyout { Items = { delete } }.ShowAt(cell);
     }
 
     private async Task LoadAsync(TileKind kind)
     {
-        if (_gone.IsCancellationRequested) return; // the user left while an album was made or deleted
         var load = ++_load;
         _busy.IsActive = true;
         _retry.Visibility = Visibility.Collapsed;

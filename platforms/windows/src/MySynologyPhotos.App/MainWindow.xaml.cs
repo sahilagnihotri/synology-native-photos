@@ -69,6 +69,10 @@ public sealed partial class MainWindow : Window
             _gone.ExceptWith(restored.Select(id => (Space.Personal, id))); // there is no undo for Shared
             if (_current == "Trash") _ = services.Trash.LoadAsync();
         };
+        _actions.Finished += () => { if (_reloadWaiting && IsIdle) Reload(); };
+        // Compared by what is shown: the user can leave a list and open it again while a change runs.
+        _actions.AlbumsChanged += (album, removed) => { if (_source.Query.Album is { } open && (album ?? open) == open) ReloadChanged(removed); };
+        _actions.FavoritesChanged += removed => { if (_source.Query.IsFavorites) ReloadChanged(removed); };
         _actions.LibraryChanged += (space, deleted) =>
         {
             _gone.UnionWith(deleted.Select(id => (space, id)));
@@ -115,6 +119,7 @@ public sealed partial class MainWindow : Window
     // Dialogs. WinUI throws when a second one opens.
 
     private ContentDialog? _dialog;
+    public bool IsAsking => _dialog is not null;
 
     /// <summary>Null when it could not be shown, because another one is open or the window is closing.</summary>
     public async Task<ContentDialogResult?> ShowDialogAsync(ContentDialog dialog)
@@ -206,6 +211,12 @@ public sealed partial class MainWindow : Window
         _reloadWaiting = false;
         if (_services.SignIn.Stage != SignInStage.SignedIn) return;
         if (_source.Query is not PhotoQuery.Fixed) _ = _source.ReloadAsync();
+    }
+
+    /// <summary>At once when photos left the list, which also clears the selection. New ones wait until the user is done with the selected photos.</summary>
+    private void ReloadChanged(bool removed)
+    {
+        if (removed || IsIdle) Reload(); else _reloadWaiting = true;
     }
 
     // Navigation
@@ -319,7 +330,7 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
         switch (e.Key)
         {
-            case VirtualKey.Z when _actions.CanUndo: _actions.Undo(); break;
+            case VirtualKey.Z when _actions.HasUndo: _actions.Undo(); break;
             case VirtualKey.B: Nav.IsPaneOpen = !Nav.IsPaneOpen; break;
             case VirtualKey.Add or (VirtualKey)187 when _library.IsLoaded: _library.ZoomBy(PhotoGrid.ZoomStep); break; // 187 and 189: the + and - keys above the letters
             case VirtualKey.Subtract or (VirtualKey)189 when _library.IsLoaded: _library.ZoomBy(1 / PhotoGrid.ZoomStep); break;
@@ -333,7 +344,7 @@ public sealed partial class MainWindow : Window
     {
         var generation = _source.Generation;
         if (_source[index] is null) await _source.EnsureAsync(index, index);
-        if (generation != _source.Generation || _source[index] is null || Overlay.Visibility == Visibility.Visible || _actions.IsBusy) return;
+        if (generation != _source.Generation || _source[index] is null || Overlay.Visibility == Visibility.Visible || _actions.TellIfBusy()) return;
         ShowOverlay(new ViewerPage(_services, _source, _actions, index, last =>
         {
             CloseViewer();
@@ -368,8 +379,21 @@ public sealed partial class MainWindow : Window
         if (!Toast.IsOpen || (Toast.ActionButton is null && Toast.Severity != InfoBarSeverity.Error)) ShowToast(message, severity);
     }
 
+    private bool _working;
+
+    /// <summary>For a change that runs: stays until the next message or <see cref="EndWorking"/>.</summary>
+    public void ShowWorking(string message)
+    {
+        ShowToast(message);
+        _toastTimer.Stop();
+        _working = true;
+    }
+
+    public void EndWorking() { if (_working) Toast.IsOpen = _working = false; }
+
     public void ShowToast(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? action = null, Action? run = null)
     {
+        _working = false;
         Toast.Severity = severity;
         Toast.Message = message;
         Toast.ActionButton = null;

@@ -33,6 +33,8 @@ public sealed partial class ViewerPage : UserControl
 
     /// <summary>False while a delete is under way: what is on screen must stay what the question is about.</summary>
     private bool IsFree => !_stopped && Editor is null && !_actions.IsBusy;
+    /// <summary>For what the user asked for: says so when it has to wait.</summary>
+    private bool IsFreeOrTell => IsFree || (!_stopped && Editor is null && !_actions.TellIfBusy());
 
     private Space Space => _source.Query.Home;
 
@@ -147,7 +149,7 @@ public sealed partial class ViewerPage : UserControl
     private async void Go(int step)
     {
         var to = _index + step;
-        if (!IsFree || to < 0 || to >= _source.Count) return;
+        if (to < 0 || to >= _source.Count || !IsFreeOrTell) return;
         if (_generation != _source.Generation) { _close(-1); return; } // places mean other photos now
         if (await _source.LoadAtAsync(to, () => IsFree) is not { } asset) return;
         (_index, _asset) = (to, asset);
@@ -170,12 +172,16 @@ public sealed partial class ViewerPage : UserControl
         }
     }
 
-    private void Close() { if (IsFree) _close(_index); }
+    private void Close() { if (IsFreeOrTell) _close(_index); }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
         e.Handled = IsFree || e.Key != VirtualKey.Tab; // Tab has to move on in the open editor
-        if (!IsFree) return;
+        if (!IsFree)
+        {
+            if (e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Escape or VirtualKey.Space or VirtualKey.Delete) _ = IsFreeOrTell;
+            return;
+        }
         switch (e.Key)
         {
             case VirtualKey.Left: Go(-1); break;
@@ -271,7 +277,7 @@ public sealed partial class ViewerPage : UserControl
 
     private async void Delete()
     {
-        if (!IsFree) return;
+        if (!IsFreeOrTell) return;
         Player.MediaPlayer?.Pause();
         // The photo on screen, not whatever is at its place in the list.
         var deleted = await _actions.DeleteAsync(Space, new[] { _asset });
@@ -293,19 +299,20 @@ public sealed partial class ViewerPage : UserControl
     private void AddCollectionItems(MenuFlyout menu)
     {
         if (!CanCollect) return;
-        void Add(string text, string id, Func<int, Asset[], Task> run)
+        void Add(string text, string id, Func<Func<Task<IReadOnlyList<Asset>?>>, Task> run)
         {
             var item = new MenuFlyoutItem { Text = text };
             AutomationProperties.SetAutomationId(item, id);
             item.Click += async (_, _) =>
             {
-                if (!IsFree) return;
-                await run(_services.Collections.Account, [_asset]);
+                if (!IsFreeOrTell) return;
+                Asset[] photo = [_asset];
+                await run(() => Task.FromResult<IReadOnlyList<Asset>?>(photo));
                 if (!_stopped) Focus(FocusState.Programmatic);
             };
             menu.Items.Add(item);
         }
-        if (!_source.Query.IsFavorites) Add("Add to Favorites", "Viewer.Favorite", (account, photo) => _actions.SetFavoriteAsync(account, photo, favorite: true));
+        if (!_source.Query.IsFavorites) Add("Add to Favorites", "Viewer.Favorite", photo => _actions.SetFavoriteAsync(photo, favorite: true));
         Add("Add to album...", "Viewer.AddToAlbum", _actions.AddToAlbumAsync);
     }
 
@@ -322,7 +329,7 @@ public sealed partial class ViewerPage : UserControl
 
     private async void OnEdit(object sender, RoutedEventArgs e)
     {
-        if (!IsFree || _editLoading) return;
+        if (_editLoading || !IsFreeOrTell) return;
         var asset = _asset;
         _editLoading = Busy.IsActive = true;
         EditButton.IsEnabled = false;
