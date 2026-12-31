@@ -717,6 +717,20 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         diffable.apply(snapshot, animatingDifferences: false)
     }
 
+    /// Configures the visible cells again from the rows that are loaded now.
+    /// A photo that changed on the NAS keeps its id, so the snapshot stays
+    /// equal and `applySnapshot()` leaves its cell alone, with the old
+    /// thumbnail. A cell whose photo did not change keeps its picture:
+    /// `PhotoCellView.configure` returns early for an equal `cache_key`.
+    func refreshVisibleCells() {
+        guard diffable != nil else { return }
+        for indexPath in collectionView.indexPathsForVisibleItems() {
+            guard let cell = collectionView.item(at: indexPath) as? PhotoCellView,
+                  let asset = dataSource.residentItem(at: absoluteIndex(for: indexPath)) else { continue }
+            cell.configure(asset: asset, space: dataSource.space, cache: cache)
+        }
+    }
+
     /// Pure comparison extracted for testing: whether the row identity list
     /// `applySnapshot()` just computed actually differs from what is
     /// currently applied. Order matters (it is the grid's row order), so

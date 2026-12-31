@@ -701,7 +701,8 @@ struct LibraryView: View {
     private var libraryDisplay: LibraryDisplay {
         if let activeSearch {
             switch LibraryContentRoute.route(
-                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount) {
+                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount,
+                failure: env.dataSource.loadError) {
             case .importing: return .importing(label: "Searching...", accessibilityId: "search.progressview")
             case .empty: return .empty(.search(query: activeSearch))
             case .grid: return .grid
@@ -718,7 +719,8 @@ struct LibraryView: View {
             // "Filtering..." spinner until the last page arrives, exactly as an
             // active search does.
             switch LibraryContentRoute.route(
-                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount) {
+                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount,
+                failure: env.dataSource.loadError) {
             case .importing: return .importing(label: "Filtering...", accessibilityId: "quickfilter.progressview")
             case .empty: return .empty(.filter(summary: activeFilter.summary))
             case .grid: return .grid
@@ -746,7 +748,8 @@ struct LibraryView: View {
             return .discoveryTiles
         case .discoveryGrid:
             switch LibraryContentRoute.route(
-                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount) {
+                isComplete: env.dataSource.isReady, itemCount: env.dataSource.totalCount,
+                failure: env.dataSource.loadError) {
             case .importing: return .importing(label: "Loading...", accessibilityId: "discoverygrid.progressview")
             case .empty: return .empty(.discovery(title: headerTitle))
             case .grid: return .grid
@@ -955,6 +958,7 @@ struct LibraryView: View {
         await env.dataSource.loadWindow(offset: 0, limit: env.dataSource.pageSize)
         controller.clearSelection()
         await controller.applySnapshot()
+        controller.refreshVisibleCells()
     }
 
     /// Raw delta reconcile for the current space followed by a grid reload, so

@@ -82,6 +82,10 @@ final class WindowedDataSource {
     let pageSize: Int
     private(set) var totalCount: Int = 0
     private(set) var isReady: Bool = false
+    /// Why the last read of a live source (collection, search, server side
+    /// filter) failed, or `nil`. Without it such a page would show its
+    /// spinner forever, because only an answer makes the source ready.
+    private(set) var loadError: String?
 
     /// The date-section geometry for the current source, or `nil` when the
     /// grid is not date-sectioned (a discovery collection or a live search,
@@ -252,6 +256,12 @@ final class WindowedDataSource {
             markPagesLoaded(coveringOffset: offset, limit: rows.count)
             return rows
         } catch {
+            switch source {
+            case .collection, .search, .remoteFilter:
+                loadError = (error as? CoreError)?.userMessage ?? "Could not load these photos."
+            case .space, .filter, .fixed:
+                break
+            }
             return []
         }
     }
@@ -410,10 +420,12 @@ final class WindowedDataSource {
         } else {
             totalCount = known
         }
+        loadError = nil
         isReady = true
     }
 
     private func resetResident() {
+        loadError = nil
         totalIsStale = false
         resident.removeAll()
         loadedPages.removeAll()

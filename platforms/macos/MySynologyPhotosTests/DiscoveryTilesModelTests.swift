@@ -45,7 +45,7 @@ struct DiscoveryTilesModelTests {
         await model.load()
         #expect(model.route == .tiles)
         #expect(fake.fetchSubjectsCallCount == 1)
-        #expect(model.tiles.first?.collection == nil)
+        #expect(model.tiles.first?.collection == .subject(id: 103))
     }
 
     @Test func loadFetchesAlbumsForAlbumsKind() async {

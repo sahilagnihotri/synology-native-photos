@@ -131,7 +131,7 @@ struct LoginViewModelTests {
     /// Regression test for the real-NAS bug: typing a Tailscale MagicDNS
     /// host (e.g. `fafnir.ladon-pirate.ts.net`) whose certificate's subject
     /// names a completely different, unreachable public DDNS hostname (e.g.
-    /// `agnihotri.synology.me`) must never cause the app to connect to, pin,
+    /// `nas.example.com`) must never cause the app to connect to, pin,
     /// fetch a second certificate from, or log in against the SUBJECT. The
     /// subject is display-only. Every network-shaped call in this flow
     /// (`fetchCertificate`, the pin's Keychain key, and the login
@@ -139,7 +139,7 @@ struct LoginViewModelTests {
     /// first submit through approval through the login that follows.
     @Test func loginTargetsTypedHostNeverTheCertSubject() async throws {
         let typedHost = "https://pin-test-typed.invalid:5001"
-        let subjectHost = "CN=agnihotri.synology.me"
+        let subjectHost = "CN=nas.example.com"
         let (suiteName, defaults) = freshDefaults()
         defer {
             try? KeychainCertPin.clear(host: typedHost)

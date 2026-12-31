@@ -580,6 +580,23 @@ struct WindowedDataSourceTests {
         #expect(ds.totalCount == 10, "back to the full library count")
     }
 
+    @Test func aFailedLiveReadIsToldAndClearedByTheNextAnswer() async {
+        let fake = FakePhotosCore()
+        let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: 50)
+        fake.fetchAssetsForResult = .failure(.CapabilityUnavailable(api: "SYNO.Foto.Browse.Item"))
+        await ds.setCollection(.favorites)
+        _ = await ds.loadWindow(offset: 0, limit: 50)
+        #expect(ds.isReady == false)
+        #expect(ds.loadError == "Your NAS does not offer a required feature: SYNO.Foto.Browse.Item.")
+        #expect(LibraryContentRoute.route(isComplete: ds.isReady, itemCount: ds.totalCount, failure: ds.loadError)
+            == .failed(message: ds.loadError ?? ""))
+
+        fake.fetchAssetsForResult = .success([asset(1)])
+        _ = await ds.loadWindow(offset: 0, limit: 50)
+        #expect(ds.loadError == nil)
+        #expect(ds.isReady)
+    }
+
     @Test func remoteFilterKeepsItsGivenSpace() async {
         let fake = FakePhotosCore()
         fake.filterItemsRemoteResult = .success([asset(1)])
