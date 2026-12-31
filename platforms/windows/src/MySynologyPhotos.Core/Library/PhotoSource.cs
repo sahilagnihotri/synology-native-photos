@@ -51,8 +51,9 @@ public sealed record FilterQuery(
     public long? TakenBefore => To is { } d ? DayStart(d.AddDays(1)) - 1 : null;
     public SearchFilters ToSearchFilters() => new(TakenAfter, TakenBefore);
 
+    /// <summary>In UTC, because the NAS stores the clock of the camera as if it were UTC.</summary>
     private static long DayStart(DateOnly day) =>
-        new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)).ToUnixTimeSeconds();
+        new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
 }
 
 /// <summary>

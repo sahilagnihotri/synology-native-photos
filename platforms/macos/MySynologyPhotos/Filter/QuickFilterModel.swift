@@ -71,21 +71,15 @@ final class QuickFilterModel {
     }
 
     /// Maps the current UI selection to the `FilterQuery` the data source and
-    /// core understand. The date range uses start-of-day for the floor and
-    /// end-of-day for the ceiling (rather than the picker's default midnight
-    /// instant), so a one-sided or same-day range still covers the whole day
-    /// it names, matching `SearchFilterModel.currentFilters`.
+    /// core understand. The date range runs from the start of the first day to
+    /// the end of the last one (see `CaptureDay`), so a one-sided or same-day
+    /// range still covers the whole day it names, matching
+    /// `SearchFilterModel.currentFilters`.
     var currentQuery: FilterQuery {
-        let calendar = Calendar.current
-        let after = startDate.map { calendar.startOfDay(for: $0) }
-        let before = endDate.map { date -> Date in
-            let startOfDay = calendar.startOfDay(for: date)
-            return calendar.date(byAdding: DateComponents(day: 1, second: -1), to: startOfDay) ?? date
-        }
         return FilterQuery(
             mediaKind: mediaKind,
-            takenAfter: after.map { Int64($0.timeIntervalSince1970) },
-            takenBefore: before.map { Int64($0.timeIntervalSince1970) },
+            takenAfter: startDate.map { CaptureDay.start(of: $0) },
+            takenBefore: endDate.map { CaptureDay.end(of: $0) },
             minRating: minRating,
             personId: personId,
             geocodingId: geocodingId
@@ -102,5 +96,26 @@ final class QuickFilterModel {
         endDate = nil
         personId = nil
         geocodingId = nil
+    }
+}
+
+/// The day a date picker names, as the range of capture times on that day.
+///
+/// The picker's `Date` is a moment in the Mac's own time zone, but the NAS
+/// stores the camera's clock as if it were UTC. So the year, month and day are
+/// read in the Mac's zone and the range is that same day in UTC.
+enum CaptureDay {
+    static func start(of picked: Date, in zone: TimeZone = .current) -> Int64 {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = zone
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? zone
+        let day = local.dateComponents([.year, .month, .day], from: picked)
+        return Int64((utc.date(from: day) ?? picked).timeIntervalSince1970)
+    }
+
+    /// The last second of the day.
+    static func end(of picked: Date, in zone: TimeZone = .current) -> Int64 {
+        start(of: picked, in: zone) + 86_399
     }
 }

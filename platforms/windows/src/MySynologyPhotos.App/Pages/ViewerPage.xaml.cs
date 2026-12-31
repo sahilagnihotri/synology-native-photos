@@ -68,7 +68,7 @@ public sealed partial class ViewerPage : UserControl
         var (version, asset) = (++_version, _asset);
         var isVideo = asset.mediaKind == MediaKind.Video;
         NameText.Text = asset.filename;
-        DateText.Text = AssetInfo.Date(asset.takenAt ?? asset.addedAt);
+        DateText.Text = AssetInfo.When(asset);
         Notice.IsOpen = false;
         Zoom.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
         EditButton.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;

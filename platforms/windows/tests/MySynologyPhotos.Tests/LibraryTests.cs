@@ -360,6 +360,14 @@ public class PhotoSourceTests
     });
 
     [Fact]
+    public async Task A_subject_opens_its_photos()
+    {
+        _fake.On("FetchSubjects", _ => new[] { new Subject(7, "Beach", 2) });
+        var tile = Assert.Single(await Tile.LoadAsync(_client, TileKind.Subjects));
+        Assert.Equal(new DiscoveryCollection.Subject(7), tile.Collection);
+    }
+
+    [Fact]
     public void Tiles_page_to_the_end_and_leave_out_hidden_people() => UiThread.Run(async () =>
     {
         _fake.On("FetchPeople", a => Enumerable.Range((int)(uint)a[0]!, (uint)a[0]! == 0 ? 500 : 2)
@@ -417,7 +425,8 @@ public class SmallRulesTests
     public void Filter_days_cover_the_whole_last_day()
     {
         var f = new FilterQuery(From: new(2025, 3, 1), To: new(2025, 3, 1));
-        Assert.Equal(86399, f.TakenBefore - f.TakenAfter);
+        // The NAS stores the clock of the camera as if it were UTC, so the day is a UTC day on every PC.
+        Assert.Equal((1740787200L, 1740873599L), (f.TakenAfter, f.TakenBefore));
         Assert.True(f.IsActive);
         Assert.False(f.UsesServer);
         Assert.True(new FilterQuery(PlaceId: 1).UsesServer);
@@ -427,6 +436,18 @@ public class SmallRulesTests
     [Theory]
     [InlineData("83000", "1:23"), InlineData("3723000", "1:02:03"), InlineData("0", null), InlineData("abc", "abc"), InlineData("NaN", null)]
     public void Durations(string raw, string? expected) => Assert.Equal(expected, AssetInfo.Duration(raw));
+
+    [Fact]
+    public void A_taken_time_is_the_clock_of_the_camera_and_an_added_time_is_local()
+    {
+        var a = Make.Asset(1) with { takenAt = 1626391800, addedAt = 1700000000 };
+        Assert.Equal("15 July 2021, 23:30", AssetInfo.When(a));
+        Assert.Contains(AssetInfo.Rows(a), r => r.ToString().Contains("15 July 2021, 23:30"));
+        var added = DateTimeOffset.FromUnixTimeSeconds(1700000000).LocalDateTime.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(added, AssetInfo.When(a with { takenAt = null }));
+        Assert.Equal("Unknown", AssetInfo.When(a with { takenAt = null, addedAt = null }));
+        Assert.Equal("Unknown", AssetInfo.When(a with { takenAt = long.MaxValue }));
+    }
 
     [Fact]
     public void Info_leaves_out_what_is_unknown()

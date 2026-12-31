@@ -11,7 +11,7 @@ public static class AssetInfo
         void Add(string label, string? value) { if (!string.IsNullOrWhiteSpace(value)) rows.Add((label, value.Trim())); }
 
         Add("Name", a.filename);
-        Add(a.takenAt is null && a.addedAt is not null ? "Date added" : "Date taken", Date(a.takenAt ?? a.addedAt));
+        Add(a.takenAt is null && a.addedAt is not null ? "Date added" : "Date taken", When(a));
         Add("Description", a.description);
         Add("Rating", Stars(a.rating));
         Add("Dimensions", a is { width: > 0, height: > 0 } ? $"{a.width} x {a.height}" : null);
@@ -34,10 +34,24 @@ public static class AssetInfo
         return rows;
     }
 
-    public static string Date(long? unixSeconds)
+    /// <summary>When the photo was taken, else when the NAS got it.</summary>
+    public static string When(Asset a) => a.takenAt is { } taken ? Text(taken, TimeSpan.Zero) : Date(a.addedAt);
+
+    /// <summary>A moment, in the time of this PC. Not for the time a photo was taken: see <see cref="When"/>.</summary>
+    public static string Date(long? unixSeconds) => unixSeconds is { } seconds ? Text(seconds, null) : "Unknown";
+
+    /// <summary>
+    /// The NAS stores the clock of the camera as if it were UTC, so a taken time
+    /// is shown in UTC on every PC. The day headings and Synology's own web page
+    /// do the same.
+    /// </summary>
+    private static string Text(long seconds, TimeSpan? offset)
     {
-        if (unixSeconds is not { } seconds) return "Unknown";
-        try { return DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime().ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture); }
+        try
+        {
+            var at = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            return (offset is { } o ? at.ToOffset(o) : at.ToLocalTime()).ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+        }
         catch (ArgumentOutOfRangeException) { return "Unknown"; }
     }
 

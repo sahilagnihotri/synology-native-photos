@@ -19,10 +19,15 @@ enum AssetInfoFormatter {
     /// `addedAt` when `takenAt` is absent (an asset the NAS never extracted
     /// capture metadata for still has an import date), and to a plain
     /// placeholder when neither is known.
+    ///
+    /// The NAS stores the camera's clock as if it were UTC, so a capture time
+    /// is shown in UTC on every Mac, like the grid's day headers and
+    /// Synology's own web page. `addedAt` is a real moment and is shown in
+    /// local time.
     static func dateTaken(takenAt: Int64?, addedAt: Int64?) -> String {
         guard let epoch = takenAt ?? addedAt else { return "Unknown" }
         let date = Date(timeIntervalSince1970: TimeInterval(epoch))
-        return Self.dateFormatter.string(from: date)
+        return (takenAt == nil ? addedFormatter : takenFormatter).string(from: date)
     }
 
     /// Whether the returned date string came from `taken_at` (the camera's
@@ -105,10 +110,18 @@ enum AssetInfoFormatter {
         return "\(Int(value.rounded())) fps"
     }
 
-    private static let dateFormatter: DateFormatter = {
+    private static let addedFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .long
         formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private static let takenFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .short
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter
     }()
 

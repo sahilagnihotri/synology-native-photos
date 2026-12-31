@@ -52,6 +52,16 @@ struct AssetInfoFormatterTests {
         #expect(!text.isEmpty)
     }
 
+    /// The NAS stores the camera's clock as if it were UTC, so the shown time
+    /// is the UTC one whatever zone the Mac is in.
+    @Test func dateTakenShowsTheCameraClock() {
+        // 14 November 2023, 22:13:20 UTC.
+        let text = AssetInfoFormatter.dateTaken(takenAt: 1_700_000_000, addedAt: nil)
+        #expect(text.contains(":13"))
+        #expect(text.contains("22") || text.contains("10"), "expected 22:13 or 10:13 PM, got \(text)")
+        #expect(text.contains("14"))
+    }
+
     @Test func dateTakenFallsBackToAddedAtWhenTakenAtIsNil() {
         let text = AssetInfoFormatter.dateTaken(takenAt: nil, addedAt: 1_600_000_000)
         #expect(text != "Unknown")

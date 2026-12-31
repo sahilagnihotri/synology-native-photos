@@ -42,14 +42,26 @@ struct QuickFilterModelTests {
         model.endDate = end
 
         let query = model.currentQuery
-        let expectedAfter = Int64(calendar.startOfDay(for: start).timeIntervalSince1970)
-        let endOfDay = calendar.date(byAdding: DateComponents(day: 1, second: -1), to: calendar.startOfDay(for: end))!
-        let expectedBefore = Int64(endOfDay.timeIntervalSince1970)
-        #expect(query.takenAfter == expectedAfter)
-        #expect(query.takenBefore == expectedBefore)
+        // The NAS stores the camera's clock as if it were UTC, so the days
+        // the user picked are UTC days: 15 June 2020 00:00 to 20 June 23:59:59.
+        #expect(query.takenAfter == 1_592_179_200)
+        #expect(query.takenBefore == 1_592_697_599)
         // A same-or-forward range always has a floor strictly before the ceiling.
         #expect(query.takenAfter! < query.takenBefore!)
         #expect(model.hasActiveFilter)
+    }
+
+    /// Late evening in Tokyo and early morning in Los Angeles both keep the
+    /// day that the picker showed.
+    @Test func captureDayKeepsThePickedDayInEveryZone() throws {
+        for (name, hour) in [("Asia/Tokyo", 1), ("Asia/Tokyo", 23), ("America/Los_Angeles", 1), ("America/Los_Angeles", 23)] {
+            let zone = try #require(TimeZone(identifier: name))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let picked = try #require(calendar.date(from: DateComponents(year: 2020, month: 6, day: 15, hour: hour)))
+            #expect(CaptureDay.start(of: picked, in: zone) == 1_592_179_200, "\(name) at \(hour)")
+            #expect(CaptureDay.end(of: picked, in: zone) == 1_592_265_599, "\(name) at \(hour)")
+        }
     }
 
     @Test func allThreeFacetsCombineIntoOneQuery() {

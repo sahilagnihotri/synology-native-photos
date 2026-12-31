@@ -45,21 +45,15 @@ final class SearchFilterModel {
 
     /// The current selection as the `SearchFilters` the core understands:
     /// a start-of-day `startDate` and an end-of-day `endDate`, both in unix
-    /// seconds. Using start/end of day (rather than the exact instant the
+    /// seconds (see `CaptureDay`). Using start/end of day (rather than the exact instant the
     /// user's date picker component defaults to, which is midnight for both)
     /// means a one-sided range still covers the whole day it names, and a
     /// same-day range covers that entire day rather than a zero-width
     /// instant.
     var currentFilters: SearchFilters {
-        let calendar = Calendar.current
-        let start = startDate.map { calendar.startOfDay(for: $0) }
-        let end = endDate.map { date -> Date in
-            let startOfDay = calendar.startOfDay(for: date)
-            return calendar.date(byAdding: DateComponents(day: 1, second: -1), to: startOfDay) ?? date
-        }
         return SearchFilters(
-            startTime: start.map { Int64($0.timeIntervalSince1970) },
-            endTime: end.map { Int64($0.timeIntervalSince1970) }
+            startTime: startDate.map { CaptureDay.start(of: $0) },
+            endTime: endDate.map { CaptureDay.end(of: $0) }
         )
     }
 

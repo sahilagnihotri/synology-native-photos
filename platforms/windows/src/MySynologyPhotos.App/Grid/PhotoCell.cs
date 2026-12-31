@@ -119,7 +119,7 @@ internal sealed partial class PhotoCell : UserControl
     private void Describe()
     {
         var name = Asset is not { } a ? "Loading"
-            : $"{(a.mediaKind == MediaKind.Video ? "Video" : "Photo")} {a.filename}, {AssetInfo.Date(a.takenAt ?? a.addedAt)}";
+            : $"{(a.mediaKind == MediaKind.Video ? "Video" : "Photo")} {a.filename}, {AssetInfo.When(a)}";
         AutomationProperties.SetName(this, _selected ? $"{name}, selected" : name);
     }
 }
