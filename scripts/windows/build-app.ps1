@@ -18,6 +18,7 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 Invoke-Native dotnet publish $project -c Release -o $out -v quiet -nologo '-p:PublishReadyToRun=true' '-p:DebugType=none'
 if (-not (Test-Path "$out\MySynologyPhotos.exe")) { throw 'The build made no MySynologyPhotos.exe.' }
 if (-not (Test-Path "$out\photoscore.dll")) { throw 'photoscore.dll is missing from the app.' }
+& "$PSScriptRoot\licenses.ps1" -AppFolder $out
 # The installer may be shared, so it must not tell who built it.
 foreach ($file in Get-ChildItem $out -Recurse -File -Include 'MySynologyPhotos*', 'photoscore*') {
     $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file.FullName))

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -77,6 +78,16 @@ internal sealed partial class SettingsPage : UserControl
         var parts = version.Split('+');
         var commit = parts.Length > 1 ? parts[1][..Math.Min(7, parts[1].Length)] : "unknown";
 
+        // Only a Release build has the texts: scripts/windows/licenses.ps1.
+        var notices = Path.Combine(AppContext.BaseDirectory, "licenses", "ThirdPartyNotices.txt");
+        var licenses = new HyperlinkButton { Content = "Licenses of the libraries", Visibility = File.Exists(notices) ? Visibility.Visible : Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(licenses, "Licenses");
+        licenses.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(notices) { UseShellExecute = true })?.Dispose(); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException) { licenses.Content = notices; }
+        };
+
         Content = new ScrollViewer
         {
             Content = new StackPanel
@@ -88,7 +99,7 @@ internal sealed partial class SettingsPage : UserControl
                     Head("Account"), Note($"{settings.Username} on {settings.Host}"), signOut,
                     Head("Appearance"), theme,
                     Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Signing out removes them all."), usage, clear, memory,
-                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), versions,
+                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), licenses, versions,
                 },
             },
         };

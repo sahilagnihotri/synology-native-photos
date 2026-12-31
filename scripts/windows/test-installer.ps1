@@ -34,6 +34,7 @@ try {
     Write-Step 'Install'
     Invoke-Setup $Setup $silent
     Assert 'the app is there' (Test-Path $exe)
+    Assert 'the license texts are there' ((Get-Item "$folder\licenses\ThirdPartyNotices.txt").Length -gt 100KB)
     Assert 'the Start menu has it' (Test-Path $link)
     Assert 'Windows lists it under installed apps' ((Get-ItemProperty $key).DisplayName -like 'MySynology Photos*')
     Assert 'the app and the uninstaller are signed' (-not (Get-ChildItem $folder -Filter *.exe | Get-AuthenticodeSignature | Where-Object { $_.Status -in 'NotSigned', 'HashMismatch' }))

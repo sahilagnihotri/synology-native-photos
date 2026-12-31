@@ -1,0 +1,3 @@
+Microsoft Windows SDK for .NET (Windows Runtime projections). Microsoft delivers
+the package without a license file and names these terms for it:
+https://aka.ms/WinSDKLicenseURL
