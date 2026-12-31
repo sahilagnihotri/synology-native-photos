@@ -26,17 +26,18 @@ public sealed class AppSettings
         return settings;
     }
 
-    /// <summary>Best effort: losing a preference must never stop the app.</summary>
-    public void Save()
+    /// <summary>False when it could not be written. Losing a preference must never stop the app.</summary>
+    public bool Save()
     {
-        if (_path is null) return;
+        if (_path is null) return true;
         try
         {
             var temp = _path + ".new";
             File.WriteAllText(temp, JsonSerializer.Serialize(this));
             File.Move(temp, _path, overwrite: true);
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }
 

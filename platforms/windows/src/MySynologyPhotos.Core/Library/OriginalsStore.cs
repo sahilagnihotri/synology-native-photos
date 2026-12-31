@@ -22,6 +22,18 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
 
     private readonly string _folder = Path.Combine(cacheFolder, "originals");
     private readonly Dictionary<string, Task<string>> _running = [];
+    private int _account;
+
+    /// <summary>
+    /// The account signed out. The core empties the folder, but a download on
+    /// its way would still land in it, so those are thrown away when they arrive.
+    /// </summary>
+    public void Forget()
+    {
+        lock (_running) { _account++; _running.Clear(); }
+        try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) TryDelete(file.FullName); }
+        catch (IOException) { }
+    }
 
     /// <summary>The path of the full file, from disk when it was downloaded before.</summary>
     public Task<string> GetAsync(Space space, Asset asset)
@@ -33,20 +45,29 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
             var task = LoadAsync(space, asset, Path.Combine(_folder, name));
             if (task.IsCompleted) return task;
             _running[name] = task;
-            _ = task.ContinueWith(_ => { lock (_running) _running.Remove(name); }, TaskScheduler.Default);
+            _ = task.ContinueWith(_ => { lock (_running) if (_running.GetValueOrDefault(name) == task) _running.Remove(name); }, TaskScheduler.Default);
             return task;
         }
     }
 
     private async Task<string> LoadAsync(Space space, Asset asset, string path)
     {
+        var account = _account;
         if (File.Exists(path))
         {
             Touch(path);
             return path;
         }
         var downloaded = await client.Remote(c => c.DownloadOriginal(space, asset.unitId, asset.cacheKey)).ConfigureAwait(false);
-        File.Move(downloaded, path, overwrite: true);
+        lock (_running)
+        {
+            if (account == _account) File.Move(downloaded, path, overwrite: true);
+            else
+            {
+                TryDelete(downloaded);
+                throw new OperationCanceledException("Signed out.");
+            }
+        }
         Prune(path);
         return path;
     }
@@ -62,8 +83,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
             {
                 total += file.Length;
                 if (total <= limitBytes() || file.FullName == keep) continue;
-                try { file.Delete(); total -= file.Length; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // in use: next time
+                if (TryDelete(file.FullName)) total -= file.Length; // in use: next time
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -89,6 +109,12 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
         var last = asset.filename.Replace('\\', '/').Split('/')[^1];
         var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ', '.');
         return $"{(stem.Length == 0 ? "photo" : stem)}.{Extension(asset)}";
+    }
+
+    private static bool TryDelete(string path)
+    {
+        try { File.Delete(path); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static void Touch(string path)

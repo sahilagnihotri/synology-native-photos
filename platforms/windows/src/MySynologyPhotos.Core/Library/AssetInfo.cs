@@ -34,7 +34,7 @@ public static class AssetInfo
         return rows;
     }
 
-    internal static string Date(long? unixSeconds)
+    public static string Date(long? unixSeconds)
     {
         if (unixSeconds is not { } seconds) return "Unknown";
         try { return DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime().ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture); }

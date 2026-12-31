@@ -77,8 +77,9 @@ public sealed partial class SignInModel : ObservableObject
             try
             {
                 var otp = ShowOtp && OtpCode.Trim().Length > 0 ? OtpCode.Trim() : null;
+                var device = RememberMe ? _secrets.LoadDeviceToken(host, username) : null;
                 session = await _client.Account(c => c.Login(
-                    Pinned(host, pin), username, Password, otp, _secrets.LoadDeviceToken(host, username)));
+                    Pinned(host, pin), username, Password, otp, device));
             }
             catch (CoreException.OtpRequired)
             {
@@ -127,6 +128,8 @@ public sealed partial class SignInModel : ObservableObject
     /// <summary>Continues the remembered session. False means the user has to sign in.</summary>
     public async Task<bool> RestoreAsync()
     {
+        if (!_settings.SessionActive && _settings.Host.Length > 0) // a removal that failed at sign out gets another chance
+            Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
         if (!_settings.RememberMe || !_settings.SessionActive || _settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return false;
         var (host, username) = (CleanHost(_settings.Host), _settings.Username);
         try
@@ -150,41 +153,37 @@ public sealed partial class SignInModel : ObservableObject
     public void SessionLost()
     {
         if (Stage != SignInStage.SignedIn) return;
-        TryClearSession();
+        ClearSession();
         Fail("Your session expired. Sign in again.");
     }
 
     /// <summary>Always ends on the sign in page, also when the NAS cannot be reached.</summary>
     public async Task SignOutAsync()
     {
-        var removed = TryClearSession();
+        var left = ClearSession();
         try { await _client.Account(async c => { await c.SignOut(); return true; }); }
         catch (Exception) { }
         Password = OtpCode = "";
         ShowOtp = false;
-        Message = removed ? null
-            : "You are signed out, but Windows Credential Manager did not remove the old session. It will not be used again.";
+        Message = left;
         Stage = SignInStage.Ready;
     }
 
     private void Accept(string host, Session session)
     {
-        // Keeping secrets is best effort: without them the user signs in again next time.
-        try
+        // Best effort: without the secrets the user signs in again next time, and ones that
+        // could not be removed are not used while RememberMe and SessionActive are off.
+        // The device token stands in for the two-factor code, so it follows the same choice.
+        if (RememberMe)
         {
-            // The device token stands in for the two-factor code, so it follows the same choice.
-            if (RememberMe)
-            {
-                if (session.deviceDid is { Length: > 0 } token) _secrets.SaveDeviceToken(host, session.username, token);
-                _secrets.SaveSession(host, session);
-            }
-            else
-            {
-                _secrets.ClearSession(host, session.username);
-                _secrets.ClearDeviceToken(host, session.username);
-            }
+            if (session.deviceDid is { Length: > 0 } token) Try(() => _secrets.SaveDeviceToken(host, session.username, token));
+            Try(() => _secrets.SaveSession(host, session));
         }
-        catch (Exception) { }
+        else
+        {
+            Try(() => _secrets.ClearSession(host, session.username));
+            Try(() => _secrets.ClearDeviceToken(host, session.username));
+        }
         _account = (host, session.username);
         (_settings.Host, _settings.Username, _settings.RememberMe) = (host, session.username, RememberMe);
         _settings.SessionActive = RememberMe;
@@ -220,11 +219,20 @@ public sealed partial class SignInModel : ObservableObject
         return true;
     }
 
-    private bool TryClearSession()
+    /// <summary>Returns a warning when something of the session stays behind.</summary>
+    private string? ClearSession()
     {
         _settings.SessionActive = false;
-        _settings.Save();
-        try { _secrets.ClearSession(_account.Host, _account.Username); return true; }
+        var saved = _settings.Save();
+        if (Try(() => _secrets.ClearSession(_account.Host, _account.Username))) return null;
+        return saved
+            ? "You are signed out, but Windows Credential Manager did not remove the old session. It will not be used again."
+            : "The saved session could not be removed. Open Credential Manager in Windows and delete the MySynologyPhotos entries.";
+    }
+
+    private static bool Try(Action action)
+    {
+        try { action(); return true; }
         catch (Exception) { return false; }
     }
 

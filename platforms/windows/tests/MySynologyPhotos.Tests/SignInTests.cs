@@ -148,6 +148,7 @@ public class SignInTests
         var m = Model();
         m.RememberMe = false;
         await m.SubmitAsync();
+        Assert.Null(_fake.Calls.Last().Args[4]); // and it was not used either
         Assert.Null(_secrets.LoadDeviceToken("https://nas:5001", "me"));
     }
 
@@ -162,7 +163,9 @@ public class SignInTests
         await m.SignOutAsync();
         Assert.Contains("did not remove", m.Message);
         Assert.NotNull(_secrets.LoadSession("https://nas:5001", "me"));
+        _store.FailDelete = false;
         Assert.False(await Model().RestoreAsync());
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me")); // removed at the next start
     }
 
     [Theory, InlineData(SessionState.Valid, true), InlineData(SessionState.Expired, false)]

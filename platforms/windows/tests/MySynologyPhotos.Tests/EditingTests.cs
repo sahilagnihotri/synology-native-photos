@@ -147,6 +147,25 @@ public sealed class OriginalsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task A_download_that_ends_after_sign_out_leaves_no_file()
+    {
+        await _store.GetAsync(Space.Personal, Make.Asset(1));
+        using var gate = new ManualResetEventSlim();
+        _fake.On("DownloadOriginal", _ =>
+        {
+            gate.Wait(5000);
+            var path = Path.Combine(_cache, "originals", "syno-orig-late");
+            File.WriteAllBytes(path, new byte[100]);
+            return path;
+        });
+        var late = _store.GetAsync(Space.Personal, Make.Asset(2));
+        _store.Forget();
+        gate.Set();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => late);
+        Assert.Empty(Directory.GetFiles(Path.Combine(_cache, "originals")));
+    }
+
+    [Fact]
     public async Task Drops_the_oldest_but_never_the_one_just_asked_for()
     {
         _limit = 250;
