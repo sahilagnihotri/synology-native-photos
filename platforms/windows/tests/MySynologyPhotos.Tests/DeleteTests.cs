@@ -172,6 +172,7 @@ public class DeleteTests
         _fake.On("FetchRecentlyDeleted", _ => first.Task);
         var trash = new RecentlyDeletedModel(_client);
         var loading = trash.LoadAsync();
+        while (_fake.Count("FetchRecentlyDeleted") == 0) await Task.Delay(1);
         _fake.On("FetchRecentlyDeleted", _ => Array.Empty<RecycleItem>());
         await trash.LoadAsync(); // an undo happened
         first.SetResult([Make.Recycled("a.jpg")]);
