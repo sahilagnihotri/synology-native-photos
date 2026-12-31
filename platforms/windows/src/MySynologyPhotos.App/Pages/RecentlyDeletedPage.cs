@@ -14,6 +14,12 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private readonly MainWindow _window;
     private readonly GridView _items = new() { SelectionMode = ListViewSelectionMode.Extended, Padding = new Thickness(12, 0, 12, 12) };
     private readonly TextBlock _status = new() { Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] };
+    /// <summary>The NAS gives a restored photo a new id, and albums and favorites go by id.</summary>
+    private readonly TextBlock _note = new()
+    {
+        Text = "A restored photo keeps its rating and description, but not its albums and its favorite mark.",
+        Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"], TextWrapping = TextWrapping.Wrap,
+    };
     private readonly ProgressBar _busy = new() { IsIndeterminate = true };
     private readonly InfoBar _problem = new() { Severity = InfoBarSeverity.Error, IsClosable = false, Margin = new Thickness(16, 0, 16, 8) };
     private readonly Button _restore = new() { Content = "Restore" }, _delete = new() { Content = "Delete permanently" }, _refresh = new() { Content = "Refresh" };
@@ -48,7 +54,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         var head = new Microsoft.UI.Xaml.Controls.Grid
         {
             Margin = new Thickness(16, 10, 16, 8), ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
-            Children = { new StackPanel { Children = { title, _status } }, buttons },
+            Children = { new StackPanel { Children = { title, _status, _note } }, buttons },
         };
         var bars = new StackPanel { Children = { _problem, _busy } };
         Microsoft.UI.Xaml.Controls.Grid.SetRow(bars, 1);
@@ -89,6 +95,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         _restore.IsEnabled = _delete.IsEnabled = selected > 0 && !trash.IsBusy;
         _refresh.IsEnabled = !trash.IsBusy;
         _empty.Visibility = trash.Items.Count == 0 && !trash.IsBusy && trash.Error is null ? Visibility.Visible : Visibility.Collapsed;
+        _note.Visibility = trash.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _problem.Message = trash.Error ?? "";
         _problem.IsOpen = trash.Error is not null;
         _status.Text = selected > 0 ? $"{selected:N0} of {trash.Items.Count:N0} selected"

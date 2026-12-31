@@ -23,6 +23,13 @@ struct RecentlyDeletedView: View {
     var body: some View {
         VStack(spacing: 8) {
             actionBar
+            if !model.items.isEmpty {
+                // The NAS gives a restored photo a new id, and albums and
+                // favorites go by id.
+                Text("A restored photo keeps its rating and description, but not its albums and its favorite mark.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             content
         }
         .task {
