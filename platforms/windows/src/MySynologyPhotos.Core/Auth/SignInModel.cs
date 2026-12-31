@@ -66,6 +66,7 @@ public sealed partial class SignInModel : ObservableObject
         if (HostProblem(Host) is { } problem) { Fail(problem); return; }
         var username = Username.Trim();
         if (username.Length == 0 || Password.Length == 0) { Fail("Enter your username and password."); return; }
+        var (password, remember) = (Password, RememberMe);
         var host = CleanHost(Host);
 
         Stage = SignInStage.Busy;
@@ -75,14 +76,14 @@ public sealed partial class SignInModel : ObservableObject
         CertificateChanged = false;
         try
         {
-            if (_secrets.LoadCertificate(host) is not { } pin) { await AskForCertificateAsync(host, false); return; }
+            var (pin, device) = await StoreAsync(() => (_secrets.LoadCertificate(host), remember ? _secrets.LoadDeviceToken(host, username) : null));
+            if (pin is null) { await AskForCertificateAsync(host, false); return; }
             Session session;
             try
             {
                 var otp = ShowOtp && OtpCode.Trim().Length > 0 ? OtpCode.Trim() : null;
-                var device = RememberMe ? _secrets.LoadDeviceToken(host, username) : null;
                 session = await _client.Account(c => c.Login(
-                    Pinned(host, pin), username, Password, otp, device));
+                    Pinned(host, pin), username, password, otp, device));
             }
             catch (CoreException.OtpRequired)
             {
@@ -98,8 +99,9 @@ public sealed partial class SignInModel : ObservableObject
                 if (await IsCertificateChangedAsync(host, pin)) return;
                 throw;
             }
-            Accept(host, session);
+            await AcceptAsync(host, session, remember);
         }
+        catch (StoreException) { Fail(StoreProblem); }
         catch (Exception e) { Fail(e.UserMessage("Could not sign in.")); }
     }
 
@@ -114,8 +116,14 @@ public sealed partial class SignInModel : ObservableObject
             Fail("The address changed. Sign in again to check its certificate.");
             return;
         }
-        try { _secrets.SaveCertificate(_certificateHost, certificate.der); }
-        catch (Exception) { Fail($"Could not save the certificate in {Words.SecretStore}."); return; }
+        var host = _certificateHost;
+        Stage = SignInStage.Busy;
+        if (!await TryStoreAsync(() => _secrets.SaveCertificate(host, certificate.der)))
+        {
+            Certificate = null;
+            Fail($"Could not save the certificate in {Words.SecretStore}.");
+            return;
+        }
         Certificate = null;
         Stage = SignInStage.Ready;
         await SubmitAsync();
@@ -133,15 +141,18 @@ public sealed partial class SignInModel : ObservableObject
     {
         if (Stage != SignInStage.Ready) return false;
         CanRetry = false;
-        if (!_settings.SessionActive && _settings.Host.Length > 0) // a removal that failed at sign out gets another chance
-            Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
-        if (!_settings.RememberMe || !_settings.SessionActive || _settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return false;
-        var (host, username) = (CleanHost(_settings.Host), _settings.Username);
+        var (saved, username) = (_settings.Host, _settings.Username);
+        if (!_settings.SessionActive && saved.Length > 0) // a removal that failed at sign out gets another chance
+            await TryStoreAsync(() => _secrets.ClearSession(saved, username));
+        if (Stage != SignInStage.Ready) return false; // the user was faster
+        if (!_settings.RememberMe || !_settings.SessionActive || saved.Length == 0 || HostProblem(saved) is not null) return false;
+        var host = CleanHost(saved);
+        Stage = SignInStage.Busy;
+        Message = null;
         try
         {
-            if (_secrets.LoadSession(host, username) is not { } session || _secrets.LoadCertificate(host) is not { } pin) return false;
-            Stage = SignInStage.Busy;
-            Message = null;
+            var (session, pin) = await StoreAsync(() => (_secrets.LoadSession(host, username), _secrets.LoadCertificate(host)));
+            if (session is null || pin is null) { Stage = SignInStage.Ready; return false; }
             if (await _client.Account(c => c.RestoreSession(Pinned(host, pin), session)) == SessionState.Valid)
             {
                 _account = (host, username);
@@ -150,6 +161,7 @@ public sealed partial class SignInModel : ObservableObject
             }
             Fail("Your session expired. Sign in again.");
         }
+        catch (StoreException) { Fail(StoreProblem); CanRetry = true; }
         // The session is kept: the NAS may only be out of reach for now.
         catch (Exception e)
         {
@@ -163,14 +175,14 @@ public sealed partial class SignInModel : ObservableObject
     public void SessionLost()
     {
         if (Stage != SignInStage.SignedIn) return;
-        ClearSession();
+        _ = ClearSessionAsync();
         Fail("Your session expired. Sign in again.");
     }
 
     /// <summary>Always ends on the sign in page, also when the NAS cannot be reached.</summary>
     public async Task SignOutAsync()
     {
-        var left = ClearSession();
+        var left = await ClearSessionAsync();
         try { await _client.Account(async c => { await c.SignOut(); return true; }); }
         catch (Exception) { }
         Password = OtpCode = "";
@@ -179,47 +191,50 @@ public sealed partial class SignInModel : ObservableObject
         Stage = SignInStage.Ready;
     }
 
-    private void Accept(string host, Session session)
+    /// <summary>The user goes on at once. Saving the secrets may wait for a question of the system.</summary>
+    private async Task AcceptAsync(string host, Session session, bool remember)
     {
         // Only the settings know the session of the account before, for example after a start without the NAS.
-        EndReplaced(session.sid);
-        if (_settings.Host.Length > 0 && (_settings.Host, _settings.Username) != (host, session.username))
-            Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
-        // Best effort: without the secrets the user signs in again next time, and ones that
-        // could not be removed are not used while RememberMe and SessionActive are off.
-        // The device token stands in for the two-factor code, so it follows the same choice.
-        if (RememberMe)
-        {
-            if (session.deviceDid is { Length: > 0 } token) Try(() => _secrets.SaveDeviceToken(host, session.username, token));
-            Try(() => _secrets.SaveSession(host, session));
-        }
-        else
-        {
-            Try(() => _secrets.ClearSession(host, session.username));
-            Try(() => _secrets.ClearDeviceToken(host, session.username));
-        }
+        var (oldHost, oldName) = (_settings.Host, _settings.Username);
         _account = (host, session.username);
-        (_settings.Host, _settings.Username, _settings.RememberMe) = (host, session.username, RememberMe);
-        _settings.SessionActive = RememberMe;
+        (_settings.Host, _settings.Username, _settings.RememberMe) = (host, session.username, remember);
+        _settings.SessionActive = remember;
         _settings.Save();
         Password = OtpCode = "";
         ShowOtp = false;
         Stage = SignInStage.SignedIn;
-    }
 
-    /// <summary>
-    /// A remembered session that this sign in replaces would stay open on its NAS until it expires.
-    /// Best effort in the background: that NAS may be away, and the user should not wait for it.
-    /// </summary>
-    private void EndReplaced(string newSid)
-    {
-        if (_settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return;
-        var host = CleanHost(_settings.Host);
+        // Best effort: without the secrets the user signs in again next time, and ones that
+        // could not be removed are not used while RememberMe and SessionActive are off.
+        // The device token stands in for the two-factor code, so it follows the same choice.
+        // All in one piece, so that a sign out right after this comes last and removes it.
         Session? old = null;
         byte[]? pin = null;
-        Try(() => (old, pin) = (_secrets.LoadSession(host, _settings.Username), _secrets.LoadCertificate(host)));
-        if (old is null || pin is null || old.sid == newSid) return;
-        _ = EndAsync(Pinned(host, pin), old);
+        await TryStoreAsync(() =>
+        {
+            if (oldHost.Length > 0 && HostProblem(oldHost) is null)
+                Try(() => (old, pin) = (_secrets.LoadSession(CleanHost(oldHost), oldName), _secrets.LoadCertificate(CleanHost(oldHost))));
+            if (oldHost.Length > 0 && (oldHost, oldName) != (host, session.username)) Try(() => _secrets.ClearSession(oldHost, oldName));
+            if (remember)
+            {
+                if (session.deviceDid is { Length: > 0 } token) Try(() => _secrets.SaveDeviceToken(host, session.username, token));
+                Try(() => _secrets.SaveSession(host, session));
+            }
+            else
+            {
+                Try(() => _secrets.ClearSession(host, session.username));
+                Try(() => _secrets.ClearDeviceToken(host, session.username));
+            }
+        });
+        // A remembered session that this sign in replaces would stay open on its NAS until it expires.
+        // In the background: that NAS may be away.
+        if (old is not null && pin is not null && old.sid != session.sid) _ = EndAsync(Pinned(CleanHost(oldHost), pin), old);
+    }
+
+    private static void Try(Action action)
+    {
+        try { action(); }
+        catch (Exception) { }
     }
 
     private async Task EndAsync(Connection connection, Session session)
@@ -255,20 +270,42 @@ public sealed partial class SignInModel : ObservableObject
     }
 
     /// <summary>Returns a warning when something of the session stays behind.</summary>
-    private string? ClearSession()
+    private async Task<string?> ClearSessionAsync()
     {
+        var (host, username) = _account;
         _settings.SessionActive = false;
         var saved = _settings.Save();
-        if (Try(() => _secrets.ClearSession(_account.Host, _account.Username))) return null;
+        if (await TryStoreAsync(() => _secrets.ClearSession(host, username))) return null;
         return saved
             ? $"You are signed out, but {Words.SecretStore} did not remove the old session. It will not be used again."
             : "The saved session could not be removed. " + Words.RemoveSecrets;
     }
 
-    private static bool Try(Action action)
+    // The store of the system may ask the user something first, for example the password of a
+    // locked keyring, and wait for the answer. So never on the thread of the window, and one
+    // after the other: a removal that waits must not take away what a later sign in saved.
+
+    private sealed class StoreException(Exception inner) : Exception(null, inner);
+    private static readonly string StoreProblem = $"Could not read {Words.SecretStore}. It may be locked. Unlock it and try again.";
+    private Task _lastStoreWork = Task.CompletedTask;
+
+    private Task<T> StoreAsync<T>(Func<T> work)
     {
-        try { action(); return true; }
-        catch (Exception) { return false; }
+        var before = _lastStoreWork;
+        var mine = Task.Run(async () =>
+        {
+            await before.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            try { return work(); }
+            catch (Exception e) { throw new StoreException(e); }
+        });
+        _lastStoreWork = mine;
+        return mine;
+    }
+
+    private async Task<bool> TryStoreAsync(Action work)
+    {
+        try { await StoreAsync(() => { work(); return true; }); return true; }
+        catch (StoreException) { return false; }
     }
 
     private void Fail(string message)

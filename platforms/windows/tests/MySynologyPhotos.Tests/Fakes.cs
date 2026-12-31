@@ -44,10 +44,15 @@ public class FakeCore : DispatchProxy
 public sealed class MemorySecrets : ISecretStore
 {
     public Dictionary<string, byte[]> Items { get; } = [];
-    public byte[]? Read(string name) => Items.GetValueOrDefault(name);
-    public void Write(string name, byte[] value) => Items[name] = value;
+    public bool FailRead { get; set; }
+    public bool FailWrite { get; set; }
     public bool FailDelete { get; set; }
-    public void Delete(string name) { if (FailDelete) throw new IOException(); Items.Remove(name); }
+    /// <summary>Closed while the system asks for the password of a locked store.</summary>
+    public ManualResetEventSlim Open { get; } = new(true);
+    public byte[]? Read(string name) { Wait(FailRead); return Items.GetValueOrDefault(name); }
+    public void Write(string name, byte[] value) { Wait(FailWrite); Items[name] = value; }
+    public void Delete(string name) { Wait(FailDelete); Items.Remove(name); }
+    private void Wait(bool fail) { if (!Open.Wait(TimeSpan.FromSeconds(20)) || fail) throw new IOException(); }
 }
 
 public static class Make

@@ -276,6 +276,108 @@ public class SignInTests
         Assert.Equal(0, lost);
     }
 
+    /// <summary>Runs the call on a thread of its own and says whether it gave the thread back while the store waits.</summary>
+    private async Task<Task> StartWhileLocked(Func<Task> call)
+    {
+        _store.Open.Reset();
+        var started = Task.Run(() => new[] { call() });
+        Assert.Same(started, await Task.WhenAny(started, Task.Delay(5000)));
+        var running = (await started)[0];
+        await Task.Delay(50);
+        return running;
+    }
+
+    [Fact]
+    public async Task A_locked_store_never_holds_the_window()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("SignOut", _ => null).On("RestoreSession", _ => SessionState.Valid);
+        var m = Model();
+        var running = await StartWhileLocked(m.SubmitAsync);
+        Assert.Equal(SignInStage.Busy, m.Stage);
+        _store.Open.Set();
+        await running;
+
+        m = Model();
+        running = await StartWhileLocked(m.RestoreAsync);
+        Assert.Equal(SignInStage.Busy, m.Stage); // the page shows that something goes on
+        _store.Open.Set();
+        await running;
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+
+        running = await StartWhileLocked(() => { m.SessionLost(); return Task.CompletedTask; });
+        Assert.Equal(SignInStage.Ready, m.Stage);
+        _store.Open.Set();
+        await m.SubmitAsync(); // waits for the removal, so the new session stays
+        Assert.NotNull(_secrets.LoadSession("https://nas:5001", "me"));
+
+        running = await StartWhileLocked(m.SignOutAsync);
+        Assert.False(running.IsCompleted);
+        _store.Open.Set();
+        await running;
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
+    }
+
+    [Fact]
+    public async Task Approving_a_certificate_with_a_locked_store_does_not_hold_the_window()
+    {
+        var m = Model();
+        await m.SubmitAsync();
+        var running = await StartWhileLocked(m.ApproveCertificateAsync);
+        Assert.Equal(SignInStage.Busy, m.Stage);
+        Assert.Equal(0, _fake.Count("Login")); // nothing is sent before it is saved
+        _store.Open.Set();
+        await running;
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+    }
+
+    [Fact]
+    public async Task The_photos_are_there_while_the_store_still_waits_and_a_sign_out_then_removes_all()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("SignOut", _ => null).On("Login", _ => { _store.Open.Reset(); return new Session("sid", "token", "me", "device"); });
+        var m = Model();
+        var signIn = m.SubmitAsync();
+        for (var i = 0; i < 100 && m.Stage != SignInStage.SignedIn; i++) await Task.Delay(20);
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+        Assert.False(signIn.IsCompleted);
+        var signOut = m.SignOutAsync();
+        _store.Open.Set();
+        await Task.WhenAll(signIn, signOut);
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
+        Assert.Equal(SignInStage.Ready, m.Stage);
+    }
+
+    [Fact]
+    public async Task A_store_that_stays_locked_is_named_and_can_be_tried_again()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        await Model().SubmitAsync();
+        _fake.On("RestoreSession", _ => SessionState.Valid);
+        _store.FailRead = true;
+        var m = Model();
+        Assert.False(await m.RestoreAsync());
+        Assert.Contains(Words.SecretStore, m.Message);
+        Assert.True(m.CanRetry);
+        await m.SubmitAsync();
+        Assert.Contains(Words.SecretStore, m.Message);
+        Assert.Equal(1, _fake.Count("Login")); // not without looking for the approved certificate
+        _store.FailRead = false;
+        Assert.True(await m.RestoreAsync());
+    }
+
+    [Fact]
+    public async Task A_certificate_that_could_not_be_saved_sends_nothing()
+    {
+        var m = Model();
+        await m.SubmitAsync();
+        _store.FailWrite = true;
+        await m.ApproveCertificateAsync();
+        Assert.Equal((SignInStage.Ready, null), (m.Stage, m.Certificate));
+        Assert.Contains("Could not save the certificate", m.Message);
+        Assert.Equal(0, _fake.Count("Login"));
+    }
+
     [Fact]
     public async Task Sign_out_forgets_the_session_even_when_the_NAS_is_unreachable()
     {
