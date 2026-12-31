@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using MySynologyPhotos.Library;
@@ -52,6 +53,7 @@ public sealed partial class LibraryPage : UserControl
                     Add("Open", () => { if (generation == Photos.SelectionGeneration) Opened?.Invoke(index); });
                 }
                 Add("Save a copy", SaveCopy);
+                AddCollectionItems(menu);
                 Add("Delete", Delete);
             }
             if (_actions.CanUndo) Add("Undo delete", _actions.Undo);
@@ -139,6 +141,7 @@ public sealed partial class LibraryPage : UserControl
         TitleText.Text = isLibrary && filter.IsActive ? $"{_title}, filtered: {filter.Summary}" : _title;
         var selected = Selection.Count;
         SelectionTools.Visibility = selected > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MoreButton.Visibility = Show(CanCollect);
         var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
         Status.Text = selected > 0 ? $"{selected:N0} of {count} selected"
             : sync.IsRunning ? sync.Status
@@ -178,8 +181,9 @@ public sealed partial class LibraryPage : UserControl
 
     private async Task<IReadOnlyList<Asset>?> SelectedAsync()
     {
+        var account = _services.Collections.Account;
         var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration, Selection.Shown);
-        if (assets is null) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
+        if (assets is null && account == _services.Collections.Account) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
         return assets;
     }
 
@@ -194,6 +198,55 @@ public sealed partial class LibraryPage : UserControl
         var space = _source.Query.Home;
         if (await SelectedAsync() is { Count: > 0 } assets) await _actions.SaveCopiesAsync(space, assets);
     }
+
+    // Albums and favorites
+
+    /// <summary>The NAS has albums and favorites for personal photos only.</summary>
+    private bool CanCollect => _source.Query.Home == Space.Personal;
+
+    private void OnMore(object? sender, object e)
+    {
+        MoreMenu.Items.Clear();
+        AddCollectionItems(MoreMenu);
+    }
+
+    private void AddCollectionItems(MenuFlyout menu)
+    {
+        if (!CanCollect) return;
+        void Add(string text, string id, Action run)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            AutomationProperties.SetAutomationId(item, id);
+            item.Click += (_, _) => run();
+            menu.Items.Add(item);
+        }
+        Add(_source.Query.IsFavorites ? "Remove from Favorites" : "Add to Favorites", "Selected.Favorite", SetFavorite);
+        Add("Add to album...", "Selected.AddToAlbum", AddToAlbum);
+        if (_source.Query.Album is not null) Add("Remove from album", "Selected.RemoveFromAlbum", RemoveFromAlbum);
+    }
+
+    private async void SetFavorite()
+    {
+        var (query, account) = (_source.Query, _services.Collections.Account);
+        if (await SelectedAsync() is { Count: > 0 } assets && await _actions.SetFavoriteAsync(account, assets, favorite: !query.IsFavorites) && query.IsFavorites)
+            await ReloadAsync(query);
+    }
+
+    private async void AddToAlbum()
+    {
+        var account = _services.Collections.Account;
+        if (await SelectedAsync() is { Count: > 0 } assets) await _actions.AddToAlbumAsync(account, assets);
+    }
+
+    private async void RemoveFromAlbum()
+    {
+        var (query, account) = (_source.Query, _services.Collections.Account);
+        if (query.Album is { } album && await SelectedAsync() is { Count: > 0 } assets && await _actions.RemoveFromAlbumAsync(account, album, assets))
+            await ReloadAsync(query);
+    }
+
+    /// <summary>Photos left the list, or a part of them. Also clears the selection. Not when the user went to another list meanwhile.</summary>
+    private Task ReloadAsync(PhotoQuery changed) => ReferenceEquals(_source.Query, changed) ? _source.ReloadAsync() : Task.CompletedTask;
 
     // Filter
 

@@ -24,6 +24,10 @@
                     <Button Content="Save a copy" Click="OnSaveCopy" AutomationProperties.AutomationId="SaveCopy" />
                     <Button Content="Delete" Click="OnDelete" AutomationProperties.AutomationId="Delete" />
                     <Button Content="Clear selection" Click="OnClear" />
+                    <Button x:Name="MoreButton" x:FieldModifier="private" ToolTipService.ToolTip="Albums and favorites" AutomationProperties.Name="Albums and favorites" AutomationProperties.AutomationId="More">
+                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                        <Button.Flyout><MenuFlyout x:Name="MoreMenu" x:FieldModifier="private" Placement="BottomEdgeAlignedRight" Opening="OnMore" /></Button.Flyout>
+                    </Button>
                 </StackPanel>
                 <Button x:Name="FilterButton" x:FieldModifier="private" AutomationProperties.AutomationId="Filter">
                     <Button.Flyout>

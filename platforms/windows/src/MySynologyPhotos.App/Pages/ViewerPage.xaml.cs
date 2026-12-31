@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -40,6 +41,7 @@ public sealed partial class ViewerPage : UserControl
         (_services, _source, _actions, _index, _close) = (services, source, actions, index, close);
         (_generation, _asset) = (source.Generation, source[index]!);
         InitializeComponent();
+        MoreButton.Visibility = CanCollect ? Visibility.Visible : Visibility.Collapsed;
         Player.SetMediaPlayer(new Windows.Media.Playback.MediaPlayer { AutoPlay = true });
         Player.MediaPlayer.MediaFailed += (_, e) => DispatcherQueue.TryEnqueue(() =>
             Tell("Windows could not play this video. Try \"Open in default app\".", InfoBarSeverity.Warning));
@@ -253,6 +255,7 @@ public sealed partial class ViewerPage : UserControl
         Add(InfoButton.IsChecked == true ? "Hide info" : "Show info", () => { InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e: new RoutedEventArgs()); });
         Add("Save a copy", () => OnSaveCopy(this, new RoutedEventArgs()));
         Add("Open in default app", () => OnOpenExternal(this, new RoutedEventArgs()));
+        AddCollectionItems(menu);
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("Delete", Delete);
         if (e.TryGetPosition(Under, out var point)) menu.ShowAt(Under, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
@@ -276,6 +279,35 @@ public sealed partial class ViewerPage : UserControl
         if (_stopped) return;
         if (deleted) _close(-1);
         else Focus(FocusState.Programmatic);
+    }
+
+    // Albums and favorites. Nothing here takes the photo out of the list that the viewer goes through.
+
+    private bool CanCollect => Space == Space.Personal;
+
+    private void OnMore(object? sender, object e)
+    {
+        MoreMenu.Items.Clear();
+        AddCollectionItems(MoreMenu);
+    }
+
+    private void AddCollectionItems(MenuFlyout menu)
+    {
+        if (!CanCollect) return;
+        void Add(string text, string id, Func<int, Asset[], Task> run)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            AutomationProperties.SetAutomationId(item, id);
+            item.Click += async (_, _) =>
+            {
+                if (!IsFree) return;
+                await run(_services.Collections.Account, [_asset]);
+                if (!_stopped) Focus(FocusState.Programmatic);
+            };
+            menu.Items.Add(item);
+        }
+        if (!_source.Query.IsFavorites) Add("Add to Favorites", "Viewer.Favorite", (account, photo) => _actions.SetFavoriteAsync(account, photo, favorite: true));
+        Add("Add to album...", "Viewer.AddToAlbum", _actions.AddToAlbumAsync);
     }
 
     private async void OnOpenExternal(object sender, RoutedEventArgs e)

@@ -250,7 +250,7 @@ public sealed partial class MainWindow : Window
             case "Settings": ShowPage(new SettingsPage(_services, this)); break;
             default:
                 ShowPage(new TilesPage(_services, Enum.Parse<TileKind>(tag), tile =>
-                    OpenFrom(tag, tile.Title, new PhotoQuery.Collection(tile.Collection!))));
+                    OpenFrom(tag, tile.Title, tile.Query)));
                 break;
         }
     }

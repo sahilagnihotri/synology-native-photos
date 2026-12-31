@@ -20,6 +20,10 @@
                 <Button Content="Save a copy" Click="OnSaveCopy" />
                 <Button Content="Open in default app" Click="OnOpenExternal" />
                 <Button Content="Delete" Click="OnDelete" AutomationProperties.AutomationId="Viewer.Delete" ToolTipService.ToolTip="Delete (Del)" />
+                <Button x:Name="MoreButton" x:FieldModifier="private" ToolTipService.ToolTip="Albums and favorites" AutomationProperties.Name="Albums and favorites" AutomationProperties.AutomationId="Viewer.More">
+                    <FontIcon Glyph="&#xE712;" FontSize="14" />
+                    <Button.Flyout><MenuFlyout x:Name="MoreMenu" x:FieldModifier="private" Placement="BottomEdgeAlignedRight" Opening="OnMore" /></Button.Flyout>
+                </Button>
                 <ToggleButton x:Name="InfoButton" x:FieldModifier="private" Content="Info" Click="OnInfo" AutomationProperties.AutomationId="Viewer.Info" ToolTipService.ToolTip="Details (I)" />
             </StackPanel>
         </Grid>
