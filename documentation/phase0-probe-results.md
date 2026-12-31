@@ -33,8 +33,8 @@ requests to a version within 1..2. Version-pin every request to a value inside t
 range the capability probe returns at runtime; do not hardcode blindly.
 
 TLS / cert: the DSM presents a valid Let's Encrypt cert (issuer C=US O=Let's Encrypt
-CN=YE2) with subject CN=`agnihotri.synology.me`, valid 2026-07-07 to 2026-10-05. It is
-NOT self-signed. Consequence: connecting by the DDNS name `agnihotri.synology.me`
+CN=YE2) with subject CN=`nas.example.com`, valid 2026-07-07 to 2026-10-05. It is
+NOT self-signed. Consequence: connecting by the DDNS name `nas.example.com`
 validates TLS cleanly with no pinning needed. Connecting by the raw Tailscale IP
 100.87.107.5 causes a hostname mismatch (cert CN is the DNS name). Cert-trust design:
 prefer the DNS name where the public cert validates; when using the Tailscale IP,

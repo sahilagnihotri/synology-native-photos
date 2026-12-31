@@ -18,7 +18,7 @@
 #
 # Signing gate: refuses to package unless the app is signed with DEVELOPMENT_TEAM
 # (default 5W67TF3579, Agnihotri AS), so a release can never go out signed with
-# the Hexagon work identity also installed on this machine, nor unsigned/ad-hoc.
+# another signing identity also installed on this machine, nor unsigned/ad-hoc.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 # The part after the plus is the UniFFI version it speaks. It must match the
 # uniffi version in Cargo.lock (0.29.x), so bump the two together.
 $BindgenTag = 'v0.10.0+v0.29.4'
+$BindgenCommit = 'e4f18be96ca812571fd85fc39555646158b06b9c' # of that tag: a tag can be moved
 
 Initialize-Cargo
 $tools = Join-Path $BuildDir 'tools'
@@ -31,7 +32,7 @@ $stamp = Join-Path $tools 'bindgen.tag'
 $have = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { '' }
 if (-not (Test-Path $bindgen) -or $have -ne $BindgenTag) {
     Write-Step "Building uniffi-bindgen-cs $BindgenTag (first run only)"
-    Invoke-Native cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag $BindgenTag --locked --force --root $tools
+    Invoke-Native cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $BindgenCommit --locked --force --root $tools
     Set-Content -Path $stamp -Value $BindgenTag -Encoding ascii
 }
 

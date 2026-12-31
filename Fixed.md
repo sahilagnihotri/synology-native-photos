@@ -539,7 +539,7 @@ With Sahil's go ahead, on one real photo (`IMG_7517.PNG`, 900,892 bytes,
   xcframework first, regenerates the Xcode project if missing); version derived
   from the latest git tag. `build/` is gitignored.
 - Signing pinned to the Agnihotri AS team (`5W67TF3579`) explicitly in the
-  script, NOT the Hexagon work identity that is also installed on this machine
+  script, NOT another signing identity that is also installed on this machine
   (it belongs to a different team, so it is never eligible once this team is
   pinned). After the build the script VERIFIES the app's `TeamIdentifier`
   matches and refuses to package an unsigned/ad-hoc or wrong-team build.
