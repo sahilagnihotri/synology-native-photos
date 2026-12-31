@@ -161,6 +161,57 @@ public class PhotoSourceTests
     });
 
     [Fact]
+    public void A_later_step_of_the_viewer_wins_over_one_that_still_loads() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        var page = new TaskCompletionSource<Asset[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchAssetsFor", _ => page.Task);
+        var next = _source.LoadAtAsync(10, () => true);
+        Assert.Equal(8, (await _source.LoadAtAsync(8, () => true))!.id); // back, to one that is here
+        page.SetResult([Make.Asset(10)]);
+        Assert.Null(await next);
+        Assert.NotNull(await _source.LoadAtAsync(10, () => true));
+    });
+
+    [Theory]
+    [InlineData(25), InlineData(20), InlineData(10), InlineData(3), InlineData(0)]
+    public void The_end_of_a_list_without_a_total_is_found_before_all_is_selected(int total) => UiThread.Run(async () =>
+    {
+        _total = total;
+        await _source.ShowAsync(Favorites);
+        Assert.True(await _source.LoadToEndAsync());
+        Assert.Equal(total, _source.Count);
+        var all = await _source.ResolveAsync([.. Enumerable.Range(0, _source.Count)], _source.Generation);
+        Assert.Equal(total, all!.Count);
+        var asked = _fake.Count("FetchAssetsFor");
+        Assert.True(await _source.LoadToEndAsync());
+        Assert.Equal(asked, _fake.Count("FetchAssetsFor"));
+    });
+
+    [Fact]
+    public void A_list_with_a_total_needs_no_pages_to_find_its_end() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.True(await _source.LoadToEndAsync());
+        Assert.Equal((25, 0), (_source.Count, _fake.Count("FetchAssets")));
+    });
+
+    [Fact]
+    public void The_end_is_not_found_when_a_page_fails_or_the_list_changes() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        _fake.On("FetchAssetsFor", _ => throw new CoreException.Network("down"));
+        Assert.False(await _source.LoadToEndAsync());
+        var page = new TaskCompletionSource<Asset[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchAssetsFor", _ => page.Task);
+        var end = _source.LoadToEndAsync(); // tries the failed page again
+        Assert.False(end.IsCompleted);
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        page.SetResult([Make.Asset(10)]);
+        Assert.False(await end);
+    });
+
+    [Fact]
     public void A_late_page_of_an_old_list_is_dropped() => UiThread.Run(async () =>
     {
         using var gate = new ManualResetEventSlim();

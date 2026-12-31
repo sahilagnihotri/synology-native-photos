@@ -74,6 +74,7 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     private readonly HashSet<int> _failed = [];
     private Dictionary<int, Asset> _stale = [];
     private int _generation;
+    private int _moves;
     /// <summary>Changes whenever a place may mean another photo: a new list or a reload.</summary>
     public int Generation => _generation;
 
@@ -166,13 +167,30 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
 
     /// <summary>
     /// The photo at a place, for a viewer that moves there. Null when it could not
-    /// be loaded, or when the list changed or the viewer closed while it loaded.
+    /// be loaded, or when the list changed, the viewer closed or it was asked to
+    /// go elsewhere while it loaded.
     /// </summary>
     public async Task<Asset?> LoadAtAsync(int index, Func<bool> isWanted)
     {
-        var generation = _generation;
+        var (generation, move) = (_generation, ++_moves);
         if (this[index] is null) await EnsureAsync(index, index);
-        return generation == _generation && isWanted() ? this[index] : null;
+        return generation == _generation && move == _moves && isWanted() ? this[index] : null;
+    }
+
+    /// <summary>
+    /// Finds the end of a list without a total, so that <see cref="Count"/> is
+    /// right, which "select all" needs. False when it could not be found or the
+    /// list changed meanwhile. Pages that failed before are tried again.
+    /// </summary>
+    public async Task<bool> LoadToEndAsync()
+    {
+        var generation = _generation;
+        while (Query.GrowsWhilePaging && Count > 0 && (Count - 1) / pageSize is var last && !_loaded.Contains(last))
+        {
+            await LoadPageAsync(last);
+            if (generation != _generation || _failed.Contains(last)) return false;
+        }
+        return IsReady;
     }
 
     private Task LoadPageAsync(int page)
