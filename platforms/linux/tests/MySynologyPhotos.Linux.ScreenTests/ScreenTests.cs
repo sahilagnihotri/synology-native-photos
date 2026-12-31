@@ -483,20 +483,42 @@ public class ViewerScreen
     public void Only_a_video_is_given_to_the_player()
     {
         var path = Path.GetTempFileName();
-        bool Is(byte[] start) { File.WriteAllBytes(path, [.. start, .. new byte[600]]); return VideoPlayer.IsVideo(path); }
-        Assert.True(Is([0, 0, 0, 20, .. "ftypqt  "u8]));
-        Assert.True(Is([0, 0, 0, 8, .. "wide"u8]));
-        Assert.True(Is([0x1A, 0x45, 0xDF, 0xA3]));
-        Assert.True(Is([.. "RIFF"u8, 1, 2, 3, 4, .. "AVI "u8]));
-        Assert.True(Is([0x47, .. new byte[187], 0x47, .. new byte[187], 0x47]));
-        Assert.True(Is([0, 0, 0, 0, 0x47, .. new byte[191], 0x47, .. new byte[191], 0x47]));
+        string? Reader(byte[] start) { File.WriteAllBytes(path, [.. start, .. new byte[600]]); return VideoPlayer.Reader(path); }
+        Assert.Equal("mp4", Reader([0, 0, 0, 20, .. "ftypqt  "u8]));
+        Assert.Equal("mp4", Reader([0, 0, 0, 8, .. "wide"u8]));
+        Assert.Equal("mkv", Reader([0x1A, 0x45, 0xDF, 0xA3]));
+        Assert.Equal("avi", Reader([.. "RIFF"u8, 1, 2, 3, 4, .. "AVI "u8]));
+        Assert.Equal("ts", Reader([0x47, .. new byte[187], 0x47, .. new byte[187], 0x47]));
+        Assert.Equal("ts", Reader([0, 0, 0, 0, 0x47, .. new byte[191], 0x47, .. new byte[191], 0x47]));
         foreach (var list in new[] { "#EXTM3U\nhttp://10.0.0.1/", "[playlist]\nFile1=http://10.0.0.1/", "<?xml version=\"1.0\"?><MPD>", "http://10.0.0.1/", "RIFF1234WAVE", "GGGGGG" })
-            Assert.False(Is(System.Text.Encoding.ASCII.GetBytes(list)), list);
+            Assert.Null(Reader(System.Text.Encoding.ASCII.GetBytes(list)));
         File.WriteAllText(path, "");
-        Assert.False(VideoPlayer.IsVideo(path));
+        Assert.Null(VideoPlayer.Reader(path));
         File.Delete(path);
-        Assert.False(VideoPlayer.IsVideo(path));
+        Assert.Null(VideoPlayer.Reader(path));
     }
+
+    /// <summary>A playlist that looks like an MP4 at first must not make VLC open what it names.</summary>
+    [Fact]
+    public Task A_playlist_in_disguise_opens_nothing_in_the_network() => Screen.Run(async s =>
+    {
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((System.Net.IPEndPoint)server.LocalEndpoint).Port}/";
+        // A list of a stream (DASH). The comment puts the mark of an MP4 where our own check looks.
+        var path = Path.Combine(s.Services.Paths.Cache, "list.mov");
+        await File.WriteAllTextAsync(path, $"""
+            <!--ftyp--><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT9S" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
+            <Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000" codecs="avc1.42c00d" width="64" height="48"><BaseURL>{address}a.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>
+            """);
+        Assert.Equal("mp4", VideoPlayer.Reader(path));
+        var (player, failed) = (new VideoPlayer(), false);
+        player.Failed += () => failed = true;
+        player.Play(path);
+        await s.Until(() => failed || server.Pending(), "the player gave up");
+        player.Stop();
+        Assert.False(server.Pending());
+    }, signIn: false);
 
     [Fact]
     public Task A_video_plays_pauses_and_seeks() => Screen.Run(async s =>

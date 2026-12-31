@@ -41,26 +41,26 @@ internal sealed unsafe class VideoPlayer : UserControl
     private bool _following;
 
     /// <summary>
-    /// VLC goes by the content and not by the name. A playlist called .mov would
-    /// make it open addresses in the network, so only containers of video pass.
+    /// The reader of VLC for this file, or null when it is no video. VLC goes by
+    /// the content and not by the name, so a playlist called .mov would make it
+    /// open addresses in the network. With the reader named it uses no other.
     /// </summary>
-    internal static bool IsVideo(string path)
+    internal static string? Reader(string path)
     {
         Span<byte> head = stackalloc byte[12];
-        try { using var file = File.OpenRead(path); if (file.ReadAtLeast(head, 12, throwOnEndOfStream: false) < 12) return false; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        try { using var file = File.OpenRead(path); if (file.ReadAtLeast(head, 12, throwOnEndOfStream: false) < 12) return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         var box = head[4..8];
-        return box.SequenceEqual("ftyp"u8) || box.SequenceEqual("moov"u8) || box.SequenceEqual("mdat"u8) || box.SequenceEqual("wide"u8)
-            || box.SequenceEqual("free"u8) || box.SequenceEqual("skip"u8) // MP4 and QuickTime
-            || head.StartsWith((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3]) // Matroska, WebM
-            || (head.StartsWith("RIFF"u8) && head[8..].SequenceEqual("AVI "u8))
-            || head.StartsWith((ReadOnlySpan<byte>)[0x30, 0x26, 0xB2, 0x75]) // Windows Media
-            || head.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0xBA]) || head.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0xB3]) // MPEG
-            || head.StartsWith("FLV\x1"u8) || head.StartsWith("OggS"u8)
+        if (box.SequenceEqual("ftyp"u8) || box.SequenceEqual("moov"u8) || box.SequenceEqual("mdat"u8)
+            || box.SequenceEqual("wide"u8) || box.SequenceEqual("free"u8) || box.SequenceEqual("skip"u8)) return "mp4"; // and QuickTime
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3])) return "mkv"; // and WebM
+        if (head.StartsWith("RIFF"u8) && head[8..].SequenceEqual("AVI "u8)) return "avi";
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x30, 0x26, 0xB2, 0x75])) return "asf"; // Windows Media
+        if (head.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0xBA])) return "ps"; // MPEG
 #if DEBUG
-            || head.StartsWith("YUV4MPEG2"u8) // the made up library
+        if (head.StartsWith("YUV4MPEG2"u8)) return "avformat"; // the made up library
 #endif
-            || IsTransportStream(path);
+        return IsTransportStream(path) ? "ts" : null;
     }
 
     /// <summary>MPEG-TS, also from AVCHD cameras: a mark in every packet.</summary>
@@ -106,8 +106,8 @@ internal sealed unsafe class VideoPlayer : UserControl
     public void Play(string path)
     {
         Stop();
-        if (!IsVideo(path)) { Failed?.Invoke(); return; }
-        try { _playing = new Playing(this, path); }
+        if (Reader(path) is not { } reader) { Failed?.Invoke(); return; }
+        try { _playing = new Playing(this, path, reader); }
         catch (Exception e) when (e is DllNotFoundException or VLCException or TypeInitializationException or TargetInvocationException) { Failed?.Invoke(); return; }
         _playing.Player.Volume = (int)_volume.Value;
         _playing.Player.Mute = _isMuted;
@@ -179,10 +179,10 @@ internal sealed unsafe class VideoPlayer : UserControl
         public MediaPlayer Player { get; }
         public bool IsAtEnd { get; set; }
 
-        public Playing(VideoPlayer owner, string path)
+        public Playing(VideoPlayer owner, string path, string reader)
         {
             _owner = owner;
-            _media = new Media(Library.Value, path, FromType.FromPath);
+            _media = new Media(Library.Value, path, FromType.FromPath, $":demux={reader}");
             Player = new MediaPlayer(_media);
             (_format, _cleanup, _lockPicture, _display) = (Format, Cleanup, LockPicture, Display);
             Player.SetVideoFormatCallbacks(_format, _cleanup);
