@@ -24,7 +24,9 @@
         </Grid>
         <ScrollViewer x:Name="Scroller" x:FieldModifier="private" Grid.Row="1" ZoomMode="Enabled" MinZoomFactor="1" MaxZoomFactor="8" IsTabStop="False"
                       HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" DoubleTapped="OnDoubleTapped">
-            <Image x:Name="Picture" x:FieldModifier="private" Stretch="Uniform" AutomationProperties.AutomationId="Viewer.Picture" />
+            <Grid x:Name="Stage" x:FieldModifier="private">
+                <Image x:Name="Picture" x:FieldModifier="private" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AutomationId="Viewer.Picture" />
+            </Grid>
         </ScrollViewer>
         <MediaPlayerElement x:Name="Player" x:FieldModifier="private" Grid.Row="1" AreTransportControlsEnabled="True" AutoPlay="True" AutomationProperties.AutomationId="Viewer.Player" />
         <Button x:Name="PreviousButton" x:FieldModifier="private" Grid.Row="1" HorizontalAlignment="Left" Margin="16" Click="OnPrevious" AutomationProperties.Name="Previous"><FontIcon Glyph="&#xE76B;" /></Button>

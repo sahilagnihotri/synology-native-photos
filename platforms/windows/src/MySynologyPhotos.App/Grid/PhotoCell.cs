@@ -35,14 +35,16 @@ internal sealed partial class PhotoCell : UserControl
             Background = Shade, CornerRadius = new CornerRadius(3), Padding = new Thickness(5, 1, 5, 2), Margin = new Thickness(6),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = _duration,
         };
-        _check.Foreground = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+        _check.Style = Look("AccentIconStyle");
         Content = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"],
+            Style = Look("PlaceholderStyle"),
             Child = new Microsoft.UI.Xaml.Controls.Grid { Children = { _image, _badge, _frame, _check } },
         };
     }
+
+    private static Style Look(string name) => (Style)Application.Current.Resources[name];
 
     public void Place(int index, int count, CellRect r)
     {
@@ -80,8 +82,8 @@ internal sealed partial class PhotoCell : UserControl
     {
         (_selected, _focused) = (selected, focused);
         _check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-        _frame.BorderBrush = selected ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-            : focused ? (Brush)Application.Current.Resources["FocusStrokeColorOuterBrush"] : null;
+        _frame.Visibility = selected || focused ? Visibility.Visible : Visibility.Collapsed;
+        _frame.Style = Look(selected ? "AccentFrameStyle" : "FocusFrameStyle");
         Describe();
     }
 

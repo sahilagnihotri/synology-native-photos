@@ -86,7 +86,7 @@ internal sealed partial class EditorPage : UserControl
         Microsoft.UI.Xaml.Controls.Grid.SetRow(area, 1);
         Content = new Microsoft.UI.Xaml.Controls.Grid
         {
-            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
+            Style = (Style)Application.Current.Resources["PageStyle"],
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() },
             Children = { _tools, area },
         };

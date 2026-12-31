@@ -129,7 +129,7 @@ public sealed partial class ViewerPage : UserControl
         finally { if (version == _version) Busy.IsActive = false; }
     }
 
-    private void FitPicture() => (Picture.Width, Picture.Height) = (Math.Max(0, Scroller.ActualWidth), Math.Max(0, Scroller.ActualHeight));
+    private void FitPicture() => (Stage.Width, Stage.Height) = (Math.Max(0, Scroller.ActualWidth), Math.Max(0, Scroller.ActualHeight));
 
     private void Tell(string message, InfoBarSeverity severity)
     {
@@ -157,7 +157,7 @@ public sealed partial class ViewerPage : UserControl
             {
                 Children =
                 {
-                    new TextBlock { Text = label, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
+                    new TextBlock { Text = label, Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] },
                     new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
                 },
             });
@@ -184,7 +184,7 @@ public sealed partial class ViewerPage : UserControl
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if (Scroller.ZoomFactor > 1.01) { Scroller.ChangeView(0, 0, 1); return; }
-        var p = e.GetPosition(Picture);
+        var p = e.GetPosition(Stage);
         Scroller.ChangeView(p.X * 3 - Scroller.ViewportWidth / 2, p.Y * 3 - Scroller.ViewportHeight / 2, 3);
     }
 

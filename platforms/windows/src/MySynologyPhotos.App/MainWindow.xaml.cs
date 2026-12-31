@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
         var scale = GetDpiForWindow(Win32Interop.GetWindowFromWindowId(AppWindow.Id)) / 96.0;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
         AppWindow.Resize(new SizeInt32((int)Math.Min(1280 * scale, area.Width), (int)Math.Min(820 * scale, area.Height)));
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+            (presenter.PreferredMinimumWidth, presenter.PreferredMinimumHeight) = ((int)Math.Min(800 * scale, area.Width), (int)Math.Min(560 * scale, area.Height));
         ApplyTheme();
 
         _source = new PhotoSource(services.Client);
@@ -99,7 +101,17 @@ public sealed partial class MainWindow : Window
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);
 
-    public void ApplyTheme() => Root.RequestedTheme = Enum.TryParse<ElementTheme>(_services.Settings.Theme, out var t) ? t : ElementTheme.Default;
+    public void ApplyTheme()
+    {
+        Root.RequestedTheme = Enum.TryParse<ElementTheme>(_services.Settings.Theme, out var t) ? t : ElementTheme.Default;
+        // Windows draws the minimize, maximize and close buttons.
+        AppWindow.TitleBar.PreferredTheme = Root.RequestedTheme switch
+        {
+            ElementTheme.Light => TitleBarTheme.Light,
+            ElementTheme.Dark => TitleBarTheme.Dark,
+            _ => TitleBarTheme.UseDefaultAppMode,
+        };
+    }
 
     // Sign in
 
@@ -186,7 +198,6 @@ public sealed partial class MainWindow : Window
         switch (tag)
         {
             case "Library": ShowPhotos("Library", new PhotoQuery.Library(Space.Personal)); break;
-            case "Favorites": ShowPhotos("Favorites", new PhotoQuery.Collection(new DiscoveryCollection.Favorites())); break;
             case "Map": ShowPage(new MapPage(_services, (title, assets) => OpenFrom("Map", title, new PhotoQuery.Fixed(Space.Personal, assets)))); break;
             case "Trash": ShowPage(new RecentlyDeletedPage(_services, this)); break;
             case "Settings": ShowPage(new SettingsPage(_services, this)); break;

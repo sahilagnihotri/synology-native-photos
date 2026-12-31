@@ -23,7 +23,7 @@ internal sealed partial class MapPage : UserControl
 {
     private const double MaxScale = 256 * 16384;
     private readonly CanvasControl _canvas = new();
-    private readonly TextBlock _status = new() { Text = "Loading...", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+    private readonly TextBlock _status = new() { Text = "Loading...", Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] };
     private readonly Action<string, IReadOnlyList<Asset>> _open;
     private static World? _world;
     private CanvasGeometry? _land, _lakes, _borders;

@@ -44,7 +44,9 @@ public sealed partial class SignInPage : UserControl
             : _model.Message ?? "";
         if (!asking || _model.Certificate is not { } certificate) return;
         CertificateText.Text = $"Do you trust the certificate of {_model.Host.Trim()}?";
-        Fingerprint.Text = string.Join(":", certificate.sha256Hex.Replace(":", "").ToUpperInvariant().Chunk(2).Select(c => new string(c)));
+        // 16 bytes on a line, so that no byte is split over two.
+        Fingerprint.Text = string.Join("\n", certificate.sha256Hex.Replace(":", "").ToUpperInvariant().Chunk(32)
+            .Select(line => string.Join(":", line.Chunk(2).Select(c => new string(c)))));
         Subject.Text = $"Issued to: {certificate.subject}";
     }
 

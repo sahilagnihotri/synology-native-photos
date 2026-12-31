@@ -13,11 +13,10 @@
             <AutoSuggestBox x:Name="SearchBox" x:FieldModifier="private" Width="360" PlaceholderText="Search photos" QueryIcon="Find"
                             QuerySubmitted="OnSearch" AutomationProperties.AutomationId="Search" />
         </TitleBar>
-        <NavigationView x:Name="Nav" x:FieldModifier="private" Grid.Row="1" IsBackButtonVisible="Collapsed" OpenPaneLength="220"
+        <NavigationView x:Name="Nav" x:FieldModifier="private" Grid.Row="1" IsBackButtonVisible="Collapsed" OpenPaneLength="220" CompactModeThresholdWidth="0"
                         SelectionChanged="OnNavigate" ItemInvoked="OnInvoked" IsSettingsVisible="True">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Library" Tag="Library" AutomationProperties.AutomationId="Nav.Library"><NavigationViewItem.Icon><FontIcon Glyph="&#xE91B;" /></NavigationViewItem.Icon></NavigationViewItem>
-                <NavigationViewItem Content="Favorites" Tag="Favorites" AutomationProperties.AutomationId="Nav.Favorites"><NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="Map" Tag="Map" AutomationProperties.AutomationId="Nav.Map"><NavigationViewItem.Icon><FontIcon Glyph="&#xE909;" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItemHeader Content="Collections" />
                 <NavigationViewItem Content="Albums" Tag="Albums" AutomationProperties.AutomationId="Nav.Albums"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7AA;" /></NavigationViewItem.Icon></NavigationViewItem>

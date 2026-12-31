@@ -59,13 +59,13 @@ internal sealed partial class TilesPage : UserControl
         var picture = new Image { Stretch = Stretch.UniformToFill };
         var icon = new FontIcon
         {
-            FontSize = 36, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+            FontSize = 36, Style = (Style)Application.Current.Resources["PlaceholderIconStyle"],
             Glyph = kind switch { TileKind.People => "\uE77B", TileKind.Places => "\uE81D", TileKind.Tags => "\uE8EC", _ => "\uE7AA" },
         };
         var cover = new Border
         {
             Width = 160, Height = 160, CornerRadius = new CornerRadius(kind == TileKind.People ? 80 : 8),
-            Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"],
+            Style = (Style)Application.Current.Resources["PlaceholderStyle"],
             Child = new Microsoft.UI.Xaml.Controls.Grid { Children = { icon, picture } },
         };
         var align = kind == TileKind.People ? TextAlignment.Center : TextAlignment.Left;
@@ -79,7 +79,7 @@ internal sealed partial class TilesPage : UserControl
                 new TextBlock
                 {
                     Text = tile.Caption + (tile.IsSmart ? ", smart" : "") + (tile.IsShared ? ", shared" : ""), TextAlignment = align,
-                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"],
                 },
             },
         };

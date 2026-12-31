@@ -134,8 +134,8 @@ try {
         [void](Wait-For "photos of $($page[1])" { (Find-Id Title).Current.Name -like "$($page[1])*" -and @(Find-Photos).Count -gt 0 }); $script:checks++
     }
     Invoke-Control Nav.Subjects; Assert-Text 'Beach*'
-    Invoke-Control Nav.Favorites
-    [void](Wait-For 'favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 }); $script:checks++
+    # The NAS ignores its favorites filter, so a Favorites page would show every photo.
+    if (@(Find-All $element::AutomationIdProperty 'Nav.Favorites').Count) { throw 'Favorites is back, but the NAS cannot list favorites.' }; $script:checks++
     Invoke-Control Nav.Map; Assert-Text '*photos with a location'
 
     Write-Step 'Settings and sign out'

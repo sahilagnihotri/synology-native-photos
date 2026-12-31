@@ -13,7 +13,7 @@ internal sealed partial class SettingsPage : UserControl
         var settings = services.Settings;
         TextBlock Head(string text) => new() { Text = text, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 16, 0, 0) };
         TextBlock Note(string text) => new()
-        { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+        { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Style = (Style)Application.Current.Resources["SecondaryTextStyle"] };
 
         var signOut = new Button { Content = "Sign out" };
         AutomationProperties.SetAutomationId(signOut, "SignOut");
@@ -32,6 +32,7 @@ internal sealed partial class SettingsPage : UserControl
         {
             Header = "Space for downloaded originals (MB)", Width = 260, Minimum = 100, Maximum = 200_000, SmallChange = 100,
             Value = settings.OriginalsLimitMegabytes, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
         limit.ValueChanged += (_, e) =>
         {

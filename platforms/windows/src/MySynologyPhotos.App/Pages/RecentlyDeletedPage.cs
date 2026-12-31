@@ -12,7 +12,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private readonly Services _services;
     private readonly MainWindow _window;
     private readonly GridView _items = new() { SelectionMode = ListViewSelectionMode.Extended, Padding = new Thickness(12, 0, 12, 12) };
-    private readonly TextBlock _status = new() { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+    private readonly TextBlock _status = new() { Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] };
     private readonly ProgressBar _busy = new() { IsIndeterminate = true };
     private readonly InfoBar _problem = new() { Severity = InfoBarSeverity.Error, IsClosable = false, Margin = new Thickness(16, 0, 16, 8) };
     private readonly Button _restore = new() { Content = "Restore" }, _delete = new() { Content = "Delete permanently" };
@@ -96,12 +96,12 @@ internal sealed partial class RecentlyDeletedPage : UserControl
             Tag = item, Width = 160, Margin = new Thickness(6), Spacing = 2,
             Children =
             {
-                new Border { Width = 160, Height = 160, CornerRadius = new CornerRadius(4), Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"], Child = picture },
+                new Border { Width = 160, Height = 160, CornerRadius = new CornerRadius(4), Style = (Style)Application.Current.Resources["PlaceholderStyle"], Child = picture },
                 new TextBlock { Text = item.filename, TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock
                 {
                     Text = $"{AssetInfo.Date(item.deletedAt).Split(',')[0]}, {AssetInfo.FileSize(item.fileSize) ?? "0 bytes"}",
-                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"],
                 },
             },
         };

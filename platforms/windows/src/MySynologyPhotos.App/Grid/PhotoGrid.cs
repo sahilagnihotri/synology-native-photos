@@ -20,7 +20,7 @@ public sealed partial class PhotoGrid : UserControl
 {
     private readonly Canvas _canvas = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly ScrollView _scroll;
-    private readonly AnnotatedScrollBar _years = new() { HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly AnnotatedScrollBar _years = new() { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Border _marquee;
     private readonly Dictionary<int, PhotoCell> _cells = [];
     private readonly Stack<PhotoCell> _spare = [];
@@ -47,7 +47,7 @@ public sealed partial class PhotoGrid : UserControl
         _marquee = new Border
         {
             BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
-            BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
+            Style = (Style)Application.Current.Resources["AccentFrameStyle"],
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(50, 90, 140, 220)),
         };
         Canvas.SetZIndex(_marquee, 10);
@@ -131,7 +131,7 @@ public sealed partial class PhotoGrid : UserControl
         var offset = anchor >= 0 ? _layout.RectOf(anchor).Y - top : 0;
 
         var old = _layout;
-        _layout = new GridLayout(_source.Days, _source.Count, _scroll.ViewportWidth - 28, _cellSize);
+        _layout = new GridLayout(_source.Days, _source.Count, _scroll.ViewportWidth - 40, _cellSize);
         _canvas.Height = Math.Max(_layout.Height, _scroll.ViewportHeight);
         _canvas.Width = _scroll.ViewportWidth;
         foreach (var cell in _cells.Values) Recycle(cell);
