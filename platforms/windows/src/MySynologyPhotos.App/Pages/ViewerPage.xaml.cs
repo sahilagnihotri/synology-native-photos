@@ -173,7 +173,7 @@ public sealed partial class ViewerPage : UserControl
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
-        e.Handled = true;
+        e.Handled = IsFree || e.Key != VirtualKey.Tab; // Tab has to move on in the open editor
         if (!IsFree) return;
         switch (e.Key)
         {

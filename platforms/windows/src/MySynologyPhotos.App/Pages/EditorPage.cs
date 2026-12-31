@@ -91,10 +91,10 @@ internal sealed partial class EditorPage : UserControl
             Style = (Style)Application.Current.Resources["PageStyle"],
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() },
             Children = { _tools, area },
+            TabFocusNavigation = KeyboardNavigationMode.Cycle, // Tab goes round in this page
         };
         _area = area;
-        // Arrow keys and Escape must not reach the viewer behind. Tab goes round in this page.
-        TabFocusNavigation = KeyboardNavigationMode.Cycle;
+        // Arrow keys and Escape must not reach the viewer behind.
         KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) Cancel(); e.Handled = e.Key != VirtualKey.Tab; };
         Loaded += (_, _) => Focus(FocusState.Programmatic);
     }

@@ -79,6 +79,9 @@ public sealed partial class MainWindow : Window
         _timer.Tick += (_, _) => AutoSync(SyncModel.AutomaticInterval);
         _searchTimer.Tick += (_, _) => { if (Overlay.Visibility == Visibility.Collapsed && !_actions.IsBusy) Search(SearchBox.Text); };
         Root.KeyDown += OnShortcut;
+        // A press that nobody handled reaches the scroll viewer that WinUI puts around every window. That one
+        // takes the focus, and then the arrow keys, Delete and Escape do nothing in the grid and the viewer.
+        Root.PointerPressed += (_, e) => e.Handled = true;
         _toastTimer.Tick += (_, _) => { Toast.IsOpen = false; _toastTimer.Stop(); };
         Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) AutoSync(SyncModel.MinimumInterval); };
         ShowStage();
