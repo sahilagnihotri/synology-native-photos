@@ -17,6 +17,17 @@ Completed work with commit hashes. Newest at top.
   box, so the two-factor step failed (`2ce7f00`). `photoscore.dll` carried the
   Windows user name in its source paths (`9676e4e`); the build now refuses that.
 
+- Review of the Windows app, 12 findings fixed (`085a03f`). The serious ones
+  could delete another photo than the one meant: a click on an old picture while
+  the list loaded again, the grid's Delete button behind the open viewer, and
+  moving on in the viewer while a delete was being checked. Selections now carry
+  the ids the user saw, and what is covered takes no input. Also: an edit is
+  never dropped without a question, copies for other programs are read only, and
+  the uninstaller refuses while the app runs. 9 new tests, each core and UI
+  check seen failing with its fix taken out. Not covered: WIN-12.
+- `installer.ps1` and `build-app.ps1` failed when started from PowerShell 7.
+  Both PowerShell versions work now.
+
 ## Session 2026-11-29: REV-F2, VC-3 and VC-1
 
 Gates on `159be4d`: `scripts/ci/ci.sh core` exit 0 (Rust 492 passed, 0

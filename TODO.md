@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (Windows app 1.0.0 with a signed installer; C# 103/0/0 in Debug and Release, UI test 33 checks, installer test pass on Windows. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (Windows app 1.0.0 with a signed installer; C# 112/0/0 in Debug and Release, UI test 45 checks, installer test pass on Windows. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -28,6 +28,14 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   the libraries in it (Win2D, CommunityToolkit, .NET, the Rust crates).
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
+
+- [ ] WIN-11: look at every page of the Windows app on a screen that is on. The
+  screen of the build PC was off, and Windows draws nothing then. The UI test
+  works through UI Automation and cannot see layout mistakes.
+- [ ] WIN-12 (low): fixes from the review of `085a03f` that no test covers,
+  checked by reading only: closing the viewer while the next page loads, a
+  second dialog, the picture key of a reused recycle bin path, people and place
+  names after sign out, and the message when a sign out ends an open edit.
 
 ## 2026-11-29: after REV-F2, VC-1 and VC-3
 

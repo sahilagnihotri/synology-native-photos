@@ -32,7 +32,10 @@ $version = (Get-Item "$app\MySynologyPhotos.exe").VersionInfo.FileVersion
 $version = ([version]$version).ToString(3)
 Write-Step "Building the installer $version"
 # Inno Setup signs the setup program and the uninstaller through sign.ps1 too. $q is a quote, $f the file.
-$sign = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$q$PSScriptRoot\sign.ps1`$q `$f"
+# The PowerShell that runs this script, because Windows PowerShell started below PowerShell 7
+# gets the module path of 7 and then has no certificate commands.
+$shell = (Get-Process -Id $PID).Path
+$sign = "`$q$shell`$q -NoProfile -ExecutionPolicy Bypass -File `$q$PSScriptRoot\sign.ps1`$q `$f"
 Invoke-Native $iscc /Q "/DAppVersion=$version" "/DAppFolder=$app" "/O$BuildDir" "/Ssign=$sign" (Join-Path $WindowsDir 'installer\setup.iss')
 $setup = Join-Path $BuildDir "MySynologyPhotos-Setup-$version.exe"
 if (-not (Test-Path $setup)) { throw 'Inno Setup made no installer.' }

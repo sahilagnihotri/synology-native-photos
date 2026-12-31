@@ -34,7 +34,9 @@ with this one key and nothing else. In PowerShell as administrator, with the
 - Index, thumbnails and opened originals: `%LOCALAPPDATA%\MySynologyPhotos`
 
 Signing out removes the session and the copies. The uninstaller asks whether to
-remove all of it. The photos on the NAS are not touched.
+remove all of it, and it wants the app closed first. The photos on the NAS are
+not touched. "Open in default app" hands out a read only copy, because the copy
+is removed at the next start.
 
 ## Build
 
