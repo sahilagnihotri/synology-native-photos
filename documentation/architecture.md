@@ -12,8 +12,12 @@ that is not UI; each app is a thin native shell over it.
                                     |  FFI boundary (UniFFI)
               +---------------------+---------------------+
               |                                           |
-   platforms/macos (Swift)                     platforms/windows (C#)
-   SwiftUI + AppKit app                        UI technology not chosen yet
+   platforms/macos (Swift)              MySynologyPhotos.Interop and .Core (C#)
+   SwiftUI + AppKit app                 in platforms/windows, shared by both
+                                                          |
+                                        +-----------------+-----------------+
+                                        |                                   |
+                             platforms/windows (WinUI 3)        platforms/linux (Avalonia)
 ```
 
 ## The core (`core/`)
@@ -44,6 +48,7 @@ components, so one pass emits two sets of bindings.
 - Windows: `scripts/windows/build-core.ps1` writes C# into
   `platforms/windows/src/MySynologyPhotos.Interop/Generated/` (tracked) and builds
   `photoscore.dll` into `build/windows/core` (gitignored).
+- Linux: the same C# files. `scripts/linux/build.sh` builds `libphotoscore.so`.
 
 Anything a platform needs that is not UI belongs behind this boundary, so a
 second platform is a new shell, not a rewrite.
@@ -52,6 +57,7 @@ second platform is a new shell, not a rewrite.
 
 - [macOS](platforms/macos.md): the shipped app.
 - [Windows](platforms/windows.md): WinUI 3 in C#.
+- [Linux](platforms/linux.md): Avalonia in C#. Uses the logic of the Windows app.
 
 ## Repo layout
 
@@ -60,10 +66,12 @@ core/                 shared Rust core
 platforms/macos/      macOS app (Xcode project generated from project.yml)
   Generated/          UniFFI Swift bindings and modulemap (tracked)
 platforms/windows/    the Windows app: src, tests, installer
+platforms/linux/      the Linux app: src, tests, package
 build/                all build outputs (gitignored)
 scripts/shared/       platform neutral scripts (core tests, helpers)
 scripts/macos/        macOS build, packaging and test scripts
 scripts/windows/      Windows setup, build, signing, installer and tests
-scripts/test.sh       test dispatcher: core | macos | windows | all
+scripts/linux/        Linux build, package and tests, and the container for them
+scripts/test.sh       test dispatcher: core | macos | windows | linux | all
 documentation/        this page, platform pages, plans, reviews, research
 ```

@@ -39,8 +39,9 @@ A native macOS app (Apple Photos-like: browse, view, edit, delete, albums, searc
 - `core/`: shared Rust core (Cargo workspace manifest at the repo root), exposed through UniFFI.
 - `platforms/macos/`: the macOS app. Edit `project.yml`, then `xcodegen generate` (outside the sandbox) and commit both. Generated Swift bindings live in `platforms/macos/Generated/` and are tracked.
 - `platforms/windows/`: the Windows app (WinUI 3, C#). See `documentation/platforms/windows.md`. The C# bindings in `src/MySynologyPhotos.Interop/Generated/` are tracked.
+- `platforms/linux/`: the Linux app (Avalonia, C#), which shares `MySynologyPhotos.Core` and `.Interop` with Windows: a change there must build and pass on both. See `documentation/platforms/linux.md`.
 - `build/`: every build output (xcframework, GitVersion.swift, dmg), gitignored.
-- `scripts/shared`, `scripts/macos`, `scripts/windows`; `scripts/test.sh core|macos|windows|all`; `scripts/ci/ci.sh` is the local CI gate.
+- `scripts/shared`, `scripts/macos`, `scripts/windows`, `scripts/linux`; `scripts/test.sh core|macos|windows|linux|all`; `scripts/ci/ci.sh` is the local CI gate.
 - `documentation/architecture.md` has the one page overview.
 
 ## Deferred / TODO (not in current scope)

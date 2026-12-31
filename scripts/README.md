@@ -29,7 +29,8 @@ What macOS setup covers (idempotent, safe to re-run):
 scripts/test.sh                        # everything that applies on this host
 scripts/test.sh core                   # Rust core tests only (any platform)
 scripts/test.sh macos                  # macOS app unit tests only
-scripts/test.sh windows                # Windows app tests (no app yet, a no-op)
+scripts/test.sh windows                # Windows app tests
+scripts/test.sh linux                  # Linux app tests, in a container unless on Linux
 scripts/test.sh app                    # old name for macos, kept as an alias
 scripts/test.sh --include-integration  # also run real NAS tests (needs SYNO_* env vars)
 ```
@@ -62,9 +63,10 @@ scripts/
   macos/ffi-smoke.sh         Swift to Rust FFI smoke test against the built xcframework
   macos/xcodegen/            Xcode build phase helpers (xcframework self heal, GitVersion)
   macos/package/             dmg installer packaging
-  windows/setup.ps1          Windows core toolchain setup (UI deferred)
+  windows/setup.ps1          Windows toolchain setup, see documentation/platforms/windows.md for the rest
+  linux/docker.sh            runs a command in the Linux container; the others: documentation/platforms/linux.md
   windows/check-core.sh      Windows cross check of the core from a Mac (cargo-xwin)
   ci/ci.sh, ci/ci.ps1        local CI gate (macOS and Linux, Windows)
   tests/                     tests for the scripts themselves
-  test.sh                    top level dispatcher: core | macos | windows | all
+  test.sh                    top level dispatcher: core | macos | windows | linux | all
 ```
