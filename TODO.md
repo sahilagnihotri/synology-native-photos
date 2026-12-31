@@ -39,6 +39,16 @@ Developer guide: `documentation/developer/`. Open:
 - [ ] ALB-4 (low): shared and smart albums cannot be changed in the apps, on
   purpose: a shared one would show the photos to other people. Drag to an album
   is missing.
+- [ ] ALB-5 (low): after a click opened an album nothing has the keyboard on
+  Linux, so Ctrl+A works only after a click in the grid. The grid cannot simply
+  take it, because the same code runs while somebody types in the search box.
+- [ ] ALB-6 (low): the check of the recycle bin before a delete, and loading many
+  selected photos before the album dialog, show no progress on Windows. Linux
+  does. Not tested on Windows: a list that got photos while some are selected.
+- [ ] TEST-1 (low): the real window test on Linux does not cover albums and
+  favorites, only the headless screen tests do. The UI test on Windows stops now
+  and then at a menu when the PC is busy; Windows closes menus when the focus
+  moves.
 - [ ] CORE-3 (low): a download over plain http without a length that is cut off
   looks complete. Over TLS, which the apps always use, it is an error.
 - [ ] MAC-1: on the Mac nothing calls `forgetPin`, so after the certificate of

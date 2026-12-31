@@ -568,6 +568,18 @@ Type any address (`demo-nas` will do), name and password. The code is 123456.
 | `demo away` | A remembered session, and a NAS that does not answer the first time |
 | `demo full-bin` | 3,000 items in Recently Deleted |
 
+It can also be slow or away. While one of these files is in its cache folder:
+
+| File | What happens |
+|---|---|
+| `hold-pages` | Later pages of a list do not come |
+| `fail-pages` | Later pages of a list fail |
+| `hold-changes` | Changes to albums and favorites wait |
+| `new-photo` | The next sync finds one photo more |
+
+`test-ui.ps1` makes these files. The tests of the Linux screens use `SlowCore`
+instead.
+
 ## 7. Where do I change X
 
 Files in Core and the shared files count for both systems.
@@ -629,7 +641,14 @@ Measured while building the screens. They cost time once.
   handles Shift+F10 itself.
 - **Both, dialogs from a menu:** focus the control the menu was about first.
   Otherwise the dialog gives the keyboard back to a menu item that is gone.
-- **Windows, menus in tests:** UI Automation opens a context menu with
+- **Both, a list that loads again:** its cells get other places. A test, and
+  also a click handler, must look the photo up again and not keep the cell.
+- **Linux, Enter in a list:** the list selects the item first and passes the key
+  on. The dialog accepts only what was chosen before the key, or the photos would
+  go into an album the user never picked.
+- **Windows, menus in tests:** they close when another program takes the focus.
+  Run `test-ui.ps1` with nothing else heavy going on.
+- **Windows, opening a menu:** UI Automation opens a context menu with
   `IUIAutomationElement3.ShowContextMenu`, without mouse or keyboard. .NET has no
   method for it, so `test-ui.ps1` calls the COM function itself.
 - **Linux, breaking code on purpose in the container:** `docker.sh` copies files
