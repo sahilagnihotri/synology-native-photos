@@ -337,15 +337,16 @@ public class OtherScreens
         var list = await s.Find<ListBox>("Trash.Items");
         await s.Until(() => s.Every<ListBoxItem>().Count(i => i.DataContext is RecycleItem) > 5, "items");
         Assert.True(s.Every<ListBoxItem>().Count() < 100, "only the ones near the window exist");
-        ListBoxItem Item(int i) => (ListBoxItem)list.ContainerFromIndex(i)!;
+        // After the list loaded again, an item has no view until the next layout.
+        Task<ListBoxItem> Item(int i) => Screen.Until(() => list.ContainerFromIndex(i) is ListBoxItem { IsEffectivelyVisible: true } item && item.DataContext == list.Items[i] ? item : null, () => $"item {i}");
         await s.Enabled("Trash.Delete", false);
-        s.Click(Item(0));
-        s.Click(Item(1), RawInputModifiers.Control);
+        s.Click(await Item(0));
+        s.Click(await Item(1), RawInputModifiers.Control);
         await s.Text("2 of 3,000 selected");
         s.Shot("trash");
         await s.Click("Trash.Restore");
         await s.Text("2,998 items in your Synology recycle bin");
-        s.Click(Item(0));
+        s.Click(await Item(0));
         await s.Click("Trash.Delete");
         await s.Find("Dialog");
         Assert.Same(await s.Find("Dialog.Close"), s.Focused);
@@ -355,12 +356,12 @@ public class OtherScreens
         await s.Click("Trash.Delete");
         await s.Click("Dialog.Action");
         await s.Text("2,997 items in your Synology recycle bin");
-        s.Click(Item(0));
+        s.Click(await Item(0));
         s.Press(Key.End);
         await s.Until(() => list.SelectedIndex == 2_996 && list.ContainerFromIndex(2_996) is { } last && s.Window.Bounds.Contains(s.Middle(last)), "the last one");
         s.Press(Key.Up);
         Assert.True(list.SelectedIndex is > 2_980 and < 2_996, $"{list.SelectedIndex}");
-        s.Click(Item(list.SelectedIndex), button: MouseButton.Right);
+        s.Click(await Item(list.SelectedIndex), button: MouseButton.Right);
         await s.Menu("Restore");
         await s.Text("2,996 items in your Synology recycle bin");
     }, fullBin: true);
