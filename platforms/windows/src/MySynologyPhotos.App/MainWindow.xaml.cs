@@ -30,6 +30,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Opens the view again that a search covers.</summary>
     private Action _behindSearch = () => { };
     private bool _searching;
+    /// <summary>Deleted from a map marker or from search results on top of one. A marker opened again must not show them.</summary>
+    private readonly HashSet<(Space, long)> _gone = [];
 
     public MainWindow(Services services)
     {
@@ -62,9 +64,15 @@ public sealed partial class MainWindow : Window
                 if (IsIdle) Reload(); else _reloadWaiting = true;
             };
         services.Trash.Restored += () => _ = services.Sync.SyncAsync();
-        _actions.LibraryChanged += deleted =>
+        _actions.Undone += () =>
         {
-            if (_source.Query is PhotoQuery.Fixed list && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
+            _gone.Clear();
+            if (_current == "Trash") _ = services.Trash.LoadAsync();
+        };
+        _actions.LibraryChanged += (space, deleted) =>
+        {
+            _gone.UnionWith(deleted.Select(id => (space, id)));
+            if (_source.Query is PhotoQuery.Fixed list && list.Space == space && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
             else Reload();
         };
         AppWindow.Closing += OnClosing;
@@ -164,7 +172,8 @@ public sealed partial class MainWindow : Window
         var lost = Viewer?.Editor is { IsChanged: true } editor ? editor : null;
         CloseViewer();
         _services.Trash.Forget();
-        _services.Delete.ForgetUndo();
+        _services.Delete.Forget();
+        _gone.Clear();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
         Toast.IsOpen = false;
@@ -251,6 +260,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowPhotos(string title, PhotoQuery query, Action? back = null)
     {
+        if (query is PhotoQuery.Fixed list) query = list.Without(_gone.Where(g => g.Item1 == list.Space).Select(g => g.Item2).ToHashSet());
         ShowPage(_library);
         _library.Show(title, query, back);
     }
@@ -277,7 +287,13 @@ public sealed partial class MainWindow : Window
         _searchTimer.Stop();
         if (_services.SignIn.Stage != SignInStage.SignedIn) return;
         text = text.Trim();
-        if (text.Length == 0) { if (_searching) _behindSearch(); return; }
+        if (text.Length == 0)
+        {
+            _library.RestoresFilter = true;
+            if (_searching) _behindSearch();
+            _library.RestoresFilter = false;
+            return;
+        }
         if (_searching && _source.Query is PhotoQuery.Search { Keyword: var shown } && shown == text) return;
         _searching = true;
         _current = "";
@@ -311,8 +327,9 @@ public sealed partial class MainWindow : Window
 
     private async void OpenViewer(int index)
     {
+        var generation = _source.Generation;
         if (_source[index] is null) await _source.EnsureAsync(index, index);
-        if (_source[index] is null || Overlay.Visibility == Visibility.Visible || _actions.IsBusy) return;
+        if (generation != _source.Generation || _source[index] is null || Overlay.Visibility == Visibility.Visible || _actions.IsBusy) return;
         ShowOverlay(new ViewerPage(_services, _source, _actions, index, last =>
         {
             CloseViewer();

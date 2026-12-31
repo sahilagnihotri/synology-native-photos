@@ -383,6 +383,10 @@ public class SmallRulesTests
         s.Toggle(4); s.Toggle(9);
         Assert.Equal([3, 5, 9], s.Items.Order());
         Assert.Equal(9, s.Focus);
+        s.MoveTo(12);
+        Assert.Equal([3, 5, 9], s.Items.Order()); // Ctrl and an arrow keeps them
+        s.Toggle(s.Focus);
+        Assert.Equal([3, 5, 9, 12], s.Items.Order());
         s.Reset();
         Assert.Equal((0, -1), (s.Count, s.Focus));
     }

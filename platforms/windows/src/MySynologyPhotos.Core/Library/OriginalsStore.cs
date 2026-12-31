@@ -60,6 +60,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
     /// <summary>
     /// Copies for a drag to another program, in one folder and with their real
     /// names. Never the files of the cache: the other program may move them.
+    /// Read only for the same reason as <see cref="CopyToOpenAsync"/>.
     /// </summary>
     public async Task<IReadOnlyList<string>> CopyToDragAsync(Space space, IReadOnlyList<Asset> assets)
     {
@@ -74,6 +75,7 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
                 var source = await GetAsync(space, asset).ConfigureAwait(false);
                 copies.Add(await Task.Run(() => CopyAsNew(source, folder, CopyName(asset))).ConfigureAwait(false));
                 lock (_running) if (account != _account) throw new OperationCanceledException("Signed out.");
+                File.SetAttributes(copies[^1], FileAttributes.ReadOnly);
             }
             return copies;
         }
@@ -91,6 +93,9 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
             return target;
         }
     }
+
+    /// <summary>True when none of them needs a download any more.</summary>
+    public bool AreHere(Space space, IEnumerable<Asset> assets) => assets.All(a => File.Exists(Path.Combine(_folder, LocalName(space, a))));
 
     /// <summary>What the downloaded originals take on this PC.</summary>
     public (long Bytes, int Files) Usage()

@@ -80,6 +80,13 @@ try {
     Assert-Text '2 of 20,000 items selected'
     Invoke-Control Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
     Assert-Text '19,998 items'
+    Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'
+    Invoke-Control (Wait-For 'the Undo button' { @(Find-All $element::NameProperty 'Undo') | Where-Object { Get-Pattern $_ ([System.Windows.Automation.InvokePattern]::Pattern) } | Select-Object -First 1 }) # with the recycle bin open, which must follow
+    Assert-Text 'No recently deleted photos'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'
+    Select-Photo 0; Select-Photo 2
+    Invoke-Control Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Assert-Text '19,998 items'
 
     Write-Step 'Recently Deleted: restore, delete permanently'
     Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'
@@ -145,6 +152,15 @@ try {
     Invoke-Control Filter; Assert-Text '*Cameras: Demo Camera*'
     (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('')
     Assert-Text 'Album 1' # the page from before the search
+    Invoke-Control Nav.Library; Invoke-Control Filter
+    $kind = Find-Id Filter.Kind
+    (Get-Pattern $kind ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    $videos = Wait-For 'the type Videos' { @(Find-All $element::NameProperty 'Videos') | Where-Object { Get-Pattern $_ ([System.Windows.Automation.SelectionItemPattern]::Pattern) } | Select-Object -First 1 }
+    (Get-Pattern $videos ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Assert-Text 'Library, filtered: Videos'
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990'); Assert-Text '3 items'
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('')
+    Assert-Text 'Library, filtered: Videos' # with its filter
     foreach ($page in @('Albums', 'Album 1'), @('People', 'Person 1'), @('Places', 'Oslo'), @('Tags', 'family')) {
         Invoke-Control "Nav.$($page[0])"
         $tile = Wait-For "tile $($page[1])" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$($page[1])*" } | Select-Object -First 1 }

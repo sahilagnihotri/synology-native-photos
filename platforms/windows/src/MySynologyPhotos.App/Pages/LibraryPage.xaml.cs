@@ -18,6 +18,11 @@ public sealed partial class LibraryPage : UserControl
     /// <summary>What the page was opened with. The filter narrows it down.</summary>
     private PhotoQuery _query = new PhotoQuery.Library(Space.Personal);
 
+    /// <summary>The filter of the library that a search covers, as (what it narrowed, what to set).</summary>
+    private (PhotoQuery Query, Action Set)? _covered;
+    /// <summary>On while an emptied search box brings the view from before back, with its filter.</summary>
+    public bool RestoresFilter { get; set; }
+
     public event Action<int>? Opened;
     public Selection Selection => Photos.Selection;
 
@@ -33,14 +38,14 @@ public sealed partial class LibraryPage : UserControl
 
         Photos.Opened += i => Opened?.Invoke(i);
         Photos.DeleteRequested += Delete;
-        Photos.DragRequested = async data => await SelectedAsync() is { Count: > 0 } assets && _actions.Offer(data, _source.Query.Home, assets);
+        Photos.DragRequested = async data => _actions.CanDrag(Selection.Count) && await SelectedAsync() is { Count: > 0 } assets && _actions.Offer(data, _source.Query.Home, assets);
         Photos.MenuRequested += (element, point, onPhotos) =>
         {
             var menu = new MenuFlyout();
             void Add(string text, Action run) { var item = new MenuFlyoutItem { Text = text }; item.Click += (_, _) => run(); menu.Items.Add(item); }
             if (onPhotos)
             {
-                if (Selection.Count == 1) Add("Open", () => Opened?.Invoke(Selection.Focus));
+                if (Selection.Count == 1) Add("Open", () => Opened?.Invoke(Selection.Items.Single()));
                 Add("Save a copy", SaveCopy);
                 Add("Delete", Delete);
             }
@@ -66,7 +71,16 @@ public sealed partial class LibraryPage : UserControl
     public void Show(string title, PhotoQuery query, Action? back)
     {
         // The dates stay while the user types on.
-        if (!(query is PhotoQuery.Search && _query is PhotoQuery.Search)) ResetFilters();
+        if (!(query is PhotoQuery.Search && _query is PhotoQuery.Search))
+        {
+            if (query is PhotoQuery.Search) _covered = CurrentFilter().IsActive ? (_query, KeepFilters()) : null;
+            ResetFilters();
+            if (query is not PhotoQuery.Search)
+            {
+                if (RestoresFilter && _covered is { } covered && covered.Query == query) covered.Set();
+                _covered = null;
+            }
+        }
         (_title, _back, _query) = (title, back, query);
         BackButton.Visibility = Show(back is not null);
         var (library, search) = (query is PhotoQuery.Library, query is PhotoQuery.Search);
@@ -98,6 +112,7 @@ public sealed partial class LibraryPage : UserControl
         _facetsLoaded = _searchFacetsLoaded = false;
         FacetText.Text = "";
         _query = new PhotoQuery.Library(Space.Personal);
+        _covered = null;
         _settingUp = true;
         PersonBox.ItemsSource = PlaceBox.ItemsSource = null;
         _settingUp = false;
@@ -199,6 +214,19 @@ public sealed partial class LibraryPage : UserControl
         Photos.ScrollToTop();
         _ = _source.ShowAsync(Narrowed());
         Update();
+    }
+
+    private Action KeepFilters()
+    {
+        var (kind, rating, person, place, from, to) = (KindBox.SelectedIndex, RatingBox.SelectedIndex, PersonBox.SelectedItem, PlaceBox.SelectedItem, FromDate.Date, ToDate.Date);
+        return () =>
+        {
+            _settingUp = true;
+            (KindBox.SelectedIndex, RatingBox.SelectedIndex, PersonBox.SelectedItem, PlaceBox.SelectedItem) = (kind, rating, person, place);
+            (FromDate.Date, ToDate.Date) = (from, to);
+            KindBox.IsEnabled = RatingBox.IsEnabled = !CurrentFilter().UsesServer;
+            _settingUp = false;
+        };
     }
 
     private void ResetFilters()

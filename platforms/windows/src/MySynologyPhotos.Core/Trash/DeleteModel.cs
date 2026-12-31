@@ -15,6 +15,7 @@ public sealed class DeleteRequest
     internal Space Space { get; }
     internal IReadOnlyList<Asset> Assets { get; }
     internal bool Used { get; set; }
+    internal int Account { get; init; }
 }
 
 /// <summary>
@@ -25,19 +26,24 @@ public sealed class DeleteModel(PhotosClient client)
 {
     private IReadOnlyList<Asset> _lastDeleted = [];
     private bool _undoing;
+    /// <summary>Changes at every sign out. An answer for an older one is about another account and must not be shown.</summary>
+    public int Account { get; private set; }
     /// <summary>True from a delete until its undo or the next delete.</summary>
     public bool CanUndo => _lastDeleted.Count > 0 && !_undoing;
 
     public async Task<DeleteCheck?> CheckAsync(Space space, IReadOnlyList<Asset> assets)
     {
         if (assets.Count == 0) return null;
+        var account = Account;
         RecycleBinStatus status;
         try { status = await client.Remote(c => c.RecycleBinStatus()); }
         catch (Exception e)
         {
+            if (account != Account) return null;
             return new DeleteCheck.Refuse("Nothing Was Deleted",
                 e.UserMessage("Could not check the Synology recycle bin, so nothing was deleted."));
         }
+        if (account != Account) return null;
         if (status == RecycleBinStatus.Disabled)
             return new DeleteCheck.Refuse("Recycle Bin Is Off",
                 "The recycle bin for home folders is turned off in DSM, so a delete would be permanent. "
@@ -45,7 +51,7 @@ public sealed class DeleteModel(PhotosClient client)
                 + "then User, then Advanced, and under Enable user home service select Enable Recycle Bin.");
         // The NAS answers for home folders only. Shared photos have another recycle bin.
         if (space != Space.Personal) status = RecycleBinStatus.Unknown;
-        return new DeleteCheck.Ask(new DeleteRequest(space, [.. assets]),
+        return new DeleteCheck.Ask(new DeleteRequest(space, [.. assets]) { Account = account },
             assets.Count == 1 ? "Delete Photo" : "Delete Photos", Question(assets, status));
     }
 
@@ -65,16 +71,25 @@ public sealed class DeleteModel(PhotosClient client)
     {
         if (request.Used) return null;
         request.Used = true;
+        if (request.Account != Account) return "You were signed out, so nothing was deleted.";
+        // Whatever happens now, an undo must never bring back an older delete instead.
+        _lastDeleted = [];
         try
         {
             await client.Remote(c => c.DeleteAssets(request.Space, [.. request.Assets.Select(a => a.id)]));
-            _lastDeleted = request.Space == Space.Personal ? request.Assets : []; // undo looks in the home recycle bin
+            // Undo looks in the home recycle bin, so not for shared photos.
+            if (request.Account == Account && request.Space == Space.Personal) _lastDeleted = request.Assets;
             return null;
         }
         catch (Exception e) { return e.UserMessage("Could not delete the selected items."); }
     }
 
-    public void ForgetUndo() => _lastDeleted = [];
+    /// <summary>The account signed out.</summary>
+    public void Forget()
+    {
+        Account++;
+        _lastDeleted = [];
+    }
 
     /// <summary>Restores the last delete. Returns a text for the user, or null when everything came back.</summary>
     public async Task<string?> UndoAsync()
@@ -82,9 +97,11 @@ public sealed class DeleteModel(PhotosClient client)
         var wanted = _lastDeleted;
         if (wanted.Count == 0 || _undoing) return null;
         _undoing = true;
+        var account = Account;
         try
         {
             var bin = await RecycleBin.ListAsync(client);
+            if (account != Account) return null; // this bin may belong to someone else
             var paths = Match(wanted, bin);
             if (paths.Count > 0) await client.Remote(c => c.RestoreRecentlyDeleted([.. paths]));
             if (ReferenceEquals(_lastDeleted, wanted)) _lastDeleted = []; // not a delete made meanwhile

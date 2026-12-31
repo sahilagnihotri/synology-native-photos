@@ -41,6 +41,8 @@ public sealed class Selection
 
     public void Replace(IEnumerable<int> items) { var set = items.ToHashSet(); Set(set, set.Count > 0 ? set.Min() : -1, Focus); }
     public void All(int count) { _items = []; Set([.. Enumerable.Range(0, count)], 0, count > 0 ? count - 1 : -1); }
+    /// <summary>Ctrl and an arrow: the keyboard goes there and the selection stays.</summary>
+    public void MoveTo(int index) => Set(_items, index, index);
     public void Clear() => Set([], -1, Focus);
     /// <summary>The list changed: places no longer mean the same photos.</summary>
     public void Reset() => Set([], -1, -1);

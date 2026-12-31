@@ -83,11 +83,19 @@ internal sealed partial class MapPage : UserControl
         ActualThemeChanged += (_, _) => _canvas.Invalidate();
         // Win2D holds graphics memory until it is told to let go.
         Unloaded += (_, _) => { _canvas.RemoveFromVisualTree(); _land?.Dispose(); _lakes?.Dispose(); _borders?.Dispose(); };
+        void Synced() { if (_isWaiting) _ = LoadAsync(services, space); }
+        services.Sync.Completed += Synced;
+        services.SharedSync.Completed += Synced;
+        Unloaded += (_, _) => { services.Sync.Completed -= Synced; services.SharedSync.Completed -= Synced; };
         _ = LoadAsync(services, space);
     }
 
+    /// <summary>A sync held the index for longer than a read waits. The map loads when it ends.</summary>
+    private bool _isWaiting;
+
     private async Task LoadAsync(Services services, Space space)
     {
+        _isWaiting = false;
         try
         {
             _world ??= await Task.Run(() => World.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "world.bin")));
@@ -96,6 +104,11 @@ internal sealed partial class MapPage : UserControl
             _status.Text = _photos.Count == 0 ? "No photos with a location" : $"{_photos.Count:N0} photos with a location";
             _scale = 0;
             ShowAll();
+        }
+        catch (Exception e) when (PhotosClient.IsBusy(e) && (services.Sync.IsRunning || services.SharedSync.IsRunning))
+        {
+            _isWaiting = true;
+            _status.Text = "The map appears when the sync is done.";
         }
         catch (Exception e) { _status.Text = e.UserMessage("Could not load the map."); }
     }

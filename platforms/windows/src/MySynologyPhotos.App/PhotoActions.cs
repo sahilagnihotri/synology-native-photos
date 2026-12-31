@@ -11,8 +11,10 @@ namespace MySynologyPhotos.Desktop;
 /// <summary>What the user can do with photos, from the grid and from the viewer.</summary>
 public sealed class PhotoActions(MainWindow window, Services services)
 {
-    /// <summary>Photos were deleted, with their ids. Empty when it is not known which ones.</summary>
-    public event Action<IReadOnlySet<long>>? LibraryChanged;
+    /// <summary>Photos were deleted, with their space and ids. Empty when it is not known which ones.</summary>
+    public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
+    /// <summary>The last delete was undone, or a part of it.</summary>
+    public event Action? Undone;
     /// <summary>A delete is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy { get; private set; }
 
@@ -21,6 +23,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
     {
         if (IsBusy) return false;
         IsBusy = true;
+        var account = services.Delete.Account;
         try
         {
             switch (await services.Delete.CheckAsync(space, assets))
@@ -30,10 +33,12 @@ public sealed class PhotoActions(MainWindow window, Services services)
                     return false;
                 case DeleteCheck.Ask ask:
                     if (!await AskAsync(ask.Title, ask.Message, "Delete")) return false;
-                    if (await services.Delete.ConfirmAsync(ask.Request) is { } error)
+                    var error = await services.Delete.ConfirmAsync(ask.Request);
+                    if (account != services.Delete.Account) return false; // signed out meanwhile: nobody is there to tell
+                    if (error is not null)
                     {
                         window.ShowToast(error, InfoBarSeverity.Error);
-                        LibraryChanged?.Invoke(new HashSet<long>()); // a part may be gone
+                        LibraryChanged?.Invoke(space, new HashSet<long>()); // a part may be gone
                         return false;
                     }
                     break;
@@ -43,7 +48,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         finally { IsBusy = false; }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", InfoBarSeverity.Success,
             CanUndo ? "Undo" : null, Undo);
-        LibraryChanged?.Invoke(assets.Select(a => a.id).ToHashSet());
+        LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
         return true;
     }
 
@@ -53,10 +58,13 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public async void Undo()
     {
         if (!CanUndo) return;
+        var account = services.Delete.Account;
         window.ShowToast("Restoring...");
         var problem = await services.Delete.UndoAsync();
+        if (account != services.Delete.Account) return;
         window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again.",
             problem is null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+        Undone?.Invoke();
         await services.Sync.SyncAsync();
     }
 
@@ -94,14 +102,45 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// <summary>More would keep the other program waiting for a very long time.</summary>
     private const int DragLimit = 100;
 
-    /// <summary>Offers the originals to another program. They are downloaded when it takes them.</summary>
+    public bool CanDrag(int count)
+    {
+        if (count <= DragLimit) return true;
+        window.ShowToast($"You can drag up to {DragLimit} items at a time. Use \"Save a copy\" for more.", InfoBarSeverity.Warning);
+        return false;
+    }
+
+    private bool _fetching;
+
+    /// <summary>
+    /// Windows stops the other program, also Explorer, until it has the files of
+    /// a drag. So only originals that are on this PC can be dragged, and the
+    /// others are fetched first.
+    /// </summary>
+    private async void FetchForDrag(Space space, IReadOnlyList<Asset> assets)
+    {
+        if (_fetching) { window.ShowToast("Still loading the originals. Drag them when they are ready."); return; }
+        _fetching = true;
+        var account = services.Delete.Account;
+        try
+        {
+            for (var i = 0; i < assets.Count; i++)
+            {
+                window.ShowToast(assets.Count == 1 ? "Loading the original. Drag it again when it is ready." : $"Loading original {i + 1} of {assets.Count}. Drag them again when they are ready.");
+                await services.Originals.GetAsync(space, assets[i]);
+                if (account != services.Delete.Account) return;
+            }
+            if (services.Originals.AreHere(space, assets)) window.ShowToast(assets.Count == 1 ? "Ready to drag" : $"{assets.Count} originals are ready to drag", InfoBarSeverity.Success);
+            else window.ShowToast("These originals need more space than Settings allows for downloads. Use \"Save a copy\" instead.", InfoBarSeverity.Warning);
+        }
+        catch (Exception e) { if (account == services.Delete.Account) window.ShowToast(e.UserMessage("Could not load the originals."), InfoBarSeverity.Error); }
+        finally { _fetching = false; }
+    }
+
+    /// <summary>Offers the originals to another program. False when they have to be loaded first.</summary>
     public bool Offer(DataPackage data, Space space, IReadOnlyList<Asset> assets)
     {
-        if (assets.Count > DragLimit)
-        {
-            window.ShowToast($"You can drag up to {DragLimit} items at a time. Use \"Save a copy\" for more.", InfoBarSeverity.Warning);
-            return false;
-        }
+        if (!CanDrag(assets.Count)) return false;
+        if (!services.Originals.AreHere(space, assets)) { FetchForDrag(space, assets); return false; }
         data.RequestedOperation = DataPackageOperation.Copy;
         Task<IStorageItem[]>? files = null; // some programs ask more than once
         data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
@@ -109,14 +148,12 @@ public sealed class PhotoActions(MainWindow window, Services services)
             var deferral = request.GetDeferral();
             try
             {
-                Say(assets.Count == 1 ? "Loading the original..." : $"Loading {assets.Count} originals...", InfoBarSeverity.Informational);
                 request.SetData(await (files ??= Files()));
-                Say(assets.Count == 1 ? "1 original handed over" : $"{assets.Count} originals handed over", InfoBarSeverity.Success);
             }
             catch (Exception e)
             {
                 files = null;
-                Say(e.UserMessage("Could not load the originals."), InfoBarSeverity.Error);
+                window.DispatcherQueue.TryEnqueue(() => window.ShowToast(e.UserMessage("Could not hand over the originals."), InfoBarSeverity.Error));
             }
             finally { deferral.Complete(); }
         });
@@ -128,7 +165,6 @@ public sealed class PhotoActions(MainWindow window, Services services)
             foreach (var path in await services.Originals.CopyToDragAsync(space, assets)) items.Add(await StorageFile.GetFileFromPathAsync(path));
             return [.. items];
         }
-        void Say(string text, InfoBarSeverity severity) => window.DispatcherQueue.TryEnqueue(() => window.ShowToast(text, severity));
     }
 
     /// <summary>The edited copy is on the NAS.</summary>

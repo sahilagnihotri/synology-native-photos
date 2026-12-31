@@ -215,9 +215,22 @@ public sealed class OriginalsStoreTests : IDisposable
     {
         var paths = await _store.CopyToDragAsync(Space.Personal, [Make.Asset(1, "IMG_1.jpg"), Make.Asset(2, "IMG_1.jpg")]);
         Assert.Equal(["IMG_1.jpg", "IMG_1 (2).jpg"], paths.Select(Path.GetFileName));
-        Assert.All(paths, p => Assert.False(File.GetAttributes(p).HasFlag(FileAttributes.ReadOnly)));
-        foreach (var path in paths) File.Delete(path); // as if the other program moved them
+        // The folder goes at the next start, so work saved into a copy would be lost.
+        Assert.All(paths, p => Assert.True(File.GetAttributes(p).HasFlag(FileAttributes.ReadOnly)));
+        _store.RemoveOpened();
+        Assert.All(paths, p => Assert.False(File.Exists(p)));
         Assert.Equal((200, 2), _store.Usage());
+    }
+
+    [Fact]
+    public async Task Only_originals_on_this_pc_can_be_dragged_at_once()
+    {
+        Asset[] both = [Make.Asset(1), Make.Asset(2)];
+        await _store.GetAsync(Space.Personal, both[0]);
+        Assert.False(_store.AreHere(Space.Personal, both));
+        await _store.GetAsync(Space.Personal, both[1]);
+        Assert.True(_store.AreHere(Space.Personal, both));
+        Assert.False(_store.AreHere(Space.Shared, both));
     }
 
     [Fact]

@@ -1,9 +1,28 @@
 # Windows app
 
-A WinUI 3 app in C# with the features of the Mac app: library grid, viewer,
-video, delete and Recently Deleted, albums, people, places, tags, favorites,
-search, filters, map and the editor. Design and decisions:
+A WinUI 3 app in C# with the features of the Mac app: library and Shared Space,
+viewer, video, delete with undo and Recently Deleted, albums, people, places,
+subjects, tags, search, filters, map and the editor. Design and decisions:
 `documentation/plans/done/2026-12-31-windows-app.md`.
+
+Different from the Mac app on purpose:
+
+- No Favorites. The NAS ignores that filter, so the page would show every
+  photo (FAV-1 in `TODO.md`).
+- The map is drawn from outlines on the PC and shows no streets, so no map
+  service learns where photos were taken (WIN-7).
+- No "skip certificate check". A certificate the PC does not know is shown with
+  its fingerprint and approved once.
+
+## Keys
+
+| Keys | What they do |
+|---|---|
+| Ctrl and plus or minus | larger or smaller thumbnails; zoom in the viewer |
+| Ctrl+Z | undo the last delete |
+| Ctrl+B | show or hide the sidebar |
+| Arrows in the viewer | previous and next photo |
+| Esc or Space in the viewer | back to the grid |
 
 ## Install
 

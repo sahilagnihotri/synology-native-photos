@@ -46,7 +46,8 @@ public sealed class PhotosClient(IPhotosCore core)
         }
     }
 
-    internal static bool IsBusy(Exception error) =>
+    /// <summary>A sync holds the index. Reads work again when it ends.</summary>
+    public static bool IsBusy(Exception error) =>
         error is CoreException.Storage e && e.message.Contains("busy", StringComparison.OrdinalIgnoreCase);
 }
 

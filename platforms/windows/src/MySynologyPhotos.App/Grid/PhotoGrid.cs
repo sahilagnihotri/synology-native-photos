@@ -93,6 +93,7 @@ public sealed partial class PhotoGrid : UserControl
         _canvas.RightTapped += OnRightTapped;
         _canvas.PointerWheelChanged += OnWheel;
         KeyDown += OnKey;
+        ContextRequested += OnContext;
     }
 
     public void Attach(Services services, PhotoSource source)
@@ -371,15 +372,25 @@ public sealed partial class PhotoGrid : UserControl
         {
             var to = _layout.Move(Selection.Focus, m, _scroll.ViewportHeight);
             if (to < 0) return;
-            if (shift) Selection.ExtendTo(to); else Selection.Only(to);
+            if (shift) Selection.ExtendTo(to); else if (control) Selection.MoveTo(to); else Selection.Only(to);
             BringIntoView(to);
         }
-        else if (e.Key is VirtualKey.Enter or VirtualKey.Space && Selection.Focus >= 0) Opened?.Invoke(Selection.Focus);
+        else if (e.Key is VirtualKey.Enter or VirtualKey.Space && Selection.Focus >= 0)
+        {
+            if (e.KeyStatus.WasKeyDown) return; // held down: it opened already, or it just closed the viewer
+            if (control) Selection.Toggle(Selection.Focus); else Opened?.Invoke(Selection.Focus);
+        }
         else if (e.Key == VirtualKey.Delete && Selection.Count > 0) DeleteRequested?.Invoke();
         else if (e.Key == VirtualKey.A && control) Selection.All(_layout.Count);
         else if (e.Key == VirtualKey.Escape && Selection.Count > 0) Selection.Clear();
-        else if (e.Key == VirtualKey.Application && _cells.TryGetValue(Selection.Focus, out var cell))
-            MenuRequested?.Invoke(cell, new Point(cell.Width / 2, cell.Height / 2), Selection.Count > 0);
         else e.Handled = false;
+    }
+
+    /// <summary>The menu key and Shift+F10. The mouse and touch come through <see cref="OnRightTapped"/>.</summary>
+    private void OnContext(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (e.TryGetPosition(this, out _) || !_cells.TryGetValue(Selection.Focus, out var cell)) return;
+        e.Handled = true;
+        MenuRequested?.Invoke(cell, new Point(cell.Width / 2, cell.Height / 2), Selection.Count > 0);
     }
 }

@@ -22,6 +22,7 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial string? Error { get; private set; }
     private int _account;
+    private bool _again;
     public bool IsTruncated => Items.Count >= RecycleBin.Maximum;
 
     /// <summary>Files came back to the library.</summary>
@@ -31,10 +32,16 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
     public void Forget()
     {
         _account++;
+        _again = false;
         (Items, Error, IsBusy) = ([], null, false);
     }
 
-    public Task LoadAsync() => Run(() => Task.CompletedTask, "Could not load Recently Deleted.");
+    /// <summary>Lists the bin. While something else runs, it is listed once more at the end of that.</summary>
+    public Task LoadAsync()
+    {
+        if (IsBusy) { _again = true; return Task.CompletedTask; }
+        return Run(() => Task.CompletedTask, "Could not load Recently Deleted.");
+    }
 
     public async Task RestoreAsync(IEnumerable<RecycleItem> items)
     {
@@ -70,8 +77,12 @@ public sealed partial class RecentlyDeletedModel(PhotosClient client) : Observab
         try { await action(); } catch (Exception e) { error = e.UserMessage(fallback); }
         if (account != _account) return;
         IReadOnlyList<RecycleItem>? items = null;
-        try { items = await RecycleBin.ListAsync(client); } catch (Exception e) { error ??= e.UserMessage(fallback); }
-        if (account != _account) return;
+        do
+        {
+            _again = false;
+            try { items = await RecycleBin.ListAsync(client); } catch (Exception e) { error ??= e.UserMessage(fallback); }
+            if (account != _account) return;
+        } while (_again);
         if (items is not null) Items = items;
         Error = error;
         IsBusy = false;

@@ -24,7 +24,8 @@ public sealed partial class ViewerPage : UserControl
     private int _index, _version;
     private Asset _asset;
     private bool _stopped, _editLoading;
-    private Windows.Foundation.Point? _pan;
+    /// <summary>Where a drag of the enlarged photo began: the mouse, and how far it was scrolled.</summary>
+    private (Windows.Foundation.Point Mouse, double Left, double Top)? _pan;
 
     /// <summary>The open editor. The viewer below it takes no input.</summary>
     internal EditorPage? Editor { get; private set; }
@@ -178,6 +179,8 @@ public sealed partial class ViewerPage : UserControl
         {
             case VirtualKey.Left: Go(-1); break;
             case VirtualKey.Right: Go(1); break;
+            case VirtualKey.Space when e.KeyStatus.WasKeyDown: break; // still held from opening the photo
+            case VirtualKey.Space when Player.Visibility == Visibility.Visible: PlayOrPause(); break;
             case VirtualKey.Escape or VirtualKey.Space: Close(); break;
             case VirtualKey.Add or (VirtualKey)187: ZoomTo(Scroller.ZoomFactor * 1.25); break; // 187 and 189: the + and - keys above the letters
             case VirtualKey.Subtract or (VirtualKey)189: ZoomTo(Scroller.ZoomFactor / 1.25); break;
@@ -185,6 +188,12 @@ public sealed partial class ViewerPage : UserControl
             case VirtualKey.I: InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e); break;
             default: e.Handled = false; break;
         }
+    }
+
+    private void PlayOrPause()
+    {
+        var player = Player.MediaPlayer;
+        if (player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing) player.Pause(); else player.Play();
     }
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -216,15 +225,15 @@ public sealed partial class ViewerPage : UserControl
     {
         var point = e.GetCurrentPoint(Scroller);
         if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse || !point.Properties.IsLeftButtonPressed || Scroller.ZoomFactor <= 1.01) return;
-        if (Stage.CapturePointer(e.Pointer)) _pan = point.Position;
+        if (Stage.CapturePointer(e.Pointer)) _pan = (point.Position, Scroller.HorizontalOffset, Scroller.VerticalOffset);
     }
 
     private void OnPan(object sender, PointerRoutedEventArgs e)
     {
         if (_pan is not { } from) return;
         var to = e.GetCurrentPoint(Scroller).Position;
-        Scroller.ChangeView(Scroller.HorizontalOffset + from.X - to.X, Scroller.VerticalOffset + from.Y - to.Y, null, true);
-        _pan = to;
+        // From the start, because the view moves later than this and a step in between would get lost.
+        Scroller.ChangeView(from.Left + from.Mouse.X - to.X, from.Top + from.Mouse.Y - to.Y, null, true);
     }
 
     private void OnPanEnd(object sender, PointerRoutedEventArgs e)
