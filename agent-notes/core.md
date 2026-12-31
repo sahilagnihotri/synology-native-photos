@@ -40,3 +40,26 @@ All runs on Windows against the mock server and temporary folders.
 - Not covered: builds of one early day (before `f884666`) wrote
   `syno-orig-<id>-<cache_key>`; those do not match and stay. A crash could
   also leave `.tmp-<pid>-<hash>-<n>` there; not swept, the name is too general.
+
+## VF-2: one walk per recycle bin listing
+
+- `fetch_recently_deleted` walks at offset 0 and keeps the result in
+  `recycle_listing.rs`; later pages are cut from it. Five files in pages of
+  two: 1 walk, was 3. Without a kept walk a page is walked for as before.
+- Dropped when the last page was handed out, by a new listing at offset 0, by
+  a restore, permanent delete or everyday delete (at its start and its end,
+  nothing is kept while it runs), by sign in, session restore and sign out,
+  and after 30 seconds. A walk that was under way at such a moment is not
+  kept, and a walk is only used for the session id it was made with.
+- Restore and permanent delete do not read it; they ask File Station about
+  each path as before.
+- What stays possible: a change made by another client during a listing shows
+  up only in the next listing. A restore or delete of such an item is still
+  checked on the NAS.
+- Falsified 15 ways, each alone, each red: never kept, each of the six places
+  that drop it, the drop at a new listing, the ticket check, the running
+  change check, the drop at the end of a change, the session check, the age
+  check, the drop after the last page, and the file check of the permanent
+  delete taken out (mock server only).
+- photoscore 107 passed, synology-api 270 passed and 1 ignored
+  (`real_nas_ignored`), 0 failed.

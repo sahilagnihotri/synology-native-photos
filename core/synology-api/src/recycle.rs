@@ -54,7 +54,7 @@ use serde::Deserialize;
 const RECYCLE_PHOTOS_ROOT: &str = "/home/#recycle/Photos";
 
 /// Bounds on the recursive recycle walk, so a pathological tree can never make
-/// `list_recycle_photos` run away: cap how deep we descend and how many files
+/// `walk_recycle_photos` run away: cap how deep we descend and how many files
 /// we keep. The whole tree (to `MAX_DEPTH`) is walked and only the newest
 /// `MAX_FILES` deletions are kept, so the cap drops the oldest, never the
 /// most recent.
@@ -294,8 +294,29 @@ async fn list_folder(
     Ok(out)
 }
 
+/// One page of the recycle bin: `walk_recycle_photos`, then `recycle_page`.
+/// Every call walks the whole tree.
+pub async fn list_recycle_photos(
+    transport: &Transport,
+    sid: &str,
+    syno_token: Option<&str>,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<RecycleItem>, CoreError> {
+    let items = walk_recycle_photos(transport, sid, syno_token).await?;
+    Ok(recycle_page(&items, offset, limit))
+}
+
+/// The part of a finished walk that `offset` and `limit` name. Past the end
+/// it is shorter than `limit`, or empty.
+pub fn recycle_page(items: &[RecycleItem], offset: u32, limit: u32) -> Vec<RecycleItem> {
+    let start = (offset as usize).min(items.len());
+    let end = start.saturating_add(limit as usize).min(items.len());
+    items[start..end].to_vec()
+}
+
 /// Walk `/home/#recycle/Photos` recursively (bounded), collect every file as a
-/// `RecycleItem`, sort most-recently-deleted first, then apply `offset`/`limit`.
+/// `RecycleItem` and sort most-recently-deleted first.
 ///
 /// If the recycle root does not exist (a fresh account that has never deleted
 /// anything), returns an empty vec: File Station answers that with error 408
@@ -305,12 +326,10 @@ async fn list_folder(
 /// vanished (408) or is not readable (407) is skipped so one bad directory never
 /// fails the whole listing, but transport, decode and auth errors there still
 /// propagate.
-pub async fn list_recycle_photos(
+pub async fn walk_recycle_photos(
     transport: &Transport,
     sid: &str,
     syno_token: Option<&str>,
-    offset: u32,
-    limit: u32,
 ) -> Result<Vec<RecycleItem>, CoreError> {
     let mut items: Vec<RecycleItem> = Vec::new();
     // DFS stack of (folder_path, depth); the root is depth 0.
@@ -351,10 +370,7 @@ pub async fn list_recycle_photos(
     }
 
     keep_newest(&mut items);
-
-    let start = (offset as usize).min(items.len());
-    let end = start.saturating_add(limit as usize).min(items.len());
-    Ok(items[start..end].to_vec())
+    Ok(items)
 }
 
 /// Push one walked file, keeping the NEWEST `MAX_FILES` seen so far rather

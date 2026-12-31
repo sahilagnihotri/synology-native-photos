@@ -33,7 +33,7 @@ pub use envelope::{
 pub use info::{pin_version, probe_capabilities};
 pub use recycle::{
     delete_recycle_item, ensure_recycle_photos_path, list_recycle_photos, recycle_bin_status,
-    recycle_thumbnail, restore_recycle_item, trigger_reindex,
+    recycle_page, recycle_thumbnail, restore_recycle_item, trigger_reindex, walk_recycle_photos,
 };
 pub use search_filter::search_facets;
 pub use thumbnail::fetch_thumbnail;

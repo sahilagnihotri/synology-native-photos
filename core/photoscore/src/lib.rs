@@ -16,6 +16,7 @@ use synology_api::browse::CollectionFilter;
 use synology_api::namespace::browse_item_api;
 use synology_api::Transport;
 
+mod recycle_listing;
 mod temp_sweep;
 
 uniffi::setup_scaffolding!("photoscore");
@@ -180,6 +181,9 @@ pub struct PhotosCore {
     /// Set when the last drain left removals queued; grid reads then skip
     /// the retry until a hand back or a delete drains again.
     pending_drain_failed: std::sync::atomic::AtomicBool,
+    /// The walk that a recycle bin listing in progress pages through. Never
+    /// read by a restore or delete. Lock order: `live`, then this.
+    recycle_listing: recycle_listing::RecycleListing,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -198,6 +202,7 @@ impl PhotosCore {
             trash_lock: tokio::sync::Mutex::new(()),
             pending_local_deletes: Mutex::new(Vec::new()),
             pending_drain_failed: std::sync::atomic::AtomicBool::new(false),
+            recycle_listing: Default::default(),
         }))
     }
 
@@ -247,6 +252,7 @@ impl PhotosCore {
             capabilities: Vec::new(),
             account,
         });
+        self.recycle_listing.forget();
         Ok(session)
     }
 
@@ -315,6 +321,7 @@ impl PhotosCore {
                     capabilities: caps,
                     account,
                 });
+                self.recycle_listing.forget();
                 Ok(SessionState::Valid)
             }
             Err(CoreError::Auth { .. }) | Err(CoreError::OtpRequired) => Ok(SessionState::Expired),
@@ -334,6 +341,7 @@ impl PhotosCore {
     pub async fn sign_out(&self) -> Result<(), CoreError> {
         let taken = {
             let mut guard = self.live.lock().expect("live mutex poisoned");
+            self.recycle_listing.forget();
             guard.take()
         };
         if let Some(live) = taken {
@@ -1072,6 +1080,7 @@ impl PhotosCore {
             return Ok(());
         }
         let _lock = self.trash_lock.lock().await;
+        let _change = self.recycle_listing.change();
         let mut ids = asset_ids;
         ids.sort_unstable();
         ids.dedup();
@@ -1179,9 +1188,23 @@ impl PhotosCore {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<RecycleItem>, CoreError> {
+        // Before the session is read: a sign in or out from here on ends the
+        // ticket, so a walk with the old session is never kept.
+        let ticket = (offset == 0).then(|| self.recycle_listing.begin());
         let (transport, sid, syno_token) = self.recycle_call_context()?;
-        synology_api::list_recycle_photos(&transport, &sid, syno_token.as_deref(), offset, limit)
-            .await
+        if ticket.is_none() {
+            if let Some(page) = self.recycle_listing.page(&sid, offset, limit) {
+                return Ok(page);
+            }
+        }
+        let items =
+            synology_api::walk_recycle_photos(&transport, &sid, syno_token.as_deref()).await?;
+        let page = synology_api::recycle_page(&items, offset, limit);
+        // A short page is the whole bin, there is nothing left to page.
+        if let Some(ticket) = ticket.filter(|_| page.len() == limit as usize) {
+            self.recycle_listing.keep(ticket, &sid, items);
+        }
+        Ok(page)
     }
 
     /// Whether the DSM recycle bin for user home folders is on, read live
@@ -1217,6 +1240,7 @@ impl PhotosCore {
             synology_api::ensure_recycle_photos_path(path)?;
         }
         let _lock = self.trash_lock.lock().await;
+        let _change = self.recycle_listing.change();
         let (transport, sid, syno_token) = self.recycle_call_context()?;
         self.drop_pending_local_deletes();
         let total = recycle_paths.len();
@@ -1250,6 +1274,7 @@ impl PhotosCore {
             synology_api::ensure_recycle_photos_path(path)?;
         }
         let _lock = self.trash_lock.lock().await;
+        let _change = self.recycle_listing.change();
         let (transport, sid, syno_token) = self.recycle_call_context()?;
         let total = recycle_paths.len();
         for (deleted, path) in recycle_paths.iter().enumerate() {
@@ -5043,6 +5068,213 @@ mod core_tests {
         assert_eq!(items[0].filename, "IMG_9.JPG");
         assert_eq!(items[0].deleted_at, 1_600_000_000);
         assert_eq!(items[0].file_size, 42);
+    }
+
+    /// A NAS whose recycle bin holds `0.jpg` to `4.jpg`, newest first.
+    /// Counts the walks: only a walk lists the root, because the restores and
+    /// deletes of these tests work in the folder `other`. There `x.jpg` is
+    /// listed once and then gone.
+    async fn mock_recycle_bin(
+        server: &mut mockito::ServerGuard,
+    ) -> (Vec<mockito::Mock>, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let walks = Arc::new(AtomicUsize::new(0));
+        let counter = walks.clone();
+        let files: Vec<String> = (0..5)
+            .map(|i| {
+                format!(
+                    r##"{{"isdir":false,"name":"{i}.jpg","path":"/home/#recycle/Photos/{i}.jpg","additional":{{"size":1,"time":{{"mtime":{}}}}}}}"##,
+                    100 - i
+                )
+            })
+            .collect();
+        let root = format!(
+            r#"{{"success":true,"data":{{"files":[{}]}}}}"#,
+            files.join(",")
+        );
+        let list = |folder: &str| {
+            mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
+                mockito::Matcher::UrlEncoded("folder_path".into(), folder.into()),
+            ])
+        };
+        let mut mocks = vec![
+            server
+                .mock("POST", "/webapi/entry.cgi")
+                .match_body(mockito::Matcher::Any)
+                .with_body(r#"{"success":true,"data":{"sid":"S","taskid":"t"}}"#)
+                .create_async()
+                .await,
+            // The session check of `restore_session` and the user home setting.
+            server
+                .mock("GET", "/webapi/entry.cgi")
+                .match_query(mockito::Matcher::Regex(
+                    "SYNO.Foto.Browse.Item|SYNO.Core.User.Home".into(),
+                ))
+                .with_body(r#"{"success":true,"data":{"list":[],"enable_recycle_bin":true}}"#)
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/webapi/query.cgi")
+                .match_query(mockito::Matcher::Any)
+                .with_body(r#"{"success":true,"data":{}}"#)
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/webapi/entry.cgi")
+                .match_query(list("/home/#recycle/Photos"))
+                .with_body_from_request(move |_| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    root.clone().into_bytes()
+                })
+                .create_async()
+                .await,
+            server
+                .mock("GET", "/webapi/entry.cgi")
+                .match_query(list("/home/#recycle/Photos/other"))
+                .with_body(r##"{"success":true,"data":{"files":[{"isdir":false,"name":"x.jpg","path":"/home/#recycle/Photos/other/x.jpg"}]}}"##)
+                .expect(1)
+                .create_async()
+                .await,
+        ];
+        mocks.push(mock_empty_fs_folder(server, "/home/#recycle/Photos/other").await);
+        mocks.push(mock_empty_fs_folder(server, "/home/Photos/other").await);
+        (mocks, walks)
+    }
+
+    async fn recycled_names(core: &PhotosCore, offset: u32, limit: u32) -> Vec<String> {
+        core.fetch_recently_deleted(offset, limit)
+            .await
+            .expect("listing ok")
+            .into_iter()
+            .map(|item| item.filename)
+            .collect()
+    }
+
+    /// VF-2: one walk serves every page of a listing, and a new listing walks
+    /// again.
+    #[tokio::test]
+    async fn a_recycle_bin_listing_walks_once_for_all_its_pages() {
+        let mut server = mockito::Server::new_async().await;
+        let (_mocks, walks) = mock_recycle_bin(&mut server).await;
+        let walks = || walks.load(std::sync::atomic::Ordering::SeqCst);
+        let core = logged_in_core("recycle-pages", &server).await;
+        for listing in 1..=2 {
+            assert_eq!(recycled_names(&core, 0, 2).await, ["0.jpg", "1.jpg"]);
+            assert_eq!(recycled_names(&core, 2, 2).await, ["2.jpg", "3.jpg"]);
+            assert_eq!(recycled_names(&core, 4, 2).await, ["4.jpg"]);
+            assert_eq!(walks(), listing, "one walk per listing");
+        }
+        // The last listing is over, so a stray page is walked for.
+        assert_eq!(recycled_names(&core, 2, 2).await, ["2.jpg", "3.jpg"]);
+        assert_eq!(walks(), 3);
+    }
+
+    /// VF-2: whatever changes the bin or the account drops the kept walk, so
+    /// the next page of a listing that was under way comes from the NAS.
+    #[tokio::test]
+    async fn restores_deletes_and_sign_ins_drop_the_kept_recycle_walk() {
+        let path = || vec!["/home/#recycle/Photos/other/x.jpg".to_string()];
+        for action in [
+            "nothing",
+            "restore",
+            "permanent delete",
+            "everyday delete",
+            "sign out",
+            "account switch",
+            "session restore",
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let (_mocks, walks) = mock_recycle_bin(&mut server).await;
+            let conn = || Connection {
+                host: server.url(),
+                verify_tls: true,
+                pinned_cert_der: None,
+                allow_untrusted_tls: false,
+            };
+            let core = core_at(&format!("recycle-drop-{}", action.replace(' ', "-")));
+            let session = core
+                .login(conn(), "alice".into(), "p".into(), None, None)
+                .await
+                .expect("login alice");
+            recycled_names(&core, 0, 2).await;
+            match action {
+                "nothing" => {}
+                "restore" => core.restore_recently_deleted(path()).await.expect(action),
+                "permanent delete" => core.empty_recently_deleted(path()).await.expect(action),
+                "everyday delete" => core
+                    .delete_assets(Space::Personal, vec![1])
+                    .await
+                    .expect(action),
+                // The mock hands out the same session id again, so only the
+                // sign out itself can have dropped the walk.
+                "sign out" => {
+                    core.sign_out().await.expect(action);
+                    assert!(matches!(
+                        core.fetch_recently_deleted(2, 2).await,
+                        Err(CoreError::Auth { .. })
+                    ));
+                    assert!(core.recycle_listing.page("S", 2, 2).is_none(), "{action}");
+                    core.login(conn(), "alice".into(), "p".into(), None, None)
+                        .await
+                        .expect(action);
+                }
+                "account switch" => {
+                    core.login(conn(), "bob".into(), "p".into(), None, None)
+                        .await
+                        .expect(action);
+                }
+                _ => {
+                    let state = core.restore_session(conn(), session).await.expect(action);
+                    assert_eq!(state, SessionState::Valid);
+                }
+            }
+            assert_eq!(recycled_names(&core, 2, 2).await, ["2.jpg", "3.jpg"]);
+            assert_eq!(
+                walks.load(std::sync::atomic::Ordering::SeqCst),
+                if action == "nothing" { 1 } else { 2 },
+                "walks after: {action}"
+            );
+        }
+    }
+
+    /// VF-2: a permanent delete asks the NAS about its file, whatever a kept
+    /// walk says. Here the listing showed the file, and it is gone since.
+    #[tokio::test]
+    async fn a_permanent_delete_does_not_trust_the_kept_recycle_walk() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let _listed = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "folder_path".into(),
+                "/home/#recycle/Photos".into(),
+            ))
+            .with_body(r##"{"success":true,"data":{"files":[{"isdir":false,"name":"a.jpg","path":"/home/#recycle/Photos/a.jpg"}]}}"##)
+            .expect(1)
+            .create_async()
+            .await;
+        let _gone = mock_empty_fs_folder(&mut server, "/home/#recycle/Photos").await;
+        let delete = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("SYNO.FileStation.Delete".into()))
+            .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
+            .expect(0)
+            .create_async()
+            .await;
+        let core = logged_in_core("recycle-no-trust", &server).await;
+        assert_eq!(recycled_names(&core, 0, 1).await, ["a.jpg"]);
+        let err = core
+            .empty_recently_deleted(vec!["/home/#recycle/Photos/a.jpg".into()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not listed"), "got {err:?}");
+        delete.assert_async().await;
     }
 
     #[tokio::test]
