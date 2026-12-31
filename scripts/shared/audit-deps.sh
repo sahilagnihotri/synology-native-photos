@@ -3,7 +3,9 @@
 # problems. Run it before every release.
 #
 #   Rust   cargo audit on Cargo.lock (installs cargo-audit when it is missing)
-#   .NET   dotnet list package --vulnerable, only where dotnet is installed
+#   .NET   dotnet list package --vulnerable, only where dotnet is installed:
+#          the Windows app on Windows, the Linux app on Linux
+#          (scripts/linux/docker.sh scripts/shared/audit-deps.sh)
 #
 # Not a stage of scripts/ci: a newly published problem would turn the gate red
 # for a change that has nothing to do with it. Needs the network.
@@ -30,10 +32,18 @@ fi
 
 if have dotnet; then
   step "== .NET libraries"
-  for project in platforms/windows/src/*/*.csproj platforms/linux/src/*/*.csproj; do
+  # Each app can only be restored on its own system.
+  if [ -n "${WINDIR:-}" ]; then
+    projects=(platforms/windows/src/*/*.csproj)
+  else
+    projects=(platforms/linux/src/*/*.csproj)
+    warn "The Windows app is only checked on Windows"
+  fi
+  for project in "${projects[@]}"; do
+    [ -f "$(dirname "$project")/obj/project.assets.json" ] || dotnet restore "$project" >/dev/null
     # dotnet answers 0 even when it finds something, so read the report.
     if ! report="$(dotnet list "$project" package --vulnerable --include-transitive --format json)"; then
-      err "$project: the check did not run (restore it first: scripts/windows/build-app.ps1)"
+      err "$project: the check did not run"
       failed=1
     elif printf '%s' "$report" | grep -q '"vulnerabilities"'; then
       printf '%s\n' "$report"

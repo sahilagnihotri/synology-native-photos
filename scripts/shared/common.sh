@@ -66,4 +66,6 @@ repo_root() {
 load_cargo_env() {
   # shellcheck disable=SC1090
   [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env" || true
+  # rustup on Windows writes no env file.
+  if ! have cargo && [ -d "$HOME/.cargo/bin" ]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
 }
