@@ -46,7 +46,8 @@ public sealed class MemorySecrets : ISecretStore
     public Dictionary<string, byte[]> Items { get; } = [];
     public byte[]? Read(string name) => Items.GetValueOrDefault(name);
     public void Write(string name, byte[] value) => Items[name] = value;
-    public void Delete(string name) => Items.Remove(name);
+    public bool FailDelete { get; set; }
+    public void Delete(string name) { if (FailDelete) throw new IOException(); Items.Remove(name); }
 }
 
 public static class Make

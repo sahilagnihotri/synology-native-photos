@@ -1,0 +1,99 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace MySynologyPhotos.Library;
+
+/// <summary>
+/// Downloaded originals. The core downloads every time it is asked, so this
+/// looks on disk first. The files stay in the core's own folder, which the core
+/// empties on sign out and when the account changes.
+/// </summary>
+public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func<long> limitBytes)
+{
+    /// <summary>
+    /// The only extensions a local copy can get. The name comes from the NAS
+    /// and Windows picks a program by it, so ".exe" must never get through.
+    /// </summary>
+    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "avif", "dng", "cr2", "cr3", "nef", "arw", "orf",
+        "raf", "rw2", "pef", "srw", "mov", "mp4", "m4v", "avi", "mkv", "3gp", "3g2", "m2ts", "mts", "ts", "webm", "mpg", "mpeg", "wmv",
+    };
+
+    private readonly string _folder = Path.Combine(cacheFolder, "originals");
+    private readonly Dictionary<string, Task<string>> _running = [];
+
+    /// <summary>The path of the full file, from disk when it was downloaded before.</summary>
+    public Task<string> GetAsync(Space space, Asset asset)
+    {
+        lock (_running)
+        {
+            var name = LocalName(space, asset);
+            if (_running.TryGetValue(name, out var running)) return running;
+            var task = LoadAsync(space, asset, Path.Combine(_folder, name));
+            if (task.IsCompleted) return task;
+            _running[name] = task;
+            _ = task.ContinueWith(_ => { lock (_running) _running.Remove(name); }, TaskScheduler.Default);
+            return task;
+        }
+    }
+
+    private async Task<string> LoadAsync(Space space, Asset asset, string path)
+    {
+        if (File.Exists(path))
+        {
+            Touch(path);
+            return path;
+        }
+        var downloaded = await client.Remote(c => c.DownloadOriginal(space, asset.unitId, asset.cacheKey)).ConfigureAwait(false);
+        File.Move(downloaded, path, overwrite: true);
+        Prune(path);
+        return path;
+    }
+
+    /// <summary>Removes the files not used for the longest time until the rest fits.</summary>
+    internal void Prune(string? keep = null)
+    {
+        try
+        {
+            var files = new DirectoryInfo(_folder).GetFiles().OrderByDescending(f => f.LastWriteTimeUtc).ToArray();
+            long total = 0;
+            foreach (var file in files)
+            {
+                total += file.Length;
+                if (total <= limitBytes() || file.FullName == keep) continue;
+                try { file.Delete(); total -= file.Length; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // in use: next time
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static string LocalName(Space space, Asset asset) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{space}/{asset.unitId}/{asset.cacheKey}")))[..32]
+        + "." + Extension(asset);
+
+    internal static string Extension(Asset asset)
+    {
+        var name = Path.GetExtension(asset.filename.Trim()).TrimStart('.').ToLowerInvariant();
+        var isVideo = asset.mediaKind == MediaKind.Video;
+        // The video part of a Live Photo carries the name of its still.
+        if (Extensions.Contains(name) && !(isVideo && name is ("heic" or "heif" or "jpg" or "jpeg"))) return name;
+        var container = asset.containerType.Trim().ToLowerInvariant();
+        return isVideo ? (Extensions.Contains(container) ? container : "mov") : "jpg";
+    }
+
+    /// <summary>A name for a copy the user saves: only a file name, valid on Windows, with a media extension.</summary>
+    public static string CopyName(Asset asset)
+    {
+        var last = asset.filename.Replace('\\', '/').Split('/')[^1];
+        var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ', '.');
+        return $"{(stem.Length == 0 ? "photo" : stem)}.{Extension(asset)}";
+    }
+
+    private static void Touch(string path)
+    {
+        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}

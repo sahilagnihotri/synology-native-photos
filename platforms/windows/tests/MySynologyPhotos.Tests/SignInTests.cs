@@ -137,6 +137,32 @@ public class SignInTests
         m.RememberMe = remember;
         await m.SubmitAsync();
         Assert.Equal(remember, _secrets.LoadSession("https://nas:5001", "me") is not null);
+        Assert.Equal(remember, _secrets.LoadDeviceToken("https://nas:5001", "me") is not null);
+    }
+
+    [Fact]
+    public async Task Turning_remember_me_off_removes_an_older_device_token()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _secrets.SaveDeviceToken("https://nas:5001", "me", "old");
+        var m = Model();
+        m.RememberMe = false;
+        await m.SubmitAsync();
+        Assert.Null(_secrets.LoadDeviceToken("https://nas:5001", "me"));
+    }
+
+    [Fact]
+    public async Task A_session_that_could_not_be_removed_is_not_used_after_sign_out()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("SignOut", _ => null).On("RestoreSession", _ => SessionState.Valid);
+        var m = Model();
+        await m.SubmitAsync();
+        _store.FailDelete = true;
+        await m.SignOutAsync();
+        Assert.Contains("did not remove", m.Message);
+        Assert.NotNull(_secrets.LoadSession("https://nas:5001", "me"));
+        Assert.False(await Model().RestoreAsync());
     }
 
     [Theory, InlineData(SessionState.Valid, true), InlineData(SessionState.Expired, false)]

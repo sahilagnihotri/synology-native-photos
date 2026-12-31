@@ -57,6 +57,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     private readonly HashSet<int> _failed = [];
     private Dictionary<int, Asset> _stale = [];
     private int _generation;
+    /// <summary>Changes whenever a place may mean another photo: a new list or a reload.</summary>
+    public int Generation => _generation;
 
     public PhotoQuery Query { get; private set; } = new PhotoQuery.Library(Space.Personal);
     public int Count { get; private set; }
@@ -65,6 +67,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     public bool IsReady { get; private set; }
     public string? Error { get; private set; }
 
+    /// <summary>A new generation started. Places selected before it are void.</summary>
+    public event Action? Restarted;
     /// <summary>The number of photos or the sections changed.</summary>
     public event Action? LayoutChanged;
     /// <summary>Photos from the first index, that many, are now available.</summary>
@@ -97,6 +101,7 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
         _loading.Clear();
         _failed.Clear();
         Error = null;
+        Restarted?.Invoke();
         if (Query.GrowsWhilePaging) { await LoadPageAsync(0); return; }
         try
         {
@@ -198,9 +203,10 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     /// cannot all be loaded or the list changed meanwhile: acting on a part, or
     /// on whatever moved into those places, would be wrong.
     /// </summary>
-    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices)
+    /// <param name="generation">The <see cref="Generation"/> the places were selected in.</param>
+    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices, int generation)
     {
-        var generation = _generation;
+        if (generation != _generation) return null;
         foreach (var page in indices.Select(i => i / pageSize).Distinct().Order())
         {
             if (!_loaded.Contains(page)) await LoadPageAsync(page);

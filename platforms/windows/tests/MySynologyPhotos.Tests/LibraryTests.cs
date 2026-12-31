@@ -162,11 +162,11 @@ public class PhotoSourceTests
     public void A_selection_resolves_to_all_its_photos_or_to_nothing() => UiThread.Run(async () =>
     {
         await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
-        Assert.Equal([2L, 24L], (await _source.ResolveAsync([24, 2]))!.Select(a => a.id));
-        Assert.Null(await _source.ResolveAsync([2, 30]));
+        Assert.Equal([2L, 24L], (await _source.ResolveAsync([24, 2], _source.Generation))!.Select(a => a.id));
+        Assert.Null(await _source.ResolveAsync([2, 30], _source.Generation));
         _fake.On("FetchAssets", _ => throw new CoreException.Network("down"));
         await _source.ReloadAsync();
-        Assert.Null(await _source.ResolveAsync([2]));
+        Assert.Null(await _source.ResolveAsync([2], _source.Generation));
     });
 
     [Fact]
@@ -175,11 +175,25 @@ public class PhotoSourceTests
         await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
         using var gate = new ManualResetEventSlim();
         _fake.On("FetchAssets", _ => { gate.Wait(5000); return new[] { Make.Asset(2) }; });
-        var selected = _source.ResolveAsync([0]);
+        var selected = _source.ResolveAsync([0], _source.Generation);
         await _source.ShowAsync(Favorites); // other photos now sit in the same places
         Assert.NotNull(_source[0]);
         gate.Set();
         Assert.Null(await selected);
+    });
+
+    [Fact]
+    public void A_selection_made_before_a_reload_is_void() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        var before = _source.Generation;
+        var restarted = 0;
+        _source.Restarted += () => restarted++;
+        await _source.ReloadAsync();
+        await _source.EnsureAsync(0, 5);
+        Assert.Null(await _source.ResolveAsync([2], before));
+        Assert.NotNull(await _source.ResolveAsync([2], _source.Generation));
+        Assert.Equal(1, restarted);
     });
 
     [Fact]

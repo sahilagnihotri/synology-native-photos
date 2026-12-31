@@ -127,7 +127,7 @@ public sealed partial class SignInModel : ObservableObject
     /// <summary>Continues the remembered session. False means the user has to sign in.</summary>
     public async Task<bool> RestoreAsync()
     {
-        if (!_settings.RememberMe || _settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return false;
+        if (!_settings.RememberMe || !_settings.SessionActive || _settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return false;
         var (host, username) = (CleanHost(_settings.Host), _settings.Username);
         try
         {
@@ -157,12 +157,13 @@ public sealed partial class SignInModel : ObservableObject
     /// <summary>Always ends on the sign in page, also when the NAS cannot be reached.</summary>
     public async Task SignOutAsync()
     {
-        TryClearSession();
+        var removed = TryClearSession();
         try { await _client.Account(async c => { await c.SignOut(); return true; }); }
         catch (Exception) { }
         Password = OtpCode = "";
         ShowOtp = false;
-        Message = null;
+        Message = removed ? null
+            : "You are signed out, but Windows Credential Manager did not remove the old session. It will not be used again.";
         Stage = SignInStage.Ready;
     }
 
@@ -171,13 +172,22 @@ public sealed partial class SignInModel : ObservableObject
         // Keeping secrets is best effort: without them the user signs in again next time.
         try
         {
-            if (session.deviceDid is { Length: > 0 } token) _secrets.SaveDeviceToken(host, session.username, token);
-            if (RememberMe) _secrets.SaveSession(host, session);
-            else _secrets.ClearSession(host, session.username);
+            // The device token stands in for the two-factor code, so it follows the same choice.
+            if (RememberMe)
+            {
+                if (session.deviceDid is { Length: > 0 } token) _secrets.SaveDeviceToken(host, session.username, token);
+                _secrets.SaveSession(host, session);
+            }
+            else
+            {
+                _secrets.ClearSession(host, session.username);
+                _secrets.ClearDeviceToken(host, session.username);
+            }
         }
         catch (Exception) { }
         _account = (host, session.username);
         (_settings.Host, _settings.Username, _settings.RememberMe) = (host, session.username, RememberMe);
+        _settings.SessionActive = RememberMe;
         _settings.Save();
         Password = OtpCode = "";
         ShowOtp = false;
@@ -210,9 +220,12 @@ public sealed partial class SignInModel : ObservableObject
         return true;
     }
 
-    private void TryClearSession()
+    private bool TryClearSession()
     {
-        try { _secrets.ClearSession(_account.Host, _account.Username); } catch (Exception) { }
+        _settings.SessionActive = false;
+        _settings.Save();
+        try { _secrets.ClearSession(_account.Host, _account.Username); return true; }
+        catch (Exception) { return false; }
     }
 
     private void Fail(string message)

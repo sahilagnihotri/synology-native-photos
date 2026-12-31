@@ -55,6 +55,15 @@ public class DeleteTests
     }
 
     [Fact]
+    public async Task Shared_photos_get_the_warning_and_no_undo()
+    {
+        var ask = Assert.IsType<DeleteCheck.Ask>(await _model.CheckAsync(Space.Shared, [Make.Asset(1)]));
+        Assert.Contains("permanent and cannot be undone", ask.Message);
+        await _model.ConfirmAsync(ask.Request);
+        Assert.False(_model.CanUndo);
+    }
+
+    [Fact]
     public async Task Undo_restores_the_exact_file()
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);

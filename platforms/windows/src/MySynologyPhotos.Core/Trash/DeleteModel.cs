@@ -41,6 +41,8 @@ public sealed class DeleteModel(PhotosClient client)
                 "The recycle bin for home folders is turned off in DSM, so a delete would be permanent. "
                 + "This app will not delete anything until it is on. To turn it on, open DSM Control Panel, "
                 + "then User, then Advanced, and under Enable user home service select Enable Recycle Bin.");
+        // The NAS answers for home folders only. Shared photos have another recycle bin.
+        if (space != Space.Personal) status = RecycleBinStatus.Unknown;
         return new DeleteCheck.Ask(new DeleteRequest(space, [.. assets]),
             assets.Count == 1 ? "Delete Photo" : "Delete Photos", Question(assets.Count, status));
     }
@@ -63,7 +65,7 @@ public sealed class DeleteModel(PhotosClient client)
         try
         {
             await client.Remote(c => c.DeleteAssets(request.Space, [.. request.Assets.Select(a => a.id)]));
-            _lastDeleted = request.Assets;
+            _lastDeleted = request.Space == Space.Personal ? request.Assets : []; // undo looks in the home recycle bin
             return null;
         }
         catch (Exception e) { return e.UserMessage("Could not delete the selected items."); }

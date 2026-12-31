@@ -8,6 +8,8 @@ public sealed class AppSettings
     public string Host { get; set; } = "";
     public string Username { get; set; } = "";
     public bool RememberMe { get; set; } = true;
+    /// <summary>False from sign out on, so a session that could not be removed from Credential Manager is not used again.</summary>
+    public bool SessionActive { get; set; }
     public double ThumbnailSize { get; set; } = 160;
     public string Theme { get; set; } = "Default";
     public int OriginalsLimitMegabytes { get; set; } = 2048;

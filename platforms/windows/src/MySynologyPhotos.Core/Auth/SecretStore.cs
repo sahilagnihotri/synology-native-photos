@@ -193,6 +193,8 @@ public sealed class AccountSecrets(ISecretStore store)
     public void SaveDeviceToken(string host, string username, string token) =>
         store.Write(Account("device", host, username), Encoding.UTF8.GetBytes(token));
 
+    public void ClearDeviceToken(string host, string username) => store.Delete(Account("device", host, username));
+
     public byte[]? LoadCertificate(string host) => store.Read($"certificate:{HostKey(host)}");
     public void SaveCertificate(string host, byte[] der) => store.Write($"certificate:{HostKey(host)}", der);
 
