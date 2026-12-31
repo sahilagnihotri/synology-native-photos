@@ -19,4 +19,4 @@ scripts/test.sh               # core and macOS unit tests
 scripts/ci/ci.sh              # the full local CI gate
 ```
 
-Licensed under the terms in `LICENSE`.
+Author: Sahil Agnihotri. Copyright (c) 2026 Sahil Agnihotri, under the MIT License in `LICENSE`.

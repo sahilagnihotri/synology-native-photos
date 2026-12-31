@@ -1,5 +1,8 @@
 <Project>
   <PropertyGroup>
+    <Authors>Sahil Agnihotri</Authors>
+    <Company>Sahil Agnihotri</Company>
+    <Copyright>Copyright (c) 2026 Sahil Agnihotri</Copyright>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

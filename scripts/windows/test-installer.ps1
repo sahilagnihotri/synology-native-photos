@@ -37,6 +37,7 @@ try {
     Assert 'the license texts are there' ((Get-Item "$folder\licenses\ThirdPartyNotices.txt").Length -gt 100KB)
     Assert 'the Start menu has it' (Test-Path $link)
     Assert 'Windows lists it under installed apps' ((Get-ItemProperty $key).DisplayName -like 'MySynology Photos*')
+    Assert 'Windows shows the author' ((Get-ItemProperty $key).Publisher -eq 'Sahil Agnihotri' -and (Get-Item $exe).VersionInfo.LegalCopyright -like '*Sahil Agnihotri')
     Assert 'the app and the uninstaller are signed' (-not (Get-ChildItem $folder -Filter *.exe | Get-AuthenticodeSignature | Where-Object { $_.Status -in 'NotSigned', 'HashMismatch' }))
     $app = Start-App
     Assert 'it made its data folder' (Test-Path "$data\db")

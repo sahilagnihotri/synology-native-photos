@@ -61,6 +61,6 @@ Copy-Item (Join-Path (Invoke-Native rustc --print sysroot) 'share\doc\rust\COPYR
 Copy-Item (Join-Path $RepoRoot 'LICENSE') "$out\MySynologyPhotos.txt"
 $line = '=' * 78
 $body = foreach ($text in $texts.Keys) { "$line`n$($texts[$text] -join "`n")`n$line`n`n$text`n" }
-$head = "MySynology Photos for Windows contains the libraries below. Each block names the`nlibraries and then their license. The source of a library is at the address`nbehind its name. The Rust standard library is in RustStandardLibrary.html.`nThe map comes from Natural Earth and SQLite from sqlite.org; both are in the`npublic domain.`n"
+$head = "MySynology Photos for Windows. Author: Sahil Agnihotri.`nCopyright (c) 2026 Sahil Agnihotri. Its own license (MIT) is in MySynologyPhotos.txt.`n`nIt contains the libraries below. Each block names the`nlibraries and then their license. The source of a library is at the address`nbehind its name. The Rust standard library is in RustStandardLibrary.html.`nThe map comes from Natural Earth and SQLite from sqlite.org; both are in the`npublic domain.`n"
 [IO.File]::WriteAllText("$out\ThirdPartyNotices.txt", (("$head`n" + ($body -join "`n")) -replace "`n", "`r`n"))
 Write-Step "License texts: $($crates.Count) crates, $($packages.Count) packages, $($texts.Count) different texts"

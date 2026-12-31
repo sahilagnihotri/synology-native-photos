@@ -6,6 +6,10 @@
 AppId={{6B0E2C57-3C0B-4B7E-9C58-7D1B7C6A9F21}
 AppName=MySynology Photos
 AppVersion={#AppVersion}
+AppPublisher=Sahil Agnihotri
+AppCopyright=Copyright (c) 2026 Sahil Agnihotri
+VersionInfoCompany=Sahil Agnihotri
+VersionInfoCopyright=Copyright (c) 2026 Sahil Agnihotri
 AppVerName=MySynology Photos {#AppVersion}
 VersionInfoVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\MySynologyPhotos

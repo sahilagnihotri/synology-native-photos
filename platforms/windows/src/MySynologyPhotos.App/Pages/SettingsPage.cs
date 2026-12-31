@@ -99,7 +99,7 @@ internal sealed partial class SettingsPage : UserControl
                     Head("Account"), Note($"{settings.Username} on {settings.Host}"), signOut,
                     Head("Appearance"), theme,
                     Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Signing out removes them all."), usage, clear, memory,
-                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), licenses, versions,
+                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nAuthor: Sahil Agnihotri\nCopyright \u00a9 2026 Sahil Agnihotri, MIT License\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), licenses, versions,
                 },
             },
         };

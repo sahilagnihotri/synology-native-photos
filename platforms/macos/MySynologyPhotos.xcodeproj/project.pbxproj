@@ -1222,7 +1222,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../build/macos/PhotosCore.xcframework/macos-arm64/Headers";
 				INFOPLIST_KEY_CFBundleDisplayName = "MySynology Photos";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Sahil Agnihotri";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1335,7 +1335,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../build/macos/PhotosCore.xcframework/macos-arm64/Headers";
 				INFOPLIST_KEY_CFBundleDisplayName = "MySynology Photos";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Sahil Agnihotri";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
