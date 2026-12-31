@@ -6,7 +6,7 @@ search. It talks only to the NAS over the DSM Web API.
 
 - `core/`: shared Rust core (API client, sync, local index), exposed through UniFFI.
 - `platforms/macos/`: the macOS app (SwiftUI and AppKit).
-- `platforms/windows/`: planned.
+- `platforms/windows/`: the Windows app (WinUI 3), see `documentation/platforms/windows.md`.
 
 See `documentation/architecture.md` for how the pieces fit, and
 `documentation/platforms/` for per platform build and test notes.

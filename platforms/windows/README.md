@@ -1,4 +1,10 @@
-# Windows app (placeholder)
+# Windows app
 
-Nothing here yet. The Windows UI technology is still to be decided (WinUI 3 in
-C# over a C ABI, or a Rust native UI). See `documentation/platforms/windows.md`.
+WinUI 3 in C# over the shared Rust core. How to install, build, test and sign
+it: `documentation/platforms/windows.md`.
+
+- `src/MySynologyPhotos.Interop`: the generated C# bindings of the core
+- `src/MySynologyPhotos.Core`: the logic without any UI, covered by the tests
+- `src/MySynologyPhotos.App`: the app
+- `tests/MySynologyPhotos.Tests`: the tests of the logic
+- `installer/setup.iss`: the setup program

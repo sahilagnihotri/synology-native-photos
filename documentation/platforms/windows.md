@@ -1,19 +1,74 @@
 # Windows app
 
-Not built yet. `platforms/windows/` is a placeholder.
+A WinUI 3 app in C# with the features of the Mac app: library grid, viewer,
+video, delete and Recently Deleted, albums, people, places, tags, favorites,
+search, filters, map and the editor. Design and decisions:
+`documentation/plans/done/2026-12-31-windows-app.md`.
 
-## Open decision
+## Install
 
-The UI technology is not chosen: WinUI 3 in C# over a C ABI, or a Rust native
-UI. The repo layout does not depend on the choice. See
-`windows-handover.md` in this folder for the trade offs and the first milestone
-(read only browse).
+Run `MySynologyPhotos-Setup-<version>.exe` on Windows 10 (version 2004) or
+later, 64 bit. It installs for the current user, asks for no administrator and
+brings everything it needs. Run a newer one to update; the sign in stays.
 
-## What works today
+The installer is signed with a self signed certificate, so Windows does not
+know the publisher. A file that came from the internet or a chat shows "Windows
+protected your PC": choose More info, then Run anyway. A PC with Smart App
+Control turned on refuses the app; only a bought certificate helps there, see
+`documentation/plans/2026-12-31-proper-signing-certificate.md`.
 
-- The shared core is expected to build on Windows. The local gate there is
-  `pwsh scripts/ci/ci.ps1 core` (format, clippy, tests).
-- On a Mac, `scripts/windows/check-core.sh` cross checks the core for
-  `x86_64-pc-windows-msvc` with cargo-xwin, so Windows breakage in the core is
-  caught before it reaches the Windows machine.
-- `pwsh scripts/windows/setup.ps1` installs the core toolchain on Windows.
+### Optional: trust the certificate on your own PC
+
+Then Windows shows the signature as valid. It does not remove the "protected
+your PC" page. The certificate cannot issue others, so this trusts files signed
+with this one key and nothing else. In PowerShell as administrator, with the
+`MySynologyPhotos.cer` that the build puts in `build\windows`:
+
+    Import-Certificate MySynologyPhotos.cer -CertStoreLocation Cert:\LocalMachine\Root
+    Import-Certificate MySynologyPhotos.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+
+### What it keeps on the PC
+
+- Sign in, device trust and the approved certificate: Windows Credential
+  Manager, entries `MySynologyPhotos/...`
+- Index, thumbnails and opened originals: `%LOCALAPPDATA%\MySynologyPhotos`
+
+Signing out removes the session and the copies. The uninstaller asks whether to
+remove all of it. The photos on the NAS are not touched.
+
+## Build
+
+`pwsh scripts/windows/setup.ps1` installs the tools. Then:
+
+| Script in `scripts/windows` | What it does |
+|---|---|
+| `build-core.ps1` | `photoscore.dll` and the C# bindings |
+| `build-app.ps1` | the app, Release by default |
+| `installer.ps1` | the signed setup program in `build/windows` |
+| `cert.ps1` | finds or creates the signing certificate |
+| `sign.ps1` | the only place that signs |
+
+The certificate is created on first use and lives in the Windows certificate
+store of the build user. Its key cannot be exported, so another build PC makes
+its own. It is valid for five years, and signatures carry a timestamp, so they
+stay good after that. To sign with a bought certificate, set
+`MSP_SIGN_THUMBPRINT` to its thumbprint; nothing else changes.
+
+The version is `<Version>` in `MySynologyPhotos.App.csproj`.
+
+## Test
+
+| Command | What it covers |
+|---|---|
+| `pwsh scripts/ci/ci.ps1 all` | the local gate: core, bindings, app tests, UI test |
+| `scripts/windows/test-app.ps1` | the logic, in Debug and Release |
+| `scripts/windows/test-ui.ps1` | drives the real app with a sample library |
+| `scripts/windows/test-installer.ps1` | installs, updates and uninstalls. Stops if the app is in use on this PC |
+
+A Debug build started with the argument `demo` shows a made up library of
+20,000 photos without a NAS. Any password signs in; the code is 123456.
+
+WinUI draws nothing while the screen is off. A screenshot from a sleeping PC is
+blank even when the app is fine.
+
+On a Mac, `scripts/windows/check-core.sh` cross checks the core.

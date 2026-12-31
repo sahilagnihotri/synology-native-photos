@@ -1,5 +1,7 @@
 # Windows app and installer
 
+> **Status:** DONE
+
 Goal: a native Windows app with the features of the current Mac app, on the same
 Rust core, plus a signed installer that needs no admin rights.
 

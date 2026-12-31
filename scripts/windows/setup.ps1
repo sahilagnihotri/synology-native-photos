@@ -1,7 +1,6 @@
 # Windows development setup for synology-native-photos.
-# The Windows UI is a deferred, future phase (see documentation/plans). The
-# Rust core is cross-platform, and this script sets up the toolchain so the
-# shared crates build and test on Windows today (the gate is scripts/ci/ci.ps1).
+# Installs what the shared Rust core and the Windows app need to build and test
+# (the gate is scripts/ci/ci.ps1). installer.ps1 fetches Inno Setup by itself.
 #
 # Usage:
 #   pwsh scripts/windows/setup.ps1            # install whatever is missing
@@ -58,7 +57,7 @@ function Get-MsvcInstallPath {
     return $null
 }
 
-Info "Windows setup (core toolchain only; UI is a future phase)."
+Info "Windows setup: Rust, the C++ toolset and .NET."
 Write-Host ""
 
 # --- Rust ---
@@ -136,6 +135,22 @@ if ($msvc) {
     else { Fail "Build Tools install did not produce a C++ toolset. Install the 'Desktop development with C++' workload by hand." }
 } else {
     Fail "Visual Studio Build Tools missing and winget is unavailable. Install the 'Desktop development with C++' workload from https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+}
+
+# --- .NET SDK ---
+Write-Host ""
+Write-Host ".NET SDK"
+$sdks = @(if (Have "dotnet") { dotnet --list-sdks | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge 10 } })
+if ($sdks.Count -gt 0) {
+    Ok ".NET SDK $(($sdks[-1] -split ' ')[0])"
+} elseif ($Verify) {
+    Fail ".NET SDK 10 or later not found (needed for the app; the core builds without it)."
+} elseif (Have "winget") {
+    Info "Installing the .NET 10 SDK via winget..."
+    winget install --id Microsoft.DotNet.SDK.10 --exact --accept-package-agreements --accept-source-agreements
+    if ($LASTEXITCODE -ne 0) { Fail "The .NET SDK install exited with code $LASTEXITCODE" } else { Ok ".NET SDK installed; open a new terminal to use it" }
+} else {
+    Fail ".NET SDK 10 missing and winget is unavailable. See https://dotnet.microsoft.com/download"
 }
 
 # --- UniFFI bindgen: project-driven, same as macOS ---

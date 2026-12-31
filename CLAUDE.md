@@ -38,7 +38,7 @@ A native macOS app (Apple Photos-like: browse, view, edit, delete, albums, searc
 
 - `core/`: shared Rust core (Cargo workspace manifest at the repo root), exposed through UniFFI.
 - `platforms/macos/`: the macOS app. Edit `project.yml`, then `xcodegen generate` (outside the sandbox) and commit both. Generated Swift bindings live in `platforms/macos/Generated/` and are tracked.
-- `platforms/windows/`: placeholder until the Windows UI technology is chosen.
+- `platforms/windows/`: the Windows app (WinUI 3, C#). See `documentation/platforms/windows.md`. The C# bindings in `src/MySynologyPhotos.Interop/Generated/` are tracked.
 - `build/`: every build output (xcframework, GitVersion.swift, dmg), gitignored.
 - `scripts/shared`, `scripts/macos`, `scripts/windows`; `scripts/test.sh core|macos|windows|all`; `scripts/ci/ci.sh` is the local CI gate.
 - `documentation/architecture.md` has the one page overview.
@@ -46,7 +46,6 @@ A native macOS app (Apple Photos-like: browse, view, edit, delete, albums, searc
 ## Deferred / TODO (not in current scope)
 
 - QuickConnect / DDNS remote-access support.
-- Windows UI (core is designed to allow it).
 - Any iCloud / Mac Photos library integration.
 
 ## Debugging against the real NAS (OTP handling)

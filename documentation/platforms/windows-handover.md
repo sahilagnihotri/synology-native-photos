@@ -1,5 +1,9 @@
 # Windows handover
 
+> **2026-12-31:** the app described as future work below is built. Start with
+> `documentation/platforms/windows.md` and `TODO.md`; this file is kept for the
+> background and the working rules.
+
 > **How to use this file.** On the Windows machine, open Claude Code in the cloned
 > repo and say:
 >

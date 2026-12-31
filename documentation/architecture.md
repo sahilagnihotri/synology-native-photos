@@ -12,7 +12,7 @@ that is not UI; each app is a thin native shell over it.
                                     |  FFI boundary (UniFFI)
               +---------------------+---------------------+
               |                                           |
-   platforms/macos (Swift)                     platforms/windows (pending)
+   platforms/macos (Swift)                     platforms/windows (C#)
    SwiftUI + AppKit app                        UI technology not chosen yet
 ```
 
@@ -41,8 +41,9 @@ components, so one pass emits two sets of bindings.
 - macOS: `make bindings` writes Swift into `platforms/macos/Generated/` (tracked),
   and `make xcframework` packages the static lib and headers into
   `build/macos/PhotosCore.xcframework` (gitignored).
-- Windows: not built yet. The bindings for the Windows app will be generated into
-  that app's own tree, the same way.
+- Windows: `scripts/windows/build-core.ps1` writes C# into
+  `platforms/windows/src/MySynologyPhotos.Interop/Generated/` (tracked) and builds
+  `photoscore.dll` into `build/windows/core` (gitignored).
 
 Anything a platform needs that is not UI belongs behind this boundary, so a
 second platform is a new shell, not a rewrite.
@@ -50,7 +51,7 @@ second platform is a new shell, not a rewrite.
 ## Platform apps
 
 - [macOS](platforms/macos.md): the shipped app.
-- [Windows](platforms/windows.md): planned, UI technology decision pending.
+- [Windows](platforms/windows.md): WinUI 3 in C#.
 
 ## Repo layout
 
@@ -58,11 +59,11 @@ second platform is a new shell, not a rewrite.
 core/                 shared Rust core
 platforms/macos/      macOS app (Xcode project generated from project.yml)
   Generated/          UniFFI Swift bindings and modulemap (tracked)
-platforms/windows/    placeholder until the UI technology is chosen
+platforms/windows/    the Windows app: src, tests, installer
 build/                all build outputs (gitignored)
 scripts/shared/       platform neutral scripts (core tests, helpers)
 scripts/macos/        macOS build, packaging and test scripts
-scripts/windows/      Windows setup and checks
+scripts/windows/      Windows setup, build, signing, installer and tests
 scripts/test.sh       test dispatcher: core | macos | windows | all
 documentation/        this page, platform pages, plans, reviews, research
 ```

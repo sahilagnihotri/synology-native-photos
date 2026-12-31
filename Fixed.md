@@ -2,6 +2,21 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: Windows app 1.0.0 with a signed installer
+
+- Windows app (`519b217`, `048c4be`, `9ff0f6f`, `392d700`, `2ce7f00`): WinUI 3
+  in C# over the shared core, with the features of the Mac app. Plan:
+  `documentation/plans/done/2026-12-31-windows-app.md`.
+- Signed per user installer (`9676e4e`): install, update over a running app and
+  uninstall are tested by `scripts/windows/test-installer.ps1`.
+- WIN-1: `setup.ps1` and `ci.ps1` run on Windows, and the core tests pass there.
+- VC-2 (`3e0284e`): the core tests need no `sqlite3` program any more.
+- R2-11 (`3e0284e`, `884f6cf`): a cache write that fails because the target is
+  open keeps the file when the contents are the same. Windows only.
+- Found by driving the real app: approving the certificate emptied the password
+  box, so the two-factor step failed (`2ce7f00`). `photoscore.dll` carried the
+  Windows user name in its source paths (`9676e4e`); the build now refuses that.
+
 ## Session 2026-11-29: REV-F2, VC-3 and VC-1
 
 Gates on `159be4d`: `scripts/ci/ci.sh core` exit 0 (Rust 492 passed, 0

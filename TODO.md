@@ -2,7 +2,32 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-11-29 (REV-F2, VC-1 and VC-3 closed, each seen failing first; Rust 492/0/1, Swift 529/0/0, FFI smoke and Windows cross check pass)
+Last Updated: 2026-12-31 (Windows app 1.0.0 with a signed installer; C# 103/0/0 in Debug and Release, UI test 33 checks, installer test pass on Windows. Mac gates owed, see WIN-4)
+
+## 2026-12-31: Windows app 1.0.0
+
+Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
+1.0.0, installer in `build/windows` only, not published. Open:
+
+- [ ] WIN-4: run `scripts/ci/ci.sh all` on the Mac. `3e0284e` and `884f6cf`
+  touched the shared core. The new behaviour is behind `#[cfg(windows)]`, but
+  the Mac build and the Swift tests cannot run on Windows.
+- [ ] WIN-5: use the Windows app against the real NAS. So far it ran with a
+  sample library only; the core DLL is tested through FFI without a NAS. Check
+  sign in with a two-factor code, the first crawl, a video, one delete with
+  undo, and one saved edit.
+- [ ] WIN-6 (low, both apps): day headings use UTC days, the time under a photo
+  uses the time zone of the computer. A photo of 00:35 can sit under the day
+  before. Find out on the NAS whether Synology's `time` is the camera's clock
+  written as UTC; then both apps should show it in UTC.
+- [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
+  tiles would send places of photos to a map service, so that is Sahil's call.
+- [ ] WIN-8 (low): drag photos from the grid to Explorer. "Save a copy" does
+  the job today.
+- [ ] WIN-9: before the installer is given to others, add the license texts of
+  the libraries in it (Win2D, CommunityToolkit, .NET, the Rust crates).
+- [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
+  and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 
 ## 2026-11-29: after REV-F2, VC-1 and VC-3
 
@@ -34,10 +59,6 @@ unless stated):
   loaded machine), and `photoscore/src/lib.rs` about line 1107 walks it again
   for every page the UI asks for. Fix: cache one walk per listing session or
   page lazily.
-- [ ] VC-2 (low): `delete_assets_reports_success_when_only_the_local_removal_fails`
-  shells out to the `sqlite3` command and panics where it is missing (a
-  Windows or minimal CI host). Inject the failure through rusqlite instead,
-  or skip with a visible message.
 - [ ] VC-4 (low): clearing cached originals on an account switch (not sign
   out) has no test of its own; it is covered only because
   `clear_account_caches` is shared with `sign_out`.
@@ -66,7 +87,6 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] R2-3 (medium): a saved edit can be silently dropped: upload uses overwrite=false, which DSM treats as "skip". Partly done: a skipped upload is now an error (`7544243`) and the edited file name carries the date (`465d445`). Open: the skip reply shape (`data.blSkip`) is unverified on the real NAS, needs one measured upload.
   - [ ] R2-7 (medium): every local read fails for the whole duration of a crawl or Refresh.
   - [ ] R2-9 (medium): download_original and video playback hold the whole original in memory and re-download it every time.
-  - [ ] R2-11 (low): Windows: atomic cache write fails when the target is open. Cannot be tested from the Mac. Do it with the Windows work.
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
   - [ ] R3-9 (low): tests that cannot fail or pin the hazard.
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: old temp files (VC-5), and the cache still grows across launches while signed in.
@@ -140,16 +160,6 @@ Dispatch state and owned paths are in `tasks.md`.
   in the local index. Options: keep it, apply an empty listing on the second
   identical one, or add a "rebuild local index" action in the app. Running
   assumption: keep it (the conservative choice).
-- [ ] WIN-1 (partly done): `scripts/windows/check-core.sh` now runs for real
-  and passes (see `Fixed.md`). Still open: `scripts/ci/ci.ps1` and
-  `scripts/windows/setup.ps1` have never been EXECUTED. `setup.ps1` was fixed by
-  reading only (`7705f48`). PowerShell 7.7.0 for macOS is unpacked at
-  `~/.cache/claude-sandbox/pwsh/pwsh`, but running it from the agent session was
-  refused by the permission classifier. To exercise them on the Mac:
-  `~/.cache/claude-sandbox/pwsh/pwsh -NoProfile -File scripts/ci/ci.ps1 core` and
-  `... -File scripts/windows/setup.ps1 -Verify` (the MSVC check is expected to
-  fail off Windows). Tests have also never RUN on Windows: the cross check type
-  checks and lints, it does not link or execute.
 - [ ] WIN-2: the winget branch of `scripts/windows/setup.ps1` that installs the
   Visual Studio Build Tools has never run. Exercise it on a Windows machine
   without Visual Studio.
@@ -171,7 +181,6 @@ Dispatch state and owned paths are in `tasks.md`.
 
 Layout is now `core/`, `platforms/macos`, `platforms/windows`, `build/`, `scripts/{shared,macos,windows,ci}`.
 `scripts/ci/ci.sh all` is the local gate (measured 2026-11-26: Rust 449/0/1, Swift 518/0/0).
-Windows work continues on the Windows machine from `documentation/platforms/windows-handover.md`.
 
 - [ ] `.github/workflows/ci.yml` (manual, `stable` only) is untested; the Xcode on `macos-latest` may be older than the macOS 26 deployment target. Creating `stable` is Sahil's call.
 
@@ -297,4 +306,3 @@ Bigger bets:
 ## Phase 3+
 
 - [ ] QuickConnect / DDNS remote access.
-- [ ] Windows UI (core already designed to allow it).
