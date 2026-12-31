@@ -38,12 +38,19 @@ public sealed class PhotoGrid : UserControl
     private readonly TextBlock _pinnedDay = Ui.Strong();
     private readonly Border _pinned;
     private HashSet<int> _beforeMarquee = [];
+    /// <summary>The wait for the end of the list, for a selection up to it. Null when there is none, or something else came first.</summary>
+    private object? _findingEnd;
 
     public Selection Selection { get; }
     /// <summary>The list the selection was made on, see <see cref="PhotoSource.Generation"/>.</summary>
     public int SelectionGeneration { get; private set; }
     public event Action<int>? Opened;
     public event Action? DeleteRequested;
+    /// <summary>The user wants everything up to the end selected, and the end is not known yet.</summary>
+    public bool IsFindingEnd => _findingEnd is not null;
+    public event Action? FindingEndChanged;
+    /// <summary>The end could not be found, so nothing was selected.</summary>
+    public event Action? EndNotFound;
     /// <summary>Right click or the menu key: where to show the menu, whether at the pointer, and whether it is about the selected photos.</summary>
     public event Action<Control, bool, bool>? MenuRequested;
     /// <summary>What a drag of the selected photos carries. Null when there is nothing to drag yet.</summary>
@@ -75,14 +82,14 @@ public sealed class PhotoGrid : UserControl
         _scroll.ScrollChanged += (_, _) => Realize();
         // Later, because the size of the canvas cannot change in the middle of a layout.
         _scroll.SizeChanged += (_, _) => Dispatcher.UIThread.Post(() => Relayout(keepPlace: true), DispatcherPriority.Render);
-        Selection.Changed += UpdateStates;
+        Selection.Changed += () => { StopFindingEnd(); UpdateStates(); }; // also when the list starts again
         GotFocus += (_, e) => { _isFocusShown = e.NavigationMethod != NavigationMethod.Pointer; UpdateStates(); };
         LostFocus += (_, _) => { _isFocusShown = false; UpdateStates(); };
         _canvas.PointerPressed += OnPressed;
         _canvas.PointerMoved += OnMoved;
         _canvas.PointerReleased += OnReleased;
         _canvas.PointerCaptureLost += (_, _) => { _clicked = -1; _dragStart = null; EndMarquee(); };
-        _canvas.DoubleTapped += (_, e) => { if (HitTest(e.GetPosition(_canvas)) is >= 0 and var i) Opened?.Invoke(i); };
+        _canvas.DoubleTapped += (_, e) => { if (HitTest(e.GetPosition(_canvas)) is >= 0 and var i) Open(i); };
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel); // before the scroll viewer takes it
         KeyDown += OnKey;
         ContextRequested += OnContext;
@@ -214,9 +221,37 @@ public sealed class PhotoGrid : UserControl
 
     private PhotoCell NewCell() => new()
     {
-        OpenRequested = i => Opened?.Invoke(i),
+        OpenRequested = Open,
         SelectRequested = (i, add) => { if (add) Selection.Toggle(i); else Selection.Only(i); },
     };
+
+    private void Open(int index)
+    {
+        StopFindingEnd();
+        Opened?.Invoke(index);
+    }
+
+    /// <summary>
+    /// Selects up to the end. The NAS gives no total for albums, Favorites and
+    /// searches, so the end has to be found first, and the user can go on meanwhile.
+    /// </summary>
+    private async void SelectToEnd(Action select)
+    {
+        var mine = _findingEnd = new object();
+        var end = _source!.LoadToEndAsync();
+        if (!end.IsCompleted) FindingEndChanged?.Invoke();
+        var found = await end;
+        if (_findingEnd != mine) return;
+        StopFindingEnd();
+        if (found) select(); else EndNotFound?.Invoke();
+    }
+
+    private void StopFindingEnd()
+    {
+        if (!IsFindingEnd) return;
+        _findingEnd = null;
+        FindingEndChanged?.Invoke();
+    }
 
     private void Fill(PhotoCell cell) => cell.Show(_source![cell.Index], _source.Query.Home, _services!.Thumbnails);
 
@@ -261,6 +296,7 @@ public sealed class PhotoGrid : UserControl
         var point = e.GetCurrentPoint(_canvas);
         if (!point.Properties.IsLeftButtonPressed) return;
         Focus(NavigationMethod.Pointer);
+        StopFindingEnd();
         var (shift, control) = (e.KeyModifiers.HasFlag(KeyModifiers.Shift), e.KeyModifiers.HasFlag(KeyModifiers.Control));
         var index = HitTest(point.Position);
         if (index >= 0)
@@ -345,7 +381,13 @@ public sealed class PhotoGrid : UserControl
             _ => null,
         };
         e.Handled = true;
-        if (move is { } m)
+        if (move == GridMove.End && shift) SelectToEnd(() =>
+        {
+            if (_source!.Count == 0) return;
+            Selection.ExtendTo(_source.Count - 1);
+            BringIntoView(_source.Count - 1);
+        });
+        else if (move is { } m)
         {
             var to = _layout.Move(Selection.Focus, m, _scroll.Viewport.Height);
             if (to < 0) return;
@@ -356,11 +398,16 @@ public sealed class PhotoGrid : UserControl
         else if (e.Key is Key.Enter or Key.Space && Selection.Focus >= 0)
         {
             if (Ui.IsHeld) return; // held down: it opened already, or it just closed the viewer
-            if (control) Selection.Toggle(Selection.Focus); else Opened?.Invoke(Selection.Focus);
+            if (control) Selection.Toggle(Selection.Focus); else Open(Selection.Focus);
         }
-        else if (e.Key == Key.Delete && Selection.Count > 0) DeleteRequested?.Invoke();
-        else if (e.Key == Key.A && control) Selection.All(_layout.Count);
-        else if (e.Key == Key.Escape && Selection.Count > 0) Selection.Clear();
+        else if (e.Key == Key.Delete && Selection.Count > 0)
+        {
+            if (Ui.IsHeld) return;
+            StopFindingEnd();
+            DeleteRequested?.Invoke();
+        }
+        else if (e.Key == Key.A && control) SelectToEnd(() => Selection.All(_source!.Count));
+        else if (e.Key == Key.Escape && (Selection.Count > 0 || IsFindingEnd)) Selection.Clear();
         else e.Handled = false;
     }
 
@@ -368,6 +415,7 @@ public sealed class PhotoGrid : UserControl
     private void OnContext(object? sender, ContextRequestedEventArgs e)
     {
         e.Handled = true;
+        StopFindingEnd(); // the menu is about what is selected now
         if (e.TryGetPosition(_canvas, out var p))
         {
             var index = HitTest(p);

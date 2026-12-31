@@ -104,6 +104,8 @@ public sealed class LibraryPage : UserControl
 
         _photos.Opened += i => Opened?.Invoke(i);
         _photos.DeleteRequested += Delete;
+        _photos.FindingEndChanged += Update;
+        _photos.EndNotFound += () => _actions.Tell("The whole list could not be loaded, so nothing was selected. Try again.", Severity.Warning);
         _photos.DragRequested = async () =>
         {
             var space = _source.Query.Home;
@@ -231,7 +233,8 @@ public sealed class LibraryPage : UserControl
         _moreButton.IsVisible = _query.Home == Space.Personal;
         _zoom.IsVisible = selected == 0 || Bounds.Width is 0 or > 720; // a narrow window has no room for both
         var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
-        _status.Text = selected > 0 ? $"{selected:N0} of {count} selected"
+        _status.Text = _photos.IsFindingEnd ? "Finding all items..."
+            : selected > 0 ? $"{selected:N0} of {count} selected"
             : sync.IsRunning ? sync.Status
             : _source.IsReady ? count : "Loading...";
         _syncButton.IsEnabled = !sync.IsRunning;
