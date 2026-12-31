@@ -1,0 +1,163 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Platform.Storage;
+using MySynologyPhotos.Library;
+using MySynologyPhotos.Trash;
+
+namespace MySynologyPhotos.Desktop;
+
+/// <summary>What the user can do with photos, from the grid and from the viewer.</summary>
+public sealed class PhotoActions(MainWindow window, Services services)
+{
+    /// <summary>Photos were deleted, with their space and ids. Empty when it is not known which ones.</summary>
+    public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
+    /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
+    public event Action<IReadOnlySet<long>>? Undone;
+    /// <summary>A delete is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
+    public bool IsBusy { get; private set; }
+
+    /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
+    public async Task<bool> DeleteAsync(Space space, IReadOnlyList<Asset> assets)
+    {
+        if (IsBusy) return false;
+        IsBusy = true;
+        var account = services.Delete.Account;
+        try
+        {
+            switch (await services.Delete.CheckAsync(space, assets))
+            {
+                case DeleteCheck.Refuse refuse:
+                    if (await window.ShowDialogAsync(refuse.Title, refuse.Message, null, "OK") is null) window.ShowToast(refuse.Message, Severity.Warning);
+                    return false;
+                case DeleteCheck.Ask ask:
+                    if (!await AskAsync(ask.Title, ask.Message, "Delete")) return false;
+                    var error = await services.Delete.ConfirmAsync(ask.Request);
+                    if (account != services.Delete.Account) return false; // signed out meanwhile: nobody is there to tell
+                    if (error is not null)
+                    {
+                        window.ShowToast(error, Severity.Error);
+                        LibraryChanged?.Invoke(space, new HashSet<long>()); // a part may be gone
+                        return false;
+                    }
+                    break;
+                default: return false;
+            }
+        }
+        finally { IsBusy = false; }
+        window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
+        LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
+        return true;
+    }
+
+    /// <summary>The last delete can come back, also after its message is gone.</summary>
+    public bool CanUndo => services.Delete.CanUndo && !IsBusy;
+
+    public async void Undo()
+    {
+        if (!CanUndo) return;
+        var account = services.Delete.Account;
+        window.ShowToast("Restoring...");
+        var (problem, restored) = await services.Delete.UndoAsync();
+        if (account != services.Delete.Account) return;
+        window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.",
+            problem is null ? Severity.Success : Severity.Warning);
+        Undone?.Invoke(restored);
+        await services.Sync.SyncAsync();
+    }
+
+    public async Task SaveCopiesAsync(Space space, IReadOnlyList<Asset> assets)
+    {
+        if (assets.Count == 0) return;
+        try
+        {
+            string? folder = null, single = null;
+            if (assets.Count == 1)
+            {
+                var name = OriginalsStore.CopyName(assets[0]);
+                // No default extension: it would be added after the question about replacing a file, so another file could be replaced.
+                var file = await window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                { Title = "Save a copy", SuggestedFileName = name, ShowOverwritePrompt = true });
+                if (file is null) return;
+                single = file.TryGetLocalPath();
+            }
+            else
+            {
+                var folders = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Save copies in" });
+                if (folders.Count == 0) return;
+                folder = folders[0].TryGetLocalPath();
+            }
+            if (folder is null && single is null) { window.ShowToast("Choose a folder on this PC.", Severity.Warning); return; }
+
+            for (var i = 0; i < assets.Count; i++)
+            {
+                window.ShowToast(assets.Count == 1 ? "Saving..." : $"Saving {i + 1} of {assets.Count}...");
+                var source = await services.Originals.GetAsync(space, assets[i]);
+                if (single is not null) await Task.Run(() => File.Copy(source, single, overwrite: true)); // the picker asked about replacing
+                else await Task.Run(() => OriginalsStore.CopyAsNew(source, folder!, OriginalsStore.CopyName(assets[i])));
+            }
+            window.ShowToast(assets.Count == 1 ? $"Saved to {single}" : $"{assets.Count:N0} items saved to {folder}", Severity.Success);
+        }
+        catch (Exception e) { window.ShowToast(e.UserMessage($"Could not save the file. {e.Message}"), Severity.Error); }
+    }
+
+    /// <summary>More would keep the other program waiting for a very long time.</summary>
+    private const int DragLimit = 100;
+
+    private bool CanDrag(int count)
+    {
+        if (count <= DragLimit) return true;
+        window.ShowToast($"You can drag up to {DragLimit} items at a time. Use \"Save a copy\" for more.", Severity.Warning);
+        return false;
+    }
+
+    /// <summary>The account whose originals are being loaded.</summary>
+    private int? _fetching;
+
+    /// <summary>The mouse button is up long before a download ends, so the originals are fetched first and dragged after that.</summary>
+    private async void FetchForDrag(Space space, IReadOnlyList<Asset> assets)
+    {
+        var account = services.Delete.Account;
+        if (_fetching == account) { window.ShowToast("Still loading the originals. Drag them when they are ready."); return; }
+        _fetching = account;
+        window.ShowToast(assets.Count == 1 ? "Loading the original. Drag it again when it is ready." : $"Loading {assets.Count} originals. Drag them again when they are ready.");
+        try
+        {
+            for (var i = 0; i < assets.Count; i++)
+            {
+                if (i > 0) window.ShowProgress($"Loading original {i + 1} of {assets.Count}. Drag them again when they are ready.");
+                await services.Originals.GetAsync(space, assets[i]);
+                if (account != services.Delete.Account) return;
+            }
+            if (services.Originals.AreHere(space, assets)) window.ShowProgress(assets.Count == 1 ? "Ready to drag" : $"{assets.Count} originals are ready to drag", Severity.Success);
+            else window.ShowToast("These originals need more space than Settings allows for downloads. Use \"Save a copy\" instead.", Severity.Warning);
+        }
+        catch (Exception e) { if (account == services.Delete.Account) window.ShowToast(e.UserMessage("Could not load the originals."), Severity.Error); }
+        finally { if (_fetching == account) _fetching = null; }
+    }
+
+    /// <summary>Copies of the originals for another program. Null when there is nothing to drag yet.</summary>
+    public async Task<DataTransfer?> OfferAsync(Space space, IReadOnlyList<Asset> assets)
+    {
+        if (assets.Count == 0 || !CanDrag(assets.Count)) return null;
+        if (!services.Originals.AreHere(space, assets)) { FetchForDrag(space, assets); return null; }
+        try
+        {
+            var data = new DataTransfer();
+            foreach (var path in await services.Originals.CopyToDragAsync(space, assets))
+                if (await window.StorageProvider.TryGetFileFromPathAsync(path) is { } file) data.Add(DataTransferItem.CreateFile(file));
+            return data;
+        }
+        catch (Exception e) { window.ShowToast(e.UserMessage("Could not hand over the originals."), Severity.Error); return null; }
+    }
+
+    /// <summary>The edited copy is on the NAS.</summary>
+    public async Task CopySavedAsync()
+    {
+        window.ShowToast("Saved as a new photo in the Edited folder. The original is unchanged.", Severity.Success);
+        await services.Sync.SyncAsync();
+    }
+
+    public async Task<bool> AskAsync(string title, string message, string action) => await window.ShowDialogAsync(title, message, action, "Cancel") == true;
+
+    public void Tell(string message, Severity severity) => window.ShowToast(message, severity);
+}
