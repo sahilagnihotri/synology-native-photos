@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the libraries of both apps against the public lists of known security
+# Checks the libraries of the apps against the public lists of known security
 # problems. Run it before every release.
 #
 #   Rust   cargo audit on Cargo.lock (installs cargo-audit when it is missing)
@@ -30,7 +30,7 @@ fi
 
 if have dotnet; then
   step "== .NET libraries"
-  for project in platforms/windows/src/*/*.csproj; do
+  for project in platforms/windows/src/*/*.csproj platforms/linux/src/*/*.csproj; do
     # dotnet answers 0 even when it finds something, so read the report.
     if ! report="$(dotnet list "$project" package --vulnerable --include-transitive --format json)"; then
       err "$project: the check did not run (restore it first: scripts/windows/build-app.ps1)"
