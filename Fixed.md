@@ -9,6 +9,17 @@ Completed work with commit hashes. Newest at top.
   certificate. New core function `end_session`, which leaves the live session
   alone. 1 core and 4 Windows tests, 4 ways to undo it, each caught. Not tried
   against the real NAS.
+- WIN-8 (`bfd175f`): the new test `scripts/windows/test-input.ps1` uses the app
+  with a real mouse and keyboard, on the sample library only. It found and we
+  fixed: after a click on a photo the keys did nothing, in the grid and in the
+  viewer, and Tab did not move in the editor. The menu key, Shift+F10 and Delete
+  after a click failed for the same reason. The full test passed with the fixes:
+  shortcuts, menus, dragging to Explorer and to another program, zoom and pan,
+  the crop with Tab and arrow keys, Space on a video, and "Try again".
+- Gates on `bfd175f`: `ci.ps1 all` passes (core 515 passed, 0 failed, 1 ignored;
+  app 151/0/0 in Debug and in Release; UI test 90 checks). The installer from
+  this commit passed `test-installer.ps1`. SHA-256, replaces the ones below:
+  `6AA4AD95F6EB719AD0A1179458640A0DBC9E1CD268698144651B104720916B71`.
 - The Windows UI test covers "Try again" after a start without the NAS and a
   recycle bin with 3,000 items (88 checks).
 

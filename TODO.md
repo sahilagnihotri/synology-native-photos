@@ -2,7 +2,13 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (a replaced session is ended on the NAS; real mouse and keyboard test in progress, see WIN-8. The installer in `build/` is from before these changes. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (Windows 1.0.0 is finished and the installer in `build/windows` is current. A Linux app is being started, see LNX-1. Mac gates owed, see WIN-4)
+
+## 2026-12-31: Linux app
+
+- [ ] LNX-1: an app for Linux with a package. WinUI does not run on Linux, so
+  the screens are new; the Rust core and most of the C# logic are shared. Plan:
+  `documentation/plans/2026-12-31-linux-app.md`.
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -27,12 +33,6 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   bindings; the Mac app does not call it.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
-- [ ] WIN-8: `scripts/windows/test-input.ps1` uses the app with a real mouse and
-  keyboard on the sample library, when nobody uses the PC. Works: "Try again",
-  the shortcuts and menus in the library, dragging to Explorer and to another
-  program. Found and fixed, last run still owed: after a click on a photo the
-  keys did nothing (grid and viewer), and Tab did not move in the editor. Not
-  tried yet: moving an enlarged photo, Space on a video.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 - [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has
