@@ -3559,6 +3559,7 @@ mod core_tests {
                 .expect("self-signed cert generates");
         let cert_der = cert.der().to_vec();
         let key_der = signing_key.serialize_der();
+        #[allow(deprecated)] // see `crypto_provider` in transport.rs
         let server_config = rustls::ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(

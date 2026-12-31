@@ -56,6 +56,7 @@ async fn start_server(subject_alt_names: Vec<String>) -> TestTlsServer {
     let cert_der = cert.der().to_vec();
     let key_der = signing_key.serialize_der();
 
+    #[allow(deprecated)] // see `crypto_provider` in transport.rs
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(
@@ -325,6 +326,7 @@ async fn start_server_with_ca_signed_leaf(
         .expect("ca signs the leaf");
     let leaf_der = leaf_cert.der().to_vec();
 
+    #[allow(deprecated)] // see `crypto_provider` in transport.rs
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(

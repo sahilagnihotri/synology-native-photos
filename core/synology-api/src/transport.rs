@@ -185,6 +185,22 @@ pub fn build_client(connection: &Connection) -> Result<reqwest::Client, CoreErro
     })
 }
 
+/// The cryptography behind every TLS connection made here. Named in one place
+/// because rustls 0.23.48 marks `ring` as deprecated: it has no post-quantum
+/// key exchange. That is no weakness against today's attackers, and the other
+/// provider (aws-lc-rs) needs a C toolchain on every build machine.
+#[allow(deprecated)]
+fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
+/// What `rustls::ClientConfig::builder()` does, with the provider named.
+fn tls_client_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
+    rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("ring supports the default TLS versions")
+}
+
 /// Builds the rustls `ClientConfig` for the pinned path: a custom certificate
 /// verifier that accepts only the exact pinned leaf DER, with ALPN set to
 /// `http/1.1` to match the plain `use_rustls_tls()` path (reqwest otherwise
@@ -200,7 +216,7 @@ fn pinned_rustls_config(pinned_der: &[u8]) -> Result<rustls::ClientConfig, CoreE
     let verifier = PinnedCertVerifier {
         pinned_der: pinned_der.to_vec(),
     };
-    let mut config = rustls::ClientConfig::builder()
+    let mut config = tls_client_builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
@@ -256,7 +272,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertVerifier {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
 
@@ -270,12 +286,12 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertVerifier {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -312,7 +328,7 @@ pub async fn fetch_server_cert_der(host: &str) -> Result<CertInfo, CoreError> {
         captured: captured.clone(),
     };
 
-    let mut config = rustls::ClientConfig::builder()
+    let mut config = tls_client_builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();

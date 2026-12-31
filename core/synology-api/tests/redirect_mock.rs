@@ -145,6 +145,7 @@ async fn pinned_client_does_not_follow_a_redirect() {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
     let cert_der = cert.der().to_vec();
+    #[allow(deprecated)] // see `crypto_provider` in transport.rs
     let server_config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(

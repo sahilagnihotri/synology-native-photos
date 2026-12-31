@@ -3,6 +3,7 @@ name = "photoscore"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+authors.workspace = true
 
 [lib]
 crate-type = ["staticlib", "cdylib", "lib"]
