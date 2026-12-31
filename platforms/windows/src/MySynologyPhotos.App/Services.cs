@@ -17,6 +17,8 @@ public sealed class Services
     public SyncModel SyncOf(Space space) => space == Space.Shared ? SharedSync : Sync;
     public DeleteModel Delete { get; }
     public RecentlyDeletedModel Trash { get; }
+    /// <summary>Albums and favorites.</summary>
+    public Collections Collections { get; }
     public ThumbnailService Thumbnails { get; }
     public OriginalsStore Originals { get; }
 
@@ -31,6 +33,7 @@ public sealed class Services
         SharedSync = new SyncModel(Client, Space.Shared, turn);
         Delete = new DeleteModel(Client);
         Trash = new RecentlyDeletedModel(Client);
+        Collections = new Collections(Client, () => Delete.Account);
         Thumbnails = new ThumbnailService(Client, () => Settings.ThumbnailMemoryMegabytes * 1024L * 1024);
         Originals = new OriginalsStore(Client, paths.Cache, () => Settings.OriginalsLimitMegabytes * 1024L * 1024);
         Originals.RemoveOpened();

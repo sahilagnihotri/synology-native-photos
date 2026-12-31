@@ -835,6 +835,16 @@ static class _UniFFILib {
 
 
 
+
+
+
+
+
+
+
+
+
+
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
@@ -855,6 +865,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_add_to_album(IntPtr @ptr,long @albumId,RustBuffer @assetIds
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ulong uniffi_photoscore_fn_method_photoscore_asset_count(IntPtr @ptr,RustBuffer @space,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -867,7 +881,15 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_create_album(IntPtr @ptr,RustBuffer @name
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern RustBuffer uniffi_photoscore_fn_method_photoscore_date_histogram(IntPtr @ptr,RustBuffer @space,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_delete_album(IntPtr @ptr,long @albumId
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -967,6 +989,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_remove_from_album(IntPtr @ptr,long @albumId,RustBuffer @assetIds
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr uniffi_photoscore_fn_method_photoscore_restore_recently_deleted(IntPtr @ptr,RustBuffer @recyclePaths
     );
 
@@ -984,6 +1010,10 @@ static class _UniFFILib {
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr uniffi_photoscore_fn_method_photoscore_search_assets_filtered(IntPtr @ptr,RustBuffer @keyword,RustBuffer @filters,uint @offset,uint @limit
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_set_favorite(IntPtr @ptr,RustBuffer @assetIds,sbyte @favorite
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -1235,6 +1265,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_add_to_album(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_asset_count(
     );
 
@@ -1247,7 +1281,15 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_create_album(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_date_histogram(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_delete_album(
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -1347,6 +1389,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_remove_from_album(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_restore_recently_deleted(
     );
 
@@ -1364,6 +1410,10 @@ static class _UniFFILib {
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_search_assets_filtered(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_set_favorite(
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -1407,6 +1457,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_add_to_album();
+            if (checksum != 51898) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_add_to_album` checksum `51898`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_asset_count();
             if (checksum != 15676) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_asset_count` checksum `15676`, library returned `{checksum}`");
@@ -1414,8 +1470,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_crawl_progress();
-            if (checksum != 63576) {
-                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_crawl_progress` checksum `63576`, library returned `{checksum}`");
+            if (checksum != 37163) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_crawl_progress` checksum `37163`, library returned `{checksum}`");
             }
         }
         {
@@ -1425,9 +1481,21 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_create_album();
+            if (checksum != 62112) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_create_album` checksum `62112`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_date_histogram();
             if (checksum != 45142) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_date_histogram` checksum `45142`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_delete_album();
+            if (checksum != 53164) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_delete_album` checksum `53164`, library returned `{checksum}`");
             }
         }
         {
@@ -1462,8 +1530,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_fetch_assets();
-            if (checksum != 29559) {
-                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_assets` checksum `29559`, library returned `{checksum}`");
+            if (checksum != 25950) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_assets` checksum `25950`, library returned `{checksum}`");
             }
         }
         {
@@ -1546,8 +1614,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_login();
-            if (checksum != 52991) {
-                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_login` checksum `52991`, library returned `{checksum}`");
+            if (checksum != 55139) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_login` checksum `55139`, library returned `{checksum}`");
             }
         }
         {
@@ -1572,6 +1640,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_recycle_thumbnail();
             if (checksum != 29421) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_recycle_thumbnail` checksum `29421`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_remove_from_album();
+            if (checksum != 64451) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_remove_from_album` checksum `64451`, library returned `{checksum}`");
             }
         }
         {
@@ -1602,6 +1676,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_search_assets_filtered();
             if (checksum != 16234) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_search_assets_filtered` checksum `16234`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_set_favorite();
+            if (checksum != 1560) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_set_favorite` checksum `1560`, library returned `{checksum}`");
             }
         }
         {
@@ -1748,6 +1828,32 @@ class FfiConverterInt64: FfiConverter<long, long> {
 
 
 
+class FfiConverterBoolean: FfiConverter<bool, sbyte> {
+    public static FfiConverterBoolean INSTANCE = new FfiConverterBoolean();
+
+    public override bool Lift(sbyte value) {
+        return value != 0;
+    }
+
+    public override bool Read(BigEndianStream stream) {
+        return Lift(stream.ReadSByte());
+    }
+
+    public override sbyte Lower(bool value) {
+        return value ? (sbyte)1 : (sbyte)0;
+    }
+
+    public override int AllocationSize(bool value) {
+        return (sbyte)1;
+    }
+
+    public override void Write(bool value, BigEndianStream stream) {
+        stream.WriteSByte(Lower(value));
+    }
+}
+
+
+
 class FfiConverterString: FfiConverter<string, RustBuffer> {
     public static FfiConverterString INSTANCE = new FfiConverterString();
 
@@ -1842,6 +1948,12 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 /// </summary>
 public interface IPhotosCore {
     /// <summary>
+    /// Adds photos to an album. The photos themselves do not change. A long
+    /// list goes out in parts, so after an error some may already be added.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task AddToAlbum(long @albumId, long[] @assetIds);
+    /// <summary>
     /// Local-only asset count for `space`; used by tests and diagnostics.
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -1849,9 +1961,7 @@ public interface IPhotosCore {
     /// <summary>
     /// Reads back the persisted crawl progress for `space` with no network
     /// access at all. A plain sync `fn` (per the brief's signature); it
-    /// takes the `store` std `Mutex` only for the duration of the read, so
-    /// it can never be the source of contention with a concurrent crawl -
-    /// it simply waits its turn like any other `Mutex` user.
+    /// works during a crawl too (see `read_index`).
     /// </summary>
     /// <exception cref="CoreException"></exception>
     CrawlProgress CrawlProgress(Space @space);
@@ -1873,6 +1983,11 @@ public interface IPhotosCore {
     /// <exception cref="CoreException"></exception>
     Task<CrawlProgress> CrawlSpace(Space @space, FfiCrawlObserver @observer);
     /// <summary>
+    /// Creates an empty album in Personal space and returns it.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<Album> CreateAlbum(string @name);
+    /// <summary>
     /// Local-only date histogram for `space`: one bucket per calendar day
     /// (newest first) plus a trailing Unknown Date bucket for undated rows,
     /// with counts summing to `asset_count` and lining up with `fetch_assets`'
@@ -1882,6 +1997,11 @@ public interface IPhotosCore {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     DayCount[] DateHistogram(Space @space);
+    /// <summary>
+    /// Deletes an album. Every photo in it stays in the library.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task DeleteAlbum(long @albumId);
     /// <summary>
     /// EVERYDAY DELETE: permanently removes `asset_ids` from the Synology
     /// Photos library via the real Foto delete verb, which lands each
@@ -1955,10 +2075,9 @@ public interface IPhotosCore {
     Task<Album[]> FetchAlbums(uint @offset, uint @limit);
     /// <summary>
     /// Windowed local read of assets in `space`, newest-first, for the grid's
-    /// scrolling. No network access at all: this is a plain sync `fn` that
-    /// only ever locks `store` for the duration of the read, so it can never
-    /// block on (or be blocked by) a concurrent crawl for longer than that
-    /// crawl needs to swap the `Store` back in.
+    /// scrolling. No network access at all: this is a plain sync `fn`.
+    /// During a crawl it returns what the crawl has stored so far (see
+    /// `read_index`).
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Asset[] FetchAssets(Space @space, uint @offset, uint @limit);
@@ -2129,8 +2248,8 @@ public interface IPhotosCore {
     /// at all (fail-closed, see `synology_api::auth` doc comment).
     ///
     /// On success, replaces any previously held `Live` state with a fresh
-    /// transport/session pair (capability probe deferred to first use, so
-    /// login itself stays a single round trip). The returned `Session`
+    /// transport/session pair and the API versions the NAS offers. If those
+    /// cannot be read, every call uses its default version until the next start. The returned `Session`
     /// carries any device token DSM minted/confirmed in `device_did`; the
     /// caller is expected to persist it for a future `device_token` login.
     /// </summary>
@@ -2176,6 +2295,12 @@ public interface IPhotosCore {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<byte[]> RecycleThumbnail(string @recyclePath, string @size);
+    /// <summary>
+    /// Takes photos out of an album. They stay in the library. After an error
+    /// some may already be out, as in `add_to_album`.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task RemoveFromAlbum(long @albumId, long[] @assetIds);
     /// <summary>
     /// RESTORE: moves each of `recycle_paths` back out of the recycle bin to
     /// its original library location (File Station move), then triggers ONE
@@ -2266,6 +2391,14 @@ public interface IPhotosCore {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<Asset[]> SearchAssetsFiltered(string @keyword, SearchFilters @filters, uint @offset, uint @limit);
+    /// <summary>
+    /// Marks photos of Personal space as favorites, or no longer. The flag is
+    /// kept by Synology Photos, the files do not change. An older Synology
+    /// Photos without this call gives `CoreError::CapabilityUnavailable`.
+    /// After an error some may already be changed, as in `add_to_album`.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task SetFavorite(long[] @assetIds, bool @favorite);
     /// <summary>
     /// Sign out: best-effort server-side logout, then unconditionally drop
     /// `Live`, clear the per-account thumbnail and original caches, and drop
@@ -2465,6 +2598,28 @@ public class PhotosCore : IPhotosCore, IDisposable {
 
 
     /// <summary>
+    /// Adds photos to an album. The photos themselves do not change. A long
+    /// list goes out in parts, so after an error some may already be added.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task AddToAlbum(long @albumId, long[] @assetIds) {await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_add_to_album(thisPtr, FfiConverterInt64.INSTANCE.Lower(@albumId), FfiConverterSequenceInt64.INSTANCE.Lower(@assetIds));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_photoscore_rust_future_complete_void(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_void(future),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
     /// Local-only asset count for `space`; used by tests and diagnostics.
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2479,9 +2634,7 @@ public class PhotosCore : IPhotosCore, IDisposable {
     /// <summary>
     /// Reads back the persisted crawl progress for `space` with no network
     /// access at all. A plain sync `fn` (per the brief's signature); it
-    /// takes the `store` std `Mutex` only for the duration of the read, so
-    /// it can never be the source of contention with a concurrent crawl -
-    /// it simply waits its turn like any other `Mutex` user.
+    /// works during a crawl too (see `read_index`).
     /// </summary>
     /// <exception cref="CoreException"></exception>
     public CrawlProgress CrawlProgress(Space @space) {
@@ -2530,6 +2683,31 @@ public class PhotosCore : IPhotosCore, IDisposable {
     }
 
     /// <summary>
+    /// Creates an empty album in Personal space and returns it.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<Album> CreateAlbum(string @name) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_create_album(thisPtr, FfiConverterString.INSTANCE.Lower(@name));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_photoscore_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypeAlbum.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
     /// Local-only date histogram for `space`: one bucket per calendar day
     /// (newest first) plus a trailing Unknown Date bucket for undated rows,
     /// with counts summing to `asset_count` and lining up with `fetch_assets`'
@@ -2545,6 +2723,27 @@ public class PhotosCore : IPhotosCore, IDisposable {
 )));
     }
 
+
+    /// <summary>
+    /// Deletes an album. Every photo in it stays in the library.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task DeleteAlbum(long @albumId) {await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_delete_album(thisPtr, FfiConverterInt64.INSTANCE.Lower(@albumId));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_photoscore_rust_future_complete_void(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_void(future),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
 
     /// <summary>
     /// EVERYDAY DELETE: permanently removes `asset_ids` from the Synology
@@ -2707,10 +2906,9 @@ public class PhotosCore : IPhotosCore, IDisposable {
 
     /// <summary>
     /// Windowed local read of assets in `space`, newest-first, for the grid's
-    /// scrolling. No network access at all: this is a plain sync `fn` that
-    /// only ever locks `store` for the duration of the read, so it can never
-    /// block on (or be blocked by) a concurrent crawl for longer than that
-    /// crawl needs to swap the `Store` back in.
+    /// scrolling. No network access at all: this is a plain sync `fn`.
+    /// During a crawl it returns what the crawl has stored so far (see
+    /// `read_index`).
     /// </summary>
     /// <exception cref="CoreException"></exception>
     public Asset[] FetchAssets(Space @space, uint @offset, uint @limit) {
@@ -3096,8 +3294,8 @@ public class PhotosCore : IPhotosCore, IDisposable {
     /// at all (fail-closed, see `synology_api::auth` doc comment).
     ///
     /// On success, replaces any previously held `Live` state with a fresh
-    /// transport/session pair (capability probe deferred to first use, so
-    /// login itself stays a single round trip). The returned `Session`
+    /// transport/session pair and the API versions the NAS offers. If those
+    /// cannot be read, every call uses its default version until the next start. The returned `Session`
     /// carries any device token DSM minted/confirmed in `device_did`; the
     /// caller is expected to persist it for a future `device_token` login.
     /// </summary>
@@ -3238,6 +3436,28 @@ public class PhotosCore : IPhotosCore, IDisposable {
         (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_rust_buffer(future),
         // Lift
         (result) => FfiConverterByteArray.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
+    /// Takes photos out of an album. They stay in the library. After an error
+    /// some may already be out, as in `add_to_album`.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task RemoveFromAlbum(long @albumId, long[] @assetIds) {await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_remove_from_album(thisPtr, FfiConverterInt64.INSTANCE.Lower(@albumId), FfiConverterSequenceInt64.INSTANCE.Lower(@assetIds));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_photoscore_rust_future_complete_void(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_void(future),
         // Error
         FfiConverterTypeCoreError.INSTANCE
     );
@@ -3420,6 +3640,30 @@ public class PhotosCore : IPhotosCore, IDisposable {
         (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_rust_buffer(future),
         // Lift
         (result) => FfiConverterSequenceTypeAsset.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
+    /// Marks photos of Personal space as favorites, or no longer. The flag is
+    /// kept by Synology Photos, the files do not change. An older Synology
+    /// Photos without this call gives `CoreError::CapabilityUnavailable`.
+    /// After an error some may already be changed, as in `add_to_album`.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task SetFavorite(long[] @assetIds, bool @favorite) {await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_set_favorite(thisPtr, FfiConverterSequenceInt64.INSTANCE.Lower(@assetIds), FfiConverterBoolean.INSTANCE.Lower(@favorite));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_photoscore_rust_future_complete_void(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_void(future),
         // Error
         FfiConverterTypeCoreError.INSTANCE
     );
@@ -4514,32 +4758,6 @@ class FfiConverterDouble: FfiConverter<double, double> {
 
 
 
-class FfiConverterBoolean: FfiConverter<bool, sbyte> {
-    public static FfiConverterBoolean INSTANCE = new FfiConverterBoolean();
-
-    public override bool Lift(sbyte value) {
-        return value != 0;
-    }
-
-    public override bool Read(BigEndianStream stream) {
-        return Lift(stream.ReadSByte());
-    }
-
-    public override sbyte Lower(bool value) {
-        return value ? (sbyte)1 : (sbyte)0;
-    }
-
-    public override int AllocationSize(bool value) {
-        return (sbyte)1;
-    }
-
-    public override void Write(bool value, BigEndianStream stream) {
-        stream.WriteSByte(Lower(value));
-    }
-}
-
-
-
 /// <summary>
 /// One row from `SYNO.Foto.Browse.Album`: either a user-created normal album
 /// or a rule-based smart (condition) album; the two share this one list
@@ -4916,6 +5134,10 @@ class FfiConverterTypeCertInfo: FfiConverterRustBuffer<CertInfo> {
 
 
 
+/// <param name="verify_tls">
+/// Nothing reads this. Only `pinned_cert_der` and `allow_untrusted_tls`
+/// decide how the certificate is checked.
+/// </param>
 /// <param name="allow_untrusted_tls">
 /// Last-resort dev escape hatch: when true AND no pinned cert is set,
 /// `build_client` disables all certificate validation
@@ -4930,6 +5152,10 @@ class FfiConverterTypeCertInfo: FfiConverterRustBuffer<CertInfo> {
 /// </param>
 public record Connection (
     string @host,
+    /// <summary>
+    /// Nothing reads this. Only `pinned_cert_der` and `allow_untrusted_tls`
+    /// decide how the certificate is checked.
+    /// </summary>
     bool @verifyTls,
     byte[]? @pinnedCertDer,
     /// <summary>
@@ -5420,13 +5646,9 @@ class FfiConverterTypeSession: FfiConverterRustBuffer<Session> {
 /// <summary>
 /// One row from `SYNO.Foto.Browse.Concept` ("Subjects" in the sidebar).
 /// VERIFIED against the real NAS: the list API itself works and returns
-/// real categories (Food, Nature, Animals, Transportation, ...), but no
-/// working `Browse.Item` filter param or dedicated item-list API was found
-/// for it (see the discovery-browse plan doc for every candidate tried).
-/// This model exists so the list can still be shown; `fetch_assets_for`
-/// intentionally has no `Subject` variant yet, so selecting a subject tile
-/// has nothing to route to until DSM's filter surface for Concept is
-/// found.
+/// real categories (Food, Nature, Animals, Transportation, ...). Its photos
+/// come from `fetch_assets_for` with `DiscoveryCollection::Subject`, which
+/// filters `Browse.Item` by `concept_id` and needs version 4 of that API.
 /// </summary>
 public record Subject (
     long @id,
@@ -5604,6 +5826,9 @@ public class CoreException: UniffiException {
         }
     }
 
+    /// <summary>
+    /// Nothing returns this any more. It stays because the apps know it.
+    /// </summary>
 
     public class WriteRefused : CoreException {
         public WriteRefused() : base() {}

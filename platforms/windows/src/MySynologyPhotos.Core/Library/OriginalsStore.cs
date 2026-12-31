@@ -115,7 +115,8 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
     {
         lock (_running)
         {
-            if (_running.Count > 0) return false; // its file has no final name yet
+            if (_running.Values.Any(t => !t.IsCompleted)) return false; // its file has no final name yet
+            _running.Clear(); // finished ones, whose files go now
             var gone = RemoveOpened();
             if (!Directory.Exists(_folder)) return gone;
             try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) gone &= LocalFiles.TryDelete(file.FullName); }

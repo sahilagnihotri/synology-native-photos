@@ -9,6 +9,7 @@ pub mod delete_item;
 pub mod discovery;
 pub mod download;
 pub mod envelope;
+pub mod favorite;
 pub mod info;
 pub mod namespace;
 pub mod recycle;
@@ -30,6 +31,7 @@ pub use envelope::{
     decode_envelope, decode_fs_envelope, decode_fs_write_success, decode_write_success,
     map_error_code, map_file_station_error_code, map_fs_binary_or_error, SynoError, SynoResponse,
 };
+pub use favorite::{set_favorite, SET_FAVORITE_VERSION};
 pub use info::{pin_version, probe_capabilities};
 pub use recycle::{
     delete_recycle_item, ensure_recycle_photos_path, list_recycle_photos, recycle_bin_status,

@@ -284,6 +284,16 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func endSession(connection: Connection, session: Session) async throws {}
 
+    // MARK: - Albums and favorites (the Mac app does not call these yet)
+
+    func createAlbum(name: String) async throws -> Album {
+        throw CoreError.CapabilityUnavailable(api: "createAlbum is not set up in this fake")
+    }
+    func addToAlbum(albumId: Int64, assetIds: [Int64]) async throws {}
+    func removeFromAlbum(albumId: Int64, assetIds: [Int64]) async throws {}
+    func deleteAlbum(albumId: Int64) async throws {}
+    func setFavorite(assetIds: [Int64], favorite: Bool) async throws {}
+
     // MARK: - Capability
 
     func probeCapabilities() async throws -> [ApiCapability] {

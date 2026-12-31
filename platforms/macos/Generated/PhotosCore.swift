@@ -470,6 +470,30 @@ fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterString: FfiConverter {
     typealias SwiftType = String
     typealias FfiType = RustBuffer
@@ -556,6 +580,12 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 public protocol PhotosCoreProtocol: AnyObject, Sendable {
     
     /**
+     * Adds photos to an album. The photos themselves do not change. A long
+     * list goes out in parts, so after an error some may already be added.
+     */
+    func addToAlbum(albumId: Int64, assetIds: [Int64]) async throws 
+    
+    /**
      * Local-only asset count for `space`; used by tests and diagnostics.
      */
     func assetCount(space: Space) throws  -> UInt64
@@ -563,9 +593,7 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     /**
      * Reads back the persisted crawl progress for `space` with no network
      * access at all. A plain sync `fn` (per the brief's signature); it
-     * takes the `store` std `Mutex` only for the duration of the read, so
-     * it can never be the source of contention with a concurrent crawl -
-     * it simply waits its turn like any other `Mutex` user.
+     * works during a crawl too (see `read_index`).
      */
     func crawlProgress(space: Space) throws  -> CrawlProgress
     
@@ -587,6 +615,11 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     func crawlSpace(space: Space, observer: FfiCrawlObserver) async throws  -> CrawlProgress
     
     /**
+     * Creates an empty album in Personal space and returns it.
+     */
+    func createAlbum(name: String) async throws  -> Album
+    
+    /**
      * Local-only date histogram for `space`: one bucket per calendar day
      * (newest first) plus a trailing Unknown Date bucket for undated rows,
      * with counts summing to `asset_count` and lining up with `fetch_assets`'
@@ -595,6 +628,11 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
      * grid can read the section structure cheaply without paging the library.
      */
     func dateHistogram(space: Space) throws  -> [DayCount]
+    
+    /**
+     * Deletes an album. Every photo in it stays in the library.
+     */
+    func deleteAlbum(albumId: Int64) async throws 
     
     /**
      * EVERYDAY DELETE: permanently removes `asset_ids` from the Synology
@@ -669,10 +707,9 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     
     /**
      * Windowed local read of assets in `space`, newest-first, for the grid's
-     * scrolling. No network access at all: this is a plain sync `fn` that
-     * only ever locks `store` for the duration of the read, so it can never
-     * block on (or be blocked by) a concurrent crawl for longer than that
-     * crawl needs to swap the `Store` back in.
+     * scrolling. No network access at all: this is a plain sync `fn`.
+     * During a crawl it returns what the crawl has stored so far (see
+     * `read_index`).
      */
     func fetchAssets(space: Space, offset: UInt32, limit: UInt32) throws  -> [Asset]
     
@@ -843,8 +880,8 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
      * at all (fail-closed, see `synology_api::auth` doc comment).
      *
      * On success, replaces any previously held `Live` state with a fresh
-     * transport/session pair (capability probe deferred to first use, so
-     * login itself stays a single round trip). The returned `Session`
+     * transport/session pair and the API versions the NAS offers. If those
+     * cannot be read, every call uses its default version until the next start. The returned `Session`
      * carries any device token DSM minted/confirmed in `device_did`; the
      * caller is expected to persist it for a future `device_token` login.
      */
@@ -889,6 +926,12 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
      * UI can treat as "show a placeholder". Requires a live session.
      */
     func recycleThumbnail(recyclePath: String, size: String) async throws  -> Data
+    
+    /**
+     * Takes photos out of an album. They stay in the library. After an error
+     * some may already be out, as in `add_to_album`.
+     */
+    func removeFromAlbum(albumId: Int64, assetIds: [Int64]) async throws 
     
     /**
      * RESTORE: moves each of `recycle_paths` back out of the recycle bin to
@@ -979,6 +1022,14 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
      * otherwise.
      */
     func searchAssetsFiltered(keyword: String, filters: SearchFilters, offset: UInt32, limit: UInt32) async throws  -> [Asset]
+    
+    /**
+     * Marks photos of Personal space as favorites, or no longer. The flag is
+     * kept by Synology Photos, the files do not change. An older Synology
+     * Photos without this call gives `CoreError::CapabilityUnavailable`.
+     * After an error some may already be changed, as in `add_to_album`.
+     */
+    func setFavorite(assetIds: [Int64], favorite: Bool) async throws 
     
     /**
      * Sign out: best-effort server-side logout, then unconditionally drop
@@ -1146,6 +1197,27 @@ public convenience init(dbDir: String, cacheDir: String)throws  {
 
     
     /**
+     * Adds photos to an album. The photos themselves do not change. A long
+     * list goes out in parts, so after an error some may already be added.
+     */
+open func addToAlbum(albumId: Int64, assetIds: [Int64])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_add_to_album(
+                    self.uniffiClonePointer(),
+                    FfiConverterInt64.lower(albumId),FfiConverterSequenceInt64.lower(assetIds)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_void,
+            completeFunc: ffi_photoscore_rust_future_complete_void,
+            freeFunc: ffi_photoscore_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Local-only asset count for `space`; used by tests and diagnostics.
      */
 open func assetCount(space: Space)throws  -> UInt64  {
@@ -1159,9 +1231,7 @@ open func assetCount(space: Space)throws  -> UInt64  {
     /**
      * Reads back the persisted crawl progress for `space` with no network
      * access at all. A plain sync `fn` (per the brief's signature); it
-     * takes the `store` std `Mutex` only for the duration of the read, so
-     * it can never be the source of contention with a concurrent crawl -
-     * it simply waits its turn like any other `Mutex` user.
+     * works during a crawl too (see `read_index`).
      */
 open func crawlProgress(space: Space)throws  -> CrawlProgress  {
     return try  FfiConverterTypeCrawlProgress_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
@@ -1204,6 +1274,26 @@ open func crawlSpace(space: Space, observer: FfiCrawlObserver)async throws  -> C
 }
     
     /**
+     * Creates an empty album in Personal space and returns it.
+     */
+open func createAlbum(name: String)async throws  -> Album  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_create_album(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_rust_buffer,
+            completeFunc: ffi_photoscore_rust_future_complete_rust_buffer,
+            freeFunc: ffi_photoscore_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAlbum_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Local-only date histogram for `space`: one bucket per calendar day
      * (newest first) plus a trailing Unknown Date bucket for undated rows,
      * with counts summing to `asset_count` and lining up with `fetch_assets`'
@@ -1217,6 +1307,26 @@ open func dateHistogram(space: Space)throws  -> [DayCount]  {
         FfiConverterTypeSpace_lower(space),$0
     )
 })
+}
+    
+    /**
+     * Deletes an album. Every photo in it stays in the library.
+     */
+open func deleteAlbum(albumId: Int64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_delete_album(
+                    self.uniffiClonePointer(),
+                    FfiConverterInt64.lower(albumId)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_void,
+            completeFunc: ffi_photoscore_rust_future_complete_void,
+            freeFunc: ffi_photoscore_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
     /**
@@ -1367,10 +1477,9 @@ open func fetchAlbums(offset: UInt32, limit: UInt32)async throws  -> [Album]  {
     
     /**
      * Windowed local read of assets in `space`, newest-first, for the grid's
-     * scrolling. No network access at all: this is a plain sync `fn` that
-     * only ever locks `store` for the duration of the read, so it can never
-     * block on (or be blocked by) a concurrent crawl for longer than that
-     * crawl needs to swap the `Store` back in.
+     * scrolling. No network access at all: this is a plain sync `fn`.
+     * During a crawl it returns what the crawl has stored so far (see
+     * `read_index`).
      */
 open func fetchAssets(space: Space, offset: UInt32, limit: UInt32)throws  -> [Asset]  {
     return try  FfiConverterSequenceTypeAsset.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
@@ -1718,8 +1827,8 @@ open func locatedAssets(space: Space)throws  -> [Asset]  {
      * at all (fail-closed, see `synology_api::auth` doc comment).
      *
      * On success, replaces any previously held `Live` state with a fresh
-     * transport/session pair (capability probe deferred to first use, so
-     * login itself stays a single round trip). The returned `Session`
+     * transport/session pair and the API versions the NAS offers. If those
+     * cannot be read, every call uses its default version until the next start. The returned `Session`
      * carries any device token DSM minted/confirmed in `device_did`; the
      * caller is expected to persist it for a future `device_token` login.
      */
@@ -1836,6 +1945,27 @@ open func recycleThumbnail(recyclePath: String, size: String)async throws  -> Da
             completeFunc: ffi_photoscore_rust_future_complete_rust_buffer,
             freeFunc: ffi_photoscore_rust_future_free_rust_buffer,
             liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Takes photos out of an album. They stay in the library. After an error
+     * some may already be out, as in `add_to_album`.
+     */
+open func removeFromAlbum(albumId: Int64, assetIds: [Int64])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_remove_from_album(
+                    self.uniffiClonePointer(),
+                    FfiConverterInt64.lower(albumId),FfiConverterSequenceInt64.lower(assetIds)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_void,
+            completeFunc: ffi_photoscore_rust_future_complete_void,
+            freeFunc: ffi_photoscore_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2001,6 +2131,29 @@ open func searchAssetsFiltered(keyword: String, filters: SearchFilters, offset: 
             completeFunc: ffi_photoscore_rust_future_complete_rust_buffer,
             freeFunc: ffi_photoscore_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeAsset.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Marks photos of Personal space as favorites, or no longer. The flag is
+     * kept by Synology Photos, the files do not change. An older Synology
+     * Photos without this call gives `CoreError::CapabilityUnavailable`.
+     * After an error some may already be changed, as in `add_to_album`.
+     */
+open func setFavorite(assetIds: [Int64], favorite: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_set_favorite(
+                    self.uniffiClonePointer(),
+                    FfiConverterSequenceInt64.lower(assetIds),FfiConverterBool.lower(favorite)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_void,
+            completeFunc: ffi_photoscore_rust_future_complete_void,
+            freeFunc: ffi_photoscore_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2745,16 +2898,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_photoscore_checksum_func_core_version() != 53489) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_photoscore_checksum_method_photoscore_add_to_album() != 51898) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_photoscore_checksum_method_photoscore_asset_count() != 15676) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_photoscore_checksum_method_photoscore_crawl_progress() != 63576) {
+    if (uniffi_photoscore_checksum_method_photoscore_crawl_progress() != 37163) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_crawl_space() != 58321) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_photoscore_checksum_method_photoscore_create_album() != 62112) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_photoscore_checksum_method_photoscore_date_histogram() != 45142) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_photoscore_checksum_method_photoscore_delete_album() != 53164) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_delete_assets() != 44860) {
@@ -2772,7 +2934,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_photoscore_checksum_method_photoscore_fetch_albums() != 62551) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_photoscore_checksum_method_photoscore_fetch_assets() != 29559) {
+    if (uniffi_photoscore_checksum_method_photoscore_fetch_assets() != 25950) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_fetch_assets_for() != 63296) {
@@ -2814,7 +2976,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_photoscore_checksum_method_photoscore_located_assets() != 6785) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_photoscore_checksum_method_photoscore_login() != 52991) {
+    if (uniffi_photoscore_checksum_method_photoscore_login() != 55139) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_probe_capabilities() != 23336) {
@@ -2827,6 +2989,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_recycle_thumbnail() != 29421) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_photoscore_checksum_method_photoscore_remove_from_album() != 64451) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_restore_recently_deleted() != 32885) {
@@ -2842,6 +3007,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_search_assets_filtered() != 16234) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_photoscore_checksum_method_photoscore_set_favorite() != 1560) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_sign_out() != 35240) {

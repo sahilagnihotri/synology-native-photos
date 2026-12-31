@@ -163,6 +163,18 @@ public sealed class OriginalsStoreTests : IDisposable
     }
 #endif
 
+    /// <summary>The store forgets a download a moment after its caller has the file. That moment is not "in use".</summary>
+    [Fact]
+    public async Task The_cache_can_be_cleared_right_after_a_download()
+    {
+        for (var i = 1; i <= 300; i++)
+        {
+            await Task.Run(() => _store.GetAsync(Space.Personal, Make.Asset(i)));
+            Assert.True(_store.Clear(), $"after download {i}");
+            Assert.True(File.Exists(await _store.GetAsync(Space.Personal, Make.Asset(i))), $"again after download {i}");
+        }
+    }
+
     [Theory]
     [InlineData("NUL.jpg", "_NUL.jpg"), InlineData("con.tar.png", "_con.tar.png"), InlineData("Com1.mov.jpg", "_Com1.mov.jpg")]
     [InlineData("CONCERT.jpg", "CONCERT.jpg"), InlineData("COM.jpg", "COM.jpg"), InlineData("IMG NUL.jpg", "IMG NUL.jpg")]

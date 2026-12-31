@@ -13,7 +13,7 @@ use sync_engine::crawl::{Crawler, ProgressSink};
 use sync_engine::delta::DeltaReconciler;
 use sync_engine::{AssetPage, ListedPage, PageSource};
 use synology_api::browse::CollectionFilter;
-use synology_api::namespace::browse_item_api;
+use synology_api::namespace::{browse_album_api, browse_item_api, normal_album_api};
 use synology_api::Transport;
 
 mod recycle_listing;
@@ -581,6 +581,111 @@ impl PhotosCore {
             syno_token.as_deref(),
         )
         .await
+    }
+
+    /// Creates an empty album in Personal space and returns it.
+    pub async fn create_album(&self, name: String) -> Result<Album, CoreError> {
+        let space = Space::Personal;
+        let (transport, sid, version, syno_token) =
+            self.write_call_context(normal_album_api(space), 1)?;
+        synology_api::create_album(
+            &transport,
+            &sid,
+            space,
+            &name,
+            version,
+            syno_token.as_deref(),
+        )
+        .await
+    }
+
+    /// Adds photos to an album. The photos themselves do not change. A long
+    /// list goes out in parts, so after an error some may already be added.
+    pub async fn add_to_album(&self, album_id: i64, asset_ids: Vec<i64>) -> Result<(), CoreError> {
+        let space = Space::Personal;
+        let (transport, sid, version, syno_token) =
+            self.write_call_context(normal_album_api(space), 1)?;
+        for part in asset_ids.chunks(WRITE_BATCH) {
+            synology_api::add_items(
+                &transport,
+                &sid,
+                space,
+                album_id,
+                part,
+                version,
+                syno_token.as_deref(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Takes photos out of an album. They stay in the library. After an error
+    /// some may already be out, as in `add_to_album`.
+    pub async fn remove_from_album(
+        &self,
+        album_id: i64,
+        asset_ids: Vec<i64>,
+    ) -> Result<(), CoreError> {
+        let space = Space::Personal;
+        let (transport, sid, version, syno_token) =
+            self.write_call_context(normal_album_api(space), 1)?;
+        for part in asset_ids.chunks(WRITE_BATCH) {
+            synology_api::remove_items(
+                &transport,
+                &sid,
+                space,
+                album_id,
+                part,
+                version,
+                syno_token.as_deref(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes an album. Every photo in it stays in the library.
+    pub async fn delete_album(&self, album_id: i64) -> Result<(), CoreError> {
+        let space = Space::Personal;
+        let (transport, sid, version, syno_token) =
+            self.write_call_context(browse_album_api(space), 1)?;
+        synology_api::delete_album(
+            &transport,
+            &sid,
+            space,
+            album_id,
+            version,
+            syno_token.as_deref(),
+        )
+        .await
+    }
+
+    /// Marks photos of Personal space as favorites, or no longer. The flag is
+    /// kept by Synology Photos, the files do not change. An older Synology
+    /// Photos without this call gives `CoreError::CapabilityUnavailable`.
+    /// After an error some may already be changed, as in `add_to_album`.
+    pub async fn set_favorite(&self, asset_ids: Vec<i64>, favorite: bool) -> Result<(), CoreError> {
+        let space = Space::Personal;
+        let api = browse_item_api(space);
+        let wanted = synology_api::SET_FAVORITE_VERSION;
+        let (transport, sid, version, syno_token) = self.write_call_context(api, wanted)?;
+        if version < wanted {
+            return Err(CoreError::CapabilityUnavailable { api: api.into() });
+        }
+        for part in asset_ids.chunks(WRITE_BATCH) {
+            synology_api::set_favorite(
+                &transport,
+                &sid,
+                space,
+                part,
+                favorite,
+                version,
+                syno_token.as_deref(),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Lists People (`SYNO.Foto.Browse.Person`), a live network call every
@@ -1572,6 +1677,9 @@ fn account_identity(transport: &Transport, username: &str) -> String {
         username.to_lowercase()
     )
 }
+
+/// The most photos in one request of a change to many photos.
+const WRITE_BATCH: usize = 500;
 
 /// How long a sign in to another account waits for the sync of the previous one.
 const BUSY_WAIT: std::time::Duration =
@@ -4180,6 +4288,146 @@ mod core_tests {
             }
         }
         list.assert_async().await;
+    }
+
+    /// The answer to one kind of write.
+    async fn write_mock(
+        server: &mut mockito::ServerGuard,
+        fields: &[(&str, &str)],
+        answer: &str,
+    ) -> mockito::Mock {
+        server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::AllOf(
+                fields
+                    .iter()
+                    .map(|(k, v)| mockito::Matcher::UrlEncoded(k.to_string(), v.to_string()))
+                    .collect(),
+            ))
+            .with_body(answer)
+            .create_async()
+            .await
+    }
+
+    #[tokio::test]
+    async fn album_changes_reach_the_nas() {
+        let mut server = mockito::Server::new_async().await;
+        let normal = ("api", "SYNO.Foto.Browse.NormalAlbum");
+        let ok = r#"{"success":true}"#;
+        let create = write_mock(
+            &mut server,
+            &[
+                normal,
+                ("method", "create"),
+                ("name", "Trip"),
+                ("item", "[]"),
+            ],
+            r#"{"success":true,"data":{"album":{"id":9,"name":"Trip","item_count":0}}}"#,
+        )
+        .await;
+        let add = write_mock(
+            &mut server,
+            &[
+                normal,
+                ("method", "add_item"),
+                ("id", "9"),
+                ("item", "[1,2]"),
+            ],
+            r#"{"success":true,"data":{"error_list":[]}}"#,
+        )
+        .await;
+        let remove = write_mock(
+            &mut server,
+            &[
+                normal,
+                ("method", "delete_item"),
+                ("id", "9"),
+                ("item", "[2]"),
+            ],
+            ok,
+        )
+        .await;
+        let delete = write_mock(
+            &mut server,
+            &[
+                ("api", "SYNO.Foto.Browse.Album"),
+                ("method", "delete"),
+                ("id", "[9]"),
+            ],
+            ok,
+        )
+        .await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("album-changes", &server).await;
+        let album = core.create_album("Trip".into()).await.expect("create ok");
+        assert_eq!((album.id, album.name.as_str()), (9, "Trip"));
+        core.add_to_album(9, vec![1, 2]).await.expect("add ok");
+        core.remove_from_album(9, vec![2]).await.expect("remove ok");
+        core.delete_album(9).await.expect("delete ok");
+        for call in [create, add, remove, delete] {
+            call.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_list_goes_out_in_parts_and_stops_at_the_first_error() {
+        let mut server = mockito::Server::new_async().await;
+        let ids: Vec<i64> = (1..=WRITE_BATCH as i64 * 2 + 1).collect();
+        let list = |ids: &[i64]| format!("{ids:?}").replace(' ', "");
+        let parts: Vec<String> = ids.chunks(WRITE_BATCH).map(list).collect();
+        assert_eq!(parts.len(), 3);
+        let method = ("method", "set_favorite");
+        let ok = r#"{"success":true}"#;
+        let first = write_mock(&mut server, &[method, ("id", &parts[0])], ok).await;
+        let second = write_mock(
+            &mut server,
+            &[method, ("id", &parts[1])],
+            r#"{"success":false,"error":{"code":105}}"#,
+        )
+        .await;
+        let third = write_mock(&mut server, &[method, ("id", &parts[2])], ok).await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("write-parts", &server).await;
+        assert!(core.set_favorite(ids, true).await.is_err());
+        first.assert_async().await;
+        second.assert_async().await;
+        assert!(!third.matched());
+    }
+
+    #[tokio::test]
+    async fn set_favorite_is_refused_when_the_nas_is_too_old() {
+        let mut server = mockito::Server::new_async().await;
+        let call = write_mock(
+            &mut server,
+            &[
+                ("method", "set_favorite"),
+                ("version", "7"),
+                ("id", "[4]"),
+                ("favorite", "false"),
+            ],
+            r#"{"success":true}"#,
+        )
+        .await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("favorite-old-nas", &server).await;
+        for (max_version, supported) in [(6, false), (7, true)] {
+            core.live.lock().unwrap().as_mut().unwrap().capabilities = vec![ApiCapability {
+                name: "SYNO.Foto.Browse.Item".into(),
+                path: "entry.cgi".into(),
+                min_version: 1,
+                max_version,
+            }];
+            let result = core.set_favorite(vec![4], false).await;
+            if supported {
+                result.expect("set_favorite ok");
+            } else {
+                assert!(
+                    matches!(&result, Err(CoreError::CapabilityUnavailable { api }) if api == "SYNO.Foto.Browse.Item"),
+                    "{result:?}"
+                );
+            }
+        }
+        call.assert_async().await;
     }
 
     #[tokio::test]

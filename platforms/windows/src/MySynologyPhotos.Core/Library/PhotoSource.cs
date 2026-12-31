@@ -5,7 +5,7 @@ public abstract record PhotoQuery
 {
     public sealed record Library(Space Space) : PhotoQuery;
     public sealed record Filtered(Space Space, FilterQuery Filter) : PhotoQuery;
-    public sealed record Collection(DiscoveryCollection Id) : PhotoQuery;
+    public sealed record Collection(DiscoveryCollection Id, bool CanChange = false) : PhotoQuery;
     public sealed record Search(string Keyword, SearchFilters Filters) : PhotoQuery;
     /// <summary>A given list, for example the photos of one map marker.</summary>
     public sealed record Fixed(Space Space, IReadOnlyList<Asset> Assets) : PhotoQuery
@@ -22,6 +22,10 @@ public abstract record PhotoQuery
         Fixed q => q.Space,
         _ => Space.Personal, // the NAS offers collections and search for personal photos only
     };
+
+    /// <summary>The album that shown photos can be taken out of.</summary>
+    public long? Album => this is Collection { CanChange: true, Id: DiscoveryCollection.Album { id: var id } } ? id : null;
+    public bool IsFavorites => this is Collection { Id: DiscoveryCollection.Favorites };
 
     /// <summary>The NAS gives no total for these, so the end is found by paging.</summary>
     internal bool GrowsWhilePaging => this is Collection or Search || this is Filtered { Filter.UsesServer: true };

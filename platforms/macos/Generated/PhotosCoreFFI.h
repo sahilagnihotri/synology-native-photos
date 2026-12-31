@@ -281,6 +281,11 @@ void uniffi_photoscore_fn_free_photoscore(void*_Nonnull ptr, RustCallStatus *_No
 void*_Nonnull uniffi_photoscore_fn_constructor_photoscore_new(RustBuffer db_dir, RustBuffer cache_dir, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_ADD_TO_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_ADD_TO_ALBUM
+uint64_t uniffi_photoscore_fn_method_photoscore_add_to_album(void*_Nonnull ptr, int64_t album_id, RustBuffer asset_ids
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_ASSET_COUNT
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_ASSET_COUNT
 uint64_t uniffi_photoscore_fn_method_photoscore_asset_count(void*_Nonnull ptr, RustBuffer space, RustCallStatus *_Nonnull out_status
@@ -296,9 +301,19 @@ RustBuffer uniffi_photoscore_fn_method_photoscore_crawl_progress(void*_Nonnull p
 uint64_t uniffi_photoscore_fn_method_photoscore_crawl_space(void*_Nonnull ptr, RustBuffer space, uint64_t observer
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_CREATE_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_CREATE_ALBUM
+uint64_t uniffi_photoscore_fn_method_photoscore_create_album(void*_Nonnull ptr, RustBuffer name
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_DATE_HISTOGRAM
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_DATE_HISTOGRAM
 RustBuffer uniffi_photoscore_fn_method_photoscore_date_histogram(void*_Nonnull ptr, RustBuffer space, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_DELETE_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_DELETE_ALBUM
+uint64_t uniffi_photoscore_fn_method_photoscore_delete_album(void*_Nonnull ptr, int64_t album_id
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_DELETE_ASSETS
@@ -421,6 +436,11 @@ uint64_t uniffi_photoscore_fn_method_photoscore_recycle_bin_status(void*_Nonnull
 uint64_t uniffi_photoscore_fn_method_photoscore_recycle_thumbnail(void*_Nonnull ptr, RustBuffer recycle_path, RustBuffer size
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_REMOVE_FROM_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_REMOVE_FROM_ALBUM
+uint64_t uniffi_photoscore_fn_method_photoscore_remove_from_album(void*_Nonnull ptr, int64_t album_id, RustBuffer asset_ids
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_RESTORE_RECENTLY_DELETED
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_RESTORE_RECENTLY_DELETED
 uint64_t uniffi_photoscore_fn_method_photoscore_restore_recently_deleted(void*_Nonnull ptr, RustBuffer recycle_paths
@@ -444,6 +464,11 @@ uint64_t uniffi_photoscore_fn_method_photoscore_search_assets(void*_Nonnull ptr,
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_SEARCH_ASSETS_FILTERED
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_SEARCH_ASSETS_FILTERED
 uint64_t uniffi_photoscore_fn_method_photoscore_search_assets_filtered(void*_Nonnull ptr, RustBuffer keyword, RustBuffer filters, uint32_t offset, uint32_t limit
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_SET_FAVORITE
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_SET_FAVORITE
+uint64_t uniffi_photoscore_fn_method_photoscore_set_favorite(void*_Nonnull ptr, RustBuffer asset_ids, int8_t favorite
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_SIGN_OUT
@@ -758,6 +783,12 @@ uint16_t uniffi_photoscore_checksum_func_core_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_ADD_TO_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_ADD_TO_ALBUM
+uint16_t uniffi_photoscore_checksum_method_photoscore_add_to_album(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_ASSET_COUNT
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_ASSET_COUNT
 uint16_t uniffi_photoscore_checksum_method_photoscore_asset_count(void
@@ -776,9 +807,21 @@ uint16_t uniffi_photoscore_checksum_method_photoscore_crawl_space(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_CREATE_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_CREATE_ALBUM
+uint16_t uniffi_photoscore_checksum_method_photoscore_create_album(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_DATE_HISTOGRAM
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_DATE_HISTOGRAM
 uint16_t uniffi_photoscore_checksum_method_photoscore_date_histogram(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_DELETE_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_DELETE_ALBUM
+uint16_t uniffi_photoscore_checksum_method_photoscore_delete_album(void
     
 );
 #endif
@@ -926,6 +969,12 @@ uint16_t uniffi_photoscore_checksum_method_photoscore_recycle_thumbnail(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_REMOVE_FROM_ALBUM
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_REMOVE_FROM_ALBUM
+uint16_t uniffi_photoscore_checksum_method_photoscore_remove_from_album(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_RESTORE_RECENTLY_DELETED
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_RESTORE_RECENTLY_DELETED
 uint16_t uniffi_photoscore_checksum_method_photoscore_restore_recently_deleted(void
@@ -953,6 +1002,12 @@ uint16_t uniffi_photoscore_checksum_method_photoscore_search_assets(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_SEARCH_ASSETS_FILTERED
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_SEARCH_ASSETS_FILTERED
 uint16_t uniffi_photoscore_checksum_method_photoscore_search_assets_filtered(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_SET_FAVORITE
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_SET_FAVORITE
+uint16_t uniffi_photoscore_checksum_method_photoscore_set_favorite(void
     
 );
 #endif

@@ -12,6 +12,10 @@ public sealed record Tile(
     public string Label => Name.Length > 0 ? Name : $"Unnamed, {Caption}";
     public string Caption => ItemCount == 1 ? "1 item" : $"{ItemCount:N0} items";
 
+    /// <summary>An album the user can put photos in, take them out of, and delete.</summary>
+    public bool CanChange => Collection is DiscoveryCollection.Album && !IsSmart && !IsShared;
+    public PhotoQuery Query => new PhotoQuery.Collection(Collection, CanChange);
+
     private const uint PageSize = 500;
 
     public static Task<IReadOnlyList<Tile>> LoadAsync(PhotosClient client, TileKind kind)

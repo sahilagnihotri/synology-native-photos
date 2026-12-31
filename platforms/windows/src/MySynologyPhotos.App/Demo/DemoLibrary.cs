@@ -48,6 +48,8 @@ internal sealed class DemoCore : IPhotosCore
     private readonly List<Asset> _assets = [], _shared = [];
     private readonly List<(Asset Asset, RecycleItem Item)> _bin = [];
     private readonly HashSet<Space> _imported = [];
+    private readonly HashSet<long> _favorites;
+    private readonly List<(long Id, string Name, HashSet<long> Photos)> _albums;
 
     private static readonly (string Name, double Lat, double Lon)[] Places =
         [("Oslo", 59.91, 10.75), ("Bergen", 60.39, 5.32), ("Lisbon", 38.72, -9.14), ("Kyoto", 35.01, 135.77), ("Mumbai", 19.08, 72.88), ("New York", 40.71, -74.0)];
@@ -70,6 +72,8 @@ internal sealed class DemoCore : IPhotosCore
                 place.Name is null ? null : place.Lat + random.NextDouble() * .3, place.Name is null ? null : place.Lon + random.NextDouble() * .3));
         }
         _shared.AddRange(_assets.Where(a => a.id % 40 == 0).Select(a => a with { id = a.id + 500_000, unitId = a.unitId + 500_000, filename = "SHARED_" + a.filename, space = Space.Shared }));
+        _favorites = [.. _assets.Where(a => a.rating == 5).Select(a => a.id)];
+        _albums = [.. Enumerable.Range(1, 12).Select(i => ((long)i, $"Album {i}", _assets.Where(a => a.id % 40 == i).Select(a => a.id).ToHashSet()))];
         if (!fullBin) return;
         _bin.AddRange(_assets.Take(3_000).Select(a => (a, Binned(a))));
         _assets.RemoveRange(0, 3_000);
@@ -124,7 +128,7 @@ internal sealed class DemoCore : IPhotosCore
         Task.FromResult(Locked(() => Page(Filter(space, null, startTime, endTime, null).Where(a => a.id % 9 == (personId ?? geocodingId) % 9), offset, limit)));
     public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => Task.FromResult(Locked(() => Page(Visible.Where(a => collection switch
     {
-        DiscoveryCollection.Favorites => a.rating == 5, DiscoveryCollection.Album c => a.id % 40 == c.id, DiscoveryCollection.Person c => a.id % 60 == c.id,
+        DiscoveryCollection.Favorites => _favorites.Contains(a.id), DiscoveryCollection.Album c => PhotosOf(c.id).Contains(a.id), DiscoveryCollection.Person c => a.id % 60 == c.id,
         DiscoveryCollection.Place c => a.id % 50 == c.id, DiscoveryCollection.Tag c => a.id % 70 == c.id, DiscoveryCollection.Subject c => a.id % 80 == c.id, _ => false,
     }), offset, limit)));
     public Task<Asset[]> SearchAssets(string keyword, uint offset, uint limit) => SearchAssetsFiltered(keyword, new(null, null), offset, limit);
@@ -133,7 +137,9 @@ internal sealed class DemoCore : IPhotosCore
 
     // Collections
     private static Task<T[]> Once<T>(uint offset, IEnumerable<T> items) => Task.FromResult<T[]>(offset == 0 ? [.. items] : []);
-    public Task<Album[]> FetchAlbums(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 12).Select(i => new Album(i, $"Album {i}", 500, $"{i}_x", 100_000 + i, i == 2, i == 3, Space.Personal)));
+    public Task<Album[]> FetchAlbums(uint offset, uint limit) => Once(offset, Locked(() => _albums.Select(a =>
+        new Album(a.Id, a.Name, (uint)a.Photos.Count, a.Photos.Count > 0 ? $"{a.Id}_x" : null, a.Photos.Count > 0 ? 100_000 + a.Photos.Min() : null, a.Id == 2, a.Id == 3, Space.Personal)).ToArray()));
+    private HashSet<long> PhotosOf(long album) => _albums.Find(a => a.Id == album).Photos ?? [];
     public Album[] FetchLocalAlbums(Space space) => [];
     public Task<Person[]> FetchPeople(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 9).Select(i => new Person(i, i == 9 ? "" : _user == "demo" ? $"Person {i}" : $"{_user} {i}", 333, 100_000 + i, true)));
     public Task<Place[]> FetchPlaces(uint offset, uint limit) => Once(offset, Places.Select((p, i) => new Place(i + 1, p.Name, "", "", "", 400)));
@@ -215,6 +221,19 @@ internal sealed class DemoCore : IPhotosCore
                 _assets.Remove(asset);
                 _bin.Add((asset, Binned(asset)));
             }
+        return Task.CompletedTask;
+    }
+    public Task<Album> CreateAlbum(string name) => Task.FromResult(Locked(() =>
+    {
+        _albums.Add((_albums.Count == 0 ? 1 : _albums.Max(a => a.Id) + 1, name, []));
+        return new Album(_albums[^1].Id, name, 0, null, null, false, false, Space.Personal);
+    }));
+    public Task AddToAlbum(long albumId, long[] assetIds) { lock (_lock) PhotosOf(albumId).UnionWith(assetIds); return Task.CompletedTask; }
+    public Task RemoveFromAlbum(long albumId, long[] assetIds) { lock (_lock) PhotosOf(albumId).ExceptWith(assetIds); return Task.CompletedTask; }
+    public Task DeleteAlbum(long albumId) { lock (_lock) _albums.RemoveAll(a => a.Id == albumId); return Task.CompletedTask; }
+    public Task SetFavorite(long[] assetIds, bool favorite)
+    {
+        lock (_lock) if (favorite) _favorites.UnionWith(assetIds); else _favorites.ExceptWith(assetIds);
         return Task.CompletedTask;
     }
     public Task<RecycleItem[]> FetchRecentlyDeleted(uint offset, uint limit) => Task.FromResult(Locked(() => _bin.Skip((int)offset).Take((int)limit).Select(b => b.Item).ToArray()));

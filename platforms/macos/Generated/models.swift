@@ -1231,6 +1231,10 @@ public func FfiConverterTypeCertInfo_lower(_ value: CertInfo) -> RustBuffer {
 
 public struct Connection {
     public var host: String
+    /**
+     * Nothing reads this. Only `pinned_cert_der` and `allow_untrusted_tls`
+     * decide how the certificate is checked.
+     */
     public var verifyTls: Bool
     public var pinnedCertDer: Data?
     /**
@@ -1249,7 +1253,11 @@ public struct Connection {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, verifyTls: Bool, pinnedCertDer: Data?, 
+    public init(host: String, 
+        /**
+         * Nothing reads this. Only `pinned_cert_der` and `allow_untrusted_tls`
+         * decide how the certificate is checked.
+         */verifyTls: Bool, pinnedCertDer: Data?, 
         /**
          * Last-resort dev escape hatch: when true AND no pinned cert is set,
          * `build_client` disables all certificate validation
@@ -2205,13 +2213,9 @@ public func FfiConverterTypeSession_lower(_ value: Session) -> RustBuffer {
 /**
  * One row from `SYNO.Foto.Browse.Concept` ("Subjects" in the sidebar).
  * VERIFIED against the real NAS: the list API itself works and returns
- * real categories (Food, Nature, Animals, Transportation, ...), but no
- * working `Browse.Item` filter param or dedicated item-list API was found
- * for it (see the discovery-browse plan doc for every candidate tried).
- * This model exists so the list can still be shown; `fetch_assets_for`
- * intentionally has no `Subject` variant yet, so selecting a subject tile
- * has nothing to route to until DSM's filter surface for Concept is
- * found.
+ * real categories (Food, Nature, Animals, Transportation, ...). Its photos
+ * come from `fetch_assets_for` with `DiscoveryCollection::Subject`, which
+ * filters `Browse.Item` by `concept_id` and needs version 4 of that API.
  */
 public struct Subject {
     public var id: Int64
@@ -2460,6 +2464,9 @@ public enum CoreError: Swift.Error {
     )
     case UnexpectedResponse(message: String
     )
+    /**
+     * Nothing returns this any more. It stays because the apps know it.
+     */
     case WriteRefused
     case Storage(message: String
     )
