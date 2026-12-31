@@ -75,7 +75,11 @@ public sealed class ViewerPage : UserControl
         _previousButton = Ui.IconButton("back", "Previous", "Viewer.Previous", () => Go(-1));
         _nextButton = Ui.IconButton("next", "Next", "Viewer.Next", () => Go(1));
         (_previousButton.HorizontalAlignment, _nextButton.HorizontalAlignment) = (HorizontalAlignment.Left, HorizontalAlignment.Right);
-        foreach (var b in new[] { _previousButton, _nextButton }) (b.Margin, b.VerticalAlignment) = (new Thickness(16), VerticalAlignment.Center);
+        foreach (var b in new[] { _previousButton, _nextButton })
+        {
+            (b.Margin, b.VerticalAlignment) = (new Thickness(16), VerticalAlignment.Center);
+            b.Paint(BackgroundProperty, Ui.Card);
+        }
         _infoPanel = new Border { Width = 300, IsVisible = false, BorderThickness = new Thickness(1, 0, 0, 0), Child = new ScrollViewer { Content = _infoRows, Padding = new Thickness(20, 8) } }.Paint(BorderBrushProperty, Ui.Line);
         _under = new Grid
         {

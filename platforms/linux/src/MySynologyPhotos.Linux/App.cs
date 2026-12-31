@@ -12,6 +12,7 @@ namespace MySynologyPhotos.Desktop;
 
 public sealed class App(string[] args) : Application
 {
+    private readonly string[] _args = args; // read in Debug only, for the made up library
     private MainWindow? _window;
 
     /// <summary>False when this desktop has no keyring. The user then signs in at every start.</summary>
@@ -61,7 +62,7 @@ public sealed class App(string[] args) : Application
         {
             var folder = System.IO.Path.GetDirectoryName(AppPaths.Standard().Settings)!;
 #if DEBUG
-            if (args.Contains("demo")) folder = Demo.DemoLibrary.Folder;
+            if (_args.Contains("demo")) folder = Demo.DemoLibrary.Folder;
 #endif
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "last-error.txt"), $"{DateTime.Now:s}\n{e}");
@@ -72,7 +73,7 @@ public sealed class App(string[] args) : Application
     private Services CreateServices()
     {
 #if DEBUG
-        if (args.Contains("demo")) return Demo.DemoLibrary.Services(args.Contains("away"), args.Contains("full-bin"));
+        if (_args.Contains("demo")) return Demo.DemoLibrary.Services(_args.Contains("away"), _args.Contains("full-bin"));
 #endif
         var paths = AppPaths.Standard();
         paths.Create();

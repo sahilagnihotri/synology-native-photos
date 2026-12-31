@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     // From back to front: the pages with their navigation, the viewer, the sign in, messages, a question.
     private readonly Grid _main = new() { RowDefinitions = new RowDefinitions("Auto,*"), ColumnDefinitions = new ColumnDefinitions("Auto,*") };
     private readonly ListBox _nav = new ListBox { Width = 210, Background = Brushes.Transparent, Padding = new Thickness(6, 0) }.Id("Nav", "Navigation");
-    private readonly TextBox _search = new TextBox { Width = 380, PlaceholderText = "Search photos", HorizontalAlignment = HorizontalAlignment.Center }.Id("Search", "Search photos");
+    private readonly TextBox _search = new TextBox { Width = 380, PlaceholderText = "Search photos", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Id("Search", "Search photos");
     private readonly Panel _page = new(), _signIn = new(), _overlay = new Panel { IsVisible = false }.Paint(Panel.BackgroundProperty, Ui.Page), _question = new() { IsVisible = false };
     private readonly NoticeBar _toast = new NoticeBar { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(24), MaxWidth = 640 }.Id("Toast");
 

@@ -75,7 +75,10 @@ public sealed class LibraryPage : UserControl
         // The bar at the top
         _backButton = Ui.IconButton("back", "Back", "Back", () => _back?.Invoke());
         _backButton.Margin = new Thickness(0, 0, 8, 0);
-        _selectionTools = Ui.Row(8, Ui.Button("Save a copy", "SaveCopy", SaveCopy), Ui.Button("Delete", "Delete", Delete), Ui.Button("Clear selection", "ClearSelection", Selection.Clear));
+        // These buttons go away with the selection, so the keys go back to the photos.
+        Action FromPhotos(Action action) => () => { _photos.Focus(); action(); };
+        _selectionTools = Ui.Row(8, Ui.Button("Save a copy", "SaveCopy", FromPhotos(SaveCopy)), Ui.Button("Delete", "Delete", FromPhotos(Delete)),
+            Ui.Button("Clear selection", "ClearSelection", FromPhotos(Selection.Clear)));
         _filterButton = new Button { Content = "Filter", Flyout = _filter }.Id("Filter");
         _syncButton = Ui.IconButton("sync", "Sync", "Sync", async () => await _services.SyncOf(_query.Home).SyncAsync()).Tip("Check your NAS for changes");
         var tools = Ui.Row(8, _selectionTools, _filterButton, _zoom, _syncButton);

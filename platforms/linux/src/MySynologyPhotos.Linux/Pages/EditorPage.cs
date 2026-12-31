@@ -122,10 +122,15 @@ internal sealed class EditorPage : UserControl
         {
             var bytes = await ImageEditor.RenderAsync(_path, _turns, _crop, _asset.takenAt);
             await _services.Client.Remote(c => c.SaveEditedPhoto(EditedCopy.FileName(_asset.filename, DateTime.Now), bytes));
+            IsSaving = false;
             Closed?.Invoke(true);
         }
-        catch (Exception e) { SetBusy(false, e.UserMessage("Could not save the edited photo.")); }
-        finally { IsSaving = false; }
+        catch (Exception e)
+        {
+            // The window hears of a lost session at any time after this, and then says that the edit was being saved.
+            IsSaving = e is CoreException.Auth;
+            SetBusy(false, e.UserMessage("Could not save the edited photo."));
+        }
     }
 
     private void SetBusy(bool busy, string status)

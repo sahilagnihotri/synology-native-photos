@@ -20,7 +20,7 @@
     <PackageReference Include="LibVLCSharp" Version="3.10.2" />
     <ProjectReference Include="../../../windows/src/MySynologyPhotos.Core/MySynologyPhotos.Core.csproj" />
     <Using Include="MySynologyPhotos.Interop" />
-    <InternalsVisibleTo Include="MySynologyPhotos.Linux.Tests" />
+    <InternalsVisibleTo Include="MySynologyPhotos.Linux.ScreenTests" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../../windows/src/MySynologyPhotos.App/Services.cs;../../../windows/src/MySynologyPhotos.App/ThumbnailService.cs" LinkBase="Shared" />
