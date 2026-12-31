@@ -222,6 +222,15 @@ enum ListError {
     Core(CoreError),
 }
 
+impl From<ListError> for CoreError {
+    fn from(e: ListError) -> Self {
+        match e {
+            ListError::Dsm(code) => map_file_station_error_code(code),
+            ListError::Core(err) => err,
+        }
+    }
+}
+
 /// The File Station error code of a `success:false` envelope, if the body is
 /// one. Session codes are left to `decode_fs_envelope` so they keep mapping
 /// to `Auth`.
@@ -571,6 +580,10 @@ pub struct TaskPolling {
     pub interval: std::time::Duration,
 }
 
+/// How many completion polls in a row may answer with the same File Station
+/// error before the wait gives up (about a second at the default interval).
+const MAX_SAME_FS_ERRORS: u32 = 5;
+
 impl Default for TaskPolling {
     /// About 20 seconds. Recycle and library share a volume, so a move is a
     /// rename and normally finishes within the first poll.
@@ -594,14 +607,15 @@ fn split_parent(path: &str) -> Result<(&str, &str), CoreError> {
 
 /// Whether `folder` holds an entry called `name`. `Ok(None)` means the folder
 /// itself does not exist (File Station error 408). Every other error,
-/// including auth, is returned as is.
+/// including auth, is returned as is, with a File Station code kept apart so
+/// the completion poll can tell a repeated refusal from a dropped connection.
 async fn folder_contains(
     transport: &Transport,
     sid: &str,
     syno_token: Option<&str>,
     folder: &str,
     name: &str,
-) -> Result<Option<bool>, CoreError> {
+) -> Result<Option<bool>, ListError> {
     let mut offset = 0u32;
     let mut guard = PageGuard::new();
     loop {
@@ -614,15 +628,15 @@ async fn folder_contains(
             ("limit", LIST_PAGE_LIMIT.to_string()),
             ("_sid", sid.to_string()),
         ];
-        let body = fs_get_body(transport, &query, syno_token).await?;
-        if let Ok(raw) =
-            serde_json::from_str::<crate::envelope::SynoResponse<serde_json::Value>>(&body)
-        {
-            if !raw.success && raw.error.as_ref().map(|e| e.code) == Some(FS_NO_SUCH_FILE) {
-                return Ok(None);
-            }
+        let body = fs_get_body(transport, &query, syno_token)
+            .await
+            .map_err(ListError::Core)?;
+        match dsm_error_code(&body) {
+            Some(FS_NO_SUCH_FILE) => return Ok(None),
+            Some(code) => return Err(ListError::Dsm(code)),
+            None => {}
         }
-        let data: FsListData = decode_fs_envelope(&body)?;
+        let data: FsListData = decode_fs_envelope(&body).map_err(ListError::Core)?;
         let n = data.files.len() as u32;
         if data
             .files
@@ -635,7 +649,9 @@ async fn folder_contains(
         if n < LIST_PAGE_LIMIT {
             return Ok(Some(false));
         }
-        guard.advance(folder, &data.files)?;
+        guard
+            .advance(folder, &data.files)
+            .map_err(ListError::Core)?;
         offset += LIST_PAGE_LIMIT;
     }
 }
@@ -647,7 +663,9 @@ async fn folder_contains(
 /// and keep the "may or may not have finished" wording, since the task was
 /// already queued;
 /// any other listing error counts as "not confirmed yet" and is retried, so a
-/// transient blip never reads as success.
+/// transient blip never reads as success. `MAX_SAME_FS_ERRORS` polls in a row
+/// answered with the same File Station code end the wait early, with the same
+/// "could not confirm" error as a full timeout.
 async fn wait_until_gone_from_recycle(
     transport: &Transport,
     sid: &str,
@@ -661,17 +679,23 @@ async fn wait_until_gone_from_recycle(
     // there, `Some(error)` when the listing itself failed. The timeout error
     // reports this, so a failing listing is never passed off as "still there".
     let mut last_failure: Option<CoreError> = None;
+    // The File Station code of the most recent poll and how many polls in a
+    // row answered with it. Any other outcome starts the count again.
+    let mut same_code: Option<(i64, u32)> = None;
     for attempt in 0..polling.attempts.max(1) {
         if attempt > 0 {
             tokio::time::sleep(polling.interval).await;
         }
         match folder_contains(transport, sid, syno_token, folder, name).await {
             Ok(Some(false)) | Ok(None) => return Ok(()),
-            Ok(Some(true)) => last_failure = None,
+            Ok(Some(true)) => {
+                last_failure = None;
+                same_code = None;
+            }
             // The task was already queued, so an expired session here does
             // not mean nothing happened. Keep `Auth` (the caller signs the
             // user in again) but say the outcome is unknown.
-            Err(CoreError::Auth { message }) => {
+            Err(ListError::Core(CoreError::Auth { message })) => {
                 return Err(CoreError::Auth {
                     message: format!(
                         "{what} could not confirm completion for {name}: the session ended \
@@ -679,9 +703,25 @@ async fn wait_until_gone_from_recycle(
                     ),
                 })
             }
-            // Anything else, File Station errors included (REV-F2), is
-            // retried and, if it lasts, ends with the uncertain wording.
-            Err(e) => last_failure = Some(e),
+            // A File Station error (REV-F2) is retried too, but the same
+            // code several times in a row is an answer, not a blip.
+            Err(ListError::Dsm(code)) => {
+                last_failure = Some(map_file_station_error_code(code));
+                let seen = match same_code {
+                    Some((last, n)) if last == code => n + 1,
+                    _ => 1,
+                };
+                if seen >= MAX_SAME_FS_ERRORS {
+                    break;
+                }
+                same_code = Some((code, seen));
+            }
+            // Anything else is retried for the whole window and, if it
+            // lasts, ends with the uncertain wording.
+            Err(ListError::Core(e)) => {
+                last_failure = Some(e);
+                same_code = None;
+            }
         }
     }
     let message = match last_failure {

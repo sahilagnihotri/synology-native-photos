@@ -295,3 +295,113 @@ async fn session_codes_on_a_file_station_call_stay_auth() {
         );
     }
 }
+
+/// Long enough that a test only ends early if the poll itself gives up.
+fn long() -> TaskPolling {
+    TaskPolling {
+        attempts: 40,
+        interval: std::time::Duration::from_millis(1),
+    }
+}
+
+fn assert_uncertain(result: Result<(), CoreError>, code: i64) {
+    match result {
+        Err(CoreError::UnexpectedResponse { message }) => {
+            assert!(
+                message.contains("may or may not have finished"),
+                "{message}"
+            );
+            assert!(message.contains(&code.to_string()), "{message}");
+        }
+        other => panic!("code {code}: expected an uncertain file error, got {other:?}"),
+    }
+}
+
+/// REV-F2a: once a restore is queued, five completion polls in a row that
+/// answer with the same File Station code end the wait. The outcome is still
+/// reported as unknown.
+#[tokio::test]
+async fn a_restore_poll_gives_up_after_the_same_file_error_five_times() {
+    let mut server = mockito::Server::new_async().await;
+    let empty = r#"{"success":true,"data":{"files":[]}}"#;
+    let _dest = list_mock(&mut server, "/home/Photos", empty, None).await;
+    let poll = list_mock(
+        &mut server,
+        "/home/#recycle/Photos",
+        &fs_error(403),
+        Some(5),
+    )
+    .await;
+    let mv = queue_mock(&mut server, "SYNO.FileStation.CopyMove").await;
+    let t = transport_for(&server);
+    let result =
+        restore_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
+            .await;
+    assert_uncertain(result, 403);
+    poll.assert_async().await;
+    mv.assert_async().await;
+}
+
+/// REV-F2a, delete side.
+#[tokio::test]
+async fn a_delete_poll_gives_up_after_the_same_file_error_five_times() {
+    let mut server = mockito::Server::new_async().await;
+    let folder = "/home/#recycle/Photos";
+    let _pre = list_mock(&mut server, folder, A_JPG_LISTED, Some(1)).await;
+    let poll = list_mock(&mut server, folder, &fs_error(400), Some(5)).await;
+    let del = queue_mock(&mut server, "SYNO.FileStation.Delete").await;
+    let t = transport_for(&server);
+    let result =
+        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
+            .await;
+    assert_uncertain(result, 400);
+    poll.assert_async().await;
+    del.assert_async().await;
+}
+
+/// REV-F2a: only the same code in a row counts. Runs of four that are broken
+/// by another code, by a listing that still shows the file or by an unreadable
+/// answer are all retried, and the restore is confirmed in the end.
+#[tokio::test]
+async fn a_restore_poll_keeps_retrying_when_the_file_errors_are_not_in_a_row() {
+    let mut server = mockito::Server::new_async().await;
+    let folder = "/home/#recycle/Photos";
+    let empty = r#"{"success":true,"data":{"files":[]}}"#;
+    let _dest = list_mock(&mut server, "/home/Photos", empty, None).await;
+    let mut polls = Vec::new();
+    // Served in this order: a mock answers until its expected hits are used.
+    for (body, hits) in [
+        (fs_error(403), 4),
+        (fs_error(400), 4),
+        (A_JPG_LISTED.to_string(), 1),
+        (fs_error(400), 4),
+        ("<html>busy</html>".to_string(), 1),
+        (fs_error(400), 4),
+        (empty.to_string(), 1),
+    ] {
+        polls.push(list_mock(&mut server, folder, &body, Some(hits)).await);
+    }
+    let mv = queue_mock(&mut server, "SYNO.FileStation.CopyMove").await;
+    let t = transport_for(&server);
+    restore_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
+        .await
+        .expect("errors that do not repeat in a row are retried");
+    for poll in polls {
+        poll.assert_async().await;
+    }
+    mv.assert_async().await;
+}
+
+const A_JPG_LISTED: &str = r##"{"success":true,"data":{"files":[{"isdir":false,"name":"a.jpg","path":"/home/#recycle/Photos/a.jpg"}]}}"##;
+
+/// A File Station write that is accepted once and answers with a task id.
+async fn queue_mock(server: &mut mockito::ServerGuard, api: &str) -> mockito::Mock {
+    server
+        .mock("POST", "/webapi/entry.cgi")
+        .match_body(Matcher::Regex(api.into()))
+        .with_status(200)
+        .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
+        .expect(1)
+        .create_async()
+        .await
+}
