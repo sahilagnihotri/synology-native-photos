@@ -28,11 +28,11 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-8: `scripts/windows/test-input.ps1` uses the app with a real mouse and
-  keyboard on the sample library, when nobody uses the PC. First run: "Try again"
-  works; Ctrl or Shift with the arrow keys did not add photos to the selection
-  (cause not known yet); then the PC was in use, so the rest is not tried yet:
-  Ctrl+B, Ctrl with plus and minus, Ctrl+Z, menus, dragging out, moving an
-  enlarged photo, the crop with the keyboard, Space on a video.
+  keyboard on the sample library, when nobody uses the PC. Works: "Try again",
+  the shortcuts and menus in the library, dragging to Explorer and to another
+  program. Found and fixed, last run still owed: after a click on a photo the
+  keys did nothing (grid and viewer), and Tab did not move in the editor. Not
+  tried yet: moving an enlarged photo, Space on a video.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 - [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has

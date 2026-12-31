@@ -45,6 +45,13 @@ public static class Hand {
   public static void Begin() { mark = LastTick(); }
   public static void Guard() { if (LastTick() != mark) throw new InUseException("Somebody is using the PC."); if (Locked()) throw new InUseException("The PC is locked."); }
   static void Send(Input i) { Guard(); Raw(i); }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out P p);
+  // While Windows drags, it makes input of its own. So there the place of the mouse tells whether somebody moved it.
+  static P at;
+  static void During(int x, int y, uint flags) {
+    P now; GetCursorPos(out now); if (Math.Abs(now.X - at.X) > 3 || Math.Abs(now.Y - at.Y) > 3) throw new InUseException("Somebody moved the mouse.");
+    if (Locked()) throw new InUseException("The PC is locked.");
+    Raw(M(x, y, flags)); at = new P { X = x, Y = y }; }
   static void Raw(Input i) { if (SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Input))) != 1) throw new InUseException("Windows refused the input."); Thread.Sleep(15); mark = LastTick(); }
   static Input M(int x, int y, uint flags) {
     int l = GetSystemMetrics(76), t = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79);
@@ -58,9 +65,9 @@ public static class Hand {
   public static void Move(int x, int y) { Send(M(x, y, 0)); }
   public static void Click(int x, int y, bool right, int pid) { Move(x, y); Thread.Sleep(60); Own(x, y, pid, IntPtr.Zero); Send(M(x, y, right ? 8u : 2u)); Send(M(x, y, right ? 16u : 4u)); }
   public static void Drag(int x, int y, int tx, int ty, int pid, IntPtr target) {
-    Move(x, y); Thread.Sleep(60); Own(x, y, pid, IntPtr.Zero); Send(M(x, y, 2)); down = true;
-    for (int i = 1; i <= 25; i++) { Send(M(x + (tx - x) * i / 25, y + (ty - y) * i / 25, 0)); Thread.Sleep(20); }
-    Thread.Sleep(400); Own(tx, ty, pid, target); Send(M(tx, ty, 0)); Send(M(tx, ty, 4)); down = false; }
+    Move(x, y); Thread.Sleep(60); Own(x, y, pid, IntPtr.Zero); Send(M(x, y, 2)); down = true; at = new P { X = x, Y = y };
+    for (int i = 1; i <= 25; i++) { During(x + (tx - x) * i / 25, y + (ty - y) * i / 25, 0); Thread.Sleep(20); }
+    Thread.Sleep(400); Own(tx, ty, pid, target); During(tx, ty, 0); During(tx, ty, 4); down = false; Thread.Sleep(600); mark = LastTick(); }
   public static void Press(int pid, params int[] keys) {
     if (PidOf(GetForegroundWindow()) != (uint)pid) throw new InvalidOperationException("The app does not have the focus. No key was sent.");
     int n = 0; try { foreach (var k in keys) { Send(K(k, false)); n++; } }
@@ -86,7 +93,7 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
         $failed.Add($Name); Write-Host "  FAILED  $Name : $($_.Exception.Message)"
         try {
             $f = $element::FocusedElement.Current
-            if ($f.ProcessId -eq $app.Id) { Write-Host "          focus: $($f.ControlType.ProgrammaticName) '$($f.AutomationId)' '$($f.Name)'" } else { Write-Host '          focus: another program' }
+            if ($f.ProcessId -eq $app.Id) { Write-Host "          focus: $($f.ControlType.ProgrammaticName) $($f.ClassName) '$($f.AutomationId)' '$($f.Name)' at $($f.BoundingRectangle)" } else { Write-Host '          focus: another program' }
             $texts = @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name }
             Write-Host "          on screen: $(($texts | Select-Object -First 25) -join ' | ')"
         } catch { Write-Host "          no details: $($_.Exception.Message)" }
@@ -159,7 +166,7 @@ try {
     [void][Hand]::SetWindowPos($formHandle, [IntPtr]-1, $side, $screen.Y + $middle, $width, $screen.Height - $middle, 0x10)
     [Hand]::Begin()
     $explorerX, $explorerY = [int]($side + $width * .65), [int]($screen.Y + $middle * .7)
-    function Send-Drag([int]$Photo, [int]$X, [int]$Y, [IntPtr]$To) { $px, $py = Get-Middle (Get-Photo $Photo); [Hand]::Drag($px, $py, $X, $Y, $app.Id, $To) }
+    function Send-Drag([int]$Photo, [int]$X, [int]$Y, [IntPtr]$To) { $px, $py = Get-Middle (Get-Photo $Photo); Start-Sleep -Milliseconds 700 <# or a click before makes it a double click #>; [Hand]::Drag($px, $py, $X, $Y, $app.Id, $To) }
     Test-Step 'the first drag loads the original' { Send-Click (Get-Photo 0); Send-Drag 0 $explorerX $explorerY $folder.HWND; Assert-Text 'Ready to drag' }
     Test-Step 'one photo to Explorer' {
         Send-Drag 0 $explorerX $explorerY $folder.HWND
@@ -181,8 +188,12 @@ try {
         1..5 | ForEach-Object { Send-Keys $Plus }
         $scroll = Wait-For 'the enlarged photo' { @((Find-Id Viewer).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, 'ScrollViewer'))) | Where-Object { $p = Get-Pattern $_ ([System.Windows.Automation.ScrollPattern]::Pattern); $p -and $p.Current.HorizontallyScrollable -and $p.Current.HorizontalViewSize -lt 50 } | Select-Object -First 1 }
         $p = Get-Pattern $scroll ([System.Windows.Automation.ScrollPattern]::Pattern); $from = $p.Current.HorizontalScrollPercent
-        $x, $y = Get-Middle $scroll; [Hand]::Drag($x, $y, $x - 200, $y, $app.Id, [IntPtr]::Zero)
+        $x, $y = Get-Middle $scroll; [Hand]::Drag($x, $y, $x - [int]($scroll.Current.BoundingRectangle.Width / 3), $y, $app.Id, [IntPtr]::Zero)
         Expect 'the photo to follow the mouse' { $p.Current.HorizontalScrollPercent -gt $from + 5 }
+    }
+    Test-Step 'keys work after a click on the photo' {
+        Start-Sleep -Milliseconds 700; Send-Click (Find-Id Viewer.Picture); Send-Keys 0x49; Assert-Text 'Demo Camera'
+        Send-Keys 0x49; Expect 'the details to close' { -not (Find-Text 'Demo Camera') -or (Find-Text 'Demo Camera').Current.IsOffscreen }
     }
     Test-Step 'crop with Tab and the arrow keys' {
         Send-Keys 0x30 # the focus stays in the viewer
