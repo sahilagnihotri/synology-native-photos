@@ -373,7 +373,13 @@ public sealed partial class PhotoGrid : UserControl
             _ => null,
         };
         e.Handled = true;
-        if (move is { } m)
+        if (move == GridMove.End && shift) SelectToEnd(() =>
+        {
+            if (_source!.Count == 0) return;
+            Selection.ExtendTo(_source.Count - 1);
+            BringIntoView(_source.Count - 1);
+        });
+        else if (move is { } m)
         {
             var to = _layout.Move(Selection.Focus, m, _scroll.ViewportHeight);
             if (to < 0) return;
@@ -386,13 +392,13 @@ public sealed partial class PhotoGrid : UserControl
             if (control) Selection.Toggle(Selection.Focus); else Opened?.Invoke(Selection.Focus);
         }
         else if (e.Key == VirtualKey.Delete && Selection.Count > 0) DeleteRequested?.Invoke();
-        else if (e.Key == VirtualKey.A && control) SelectAll();
+        else if (e.Key == VirtualKey.A && control) SelectToEnd(() => Selection.All(_source!.Count));
         else if (e.Key == VirtualKey.Escape && (Selection.Count > 0 || _selectingAll is not null)) { StopSelectingAll(); Selection.Clear(); }
         else e.Handled = false;
     }
 
     /// <summary>A list without a total loads to its end first. Whatever the user does with the photos meanwhile wins.</summary>
-    private async void SelectAll()
+    private async void SelectToEnd(Action select)
     {
         if (_source is null) return;
         var (mine, generation) = (new object(), _source.Generation);
@@ -401,7 +407,7 @@ public sealed partial class PhotoGrid : UserControl
         if (_selectingAll != mine) return;
         _selectingAll = null;
         if (generation != _source.Generation || !IsLoaded || !IsEnabled) return; // another list, another page, or the viewer is open
-        if (complete) Selection.All(_source.Count); else SelectAllFailed?.Invoke();
+        if (complete) select(); else SelectAllFailed?.Invoke();
     }
 
     public void StopSelectingAll() => _selectingAll = null;

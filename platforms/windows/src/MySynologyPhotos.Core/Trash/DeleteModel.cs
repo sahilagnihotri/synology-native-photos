@@ -1,3 +1,5 @@
+using MySynologyPhotos.Library;
+
 namespace MySynologyPhotos.Trash;
 
 /// <summary>What must happen before a delete.</summary>
@@ -25,21 +27,29 @@ public sealed record UndoResult(string? Problem, IReadOnlySet<long> Restored);
 /// The everyday delete. It moves originals to the Synology recycle bin, so it
 /// is refused when that bin is off, and it always asks first.
 /// </summary>
-public sealed class DeleteModel(PhotosClient client)
+public sealed class DeleteModel
 {
+    private readonly PhotosClient _client;
+    private readonly OneAtATime _undo;
+
+    public DeleteModel(PhotosClient client)
+    {
+        _client = client;
+        _undo = new(() => Account);
+    }
+
     private IReadOnlyList<Asset> _lastDeleted = [];
-    private bool _undoing;
     /// <summary>Changes at every sign out. An answer for an older one is about another account and must not be shown.</summary>
     public int Account { get; private set; }
     /// <summary>True from a delete until its undo or the next delete.</summary>
-    public bool CanUndo => _lastDeleted.Count > 0 && !_undoing;
+    public bool CanUndo => _lastDeleted.Count > 0 && !_undo.IsBusy;
 
     public async Task<DeleteCheck?> CheckAsync(Space space, IReadOnlyList<Asset> assets)
     {
         if (assets.Count == 0) return null;
         var account = Account;
         RecycleBinStatus status;
-        try { status = await client.Remote(c => c.RecycleBinStatus()); }
+        try { status = await _client.Remote(c => c.RecycleBinStatus()); }
         catch (Exception e)
         {
             if (account != Account) return null;
@@ -79,7 +89,7 @@ public sealed class DeleteModel(PhotosClient client)
         _lastDeleted = [];
         try
         {
-            await client.Remote(c => c.DeleteAssets(request.Space, [.. request.Assets.Select(a => a.id)]));
+            await _client.Remote(c => c.DeleteAssets(request.Space, [.. request.Assets.Select(a => a.id)]));
             // Undo looks in the home recycle bin, so not for shared photos.
             if (request.Account == Account && request.Space == Space.Personal) _lastDeleted = request.Assets;
             return null;
@@ -99,15 +109,14 @@ public sealed class DeleteModel(PhotosClient client)
     {
         var wanted = _lastDeleted;
         var nothing = new HashSet<long>();
-        if (wanted.Count == 0 || _undoing) return new(null, nothing);
-        _undoing = true;
+        if (wanted.Count == 0 || _undo.Start() is not { } turn) return new(null, nothing);
         var account = Account;
         try
         {
-            var bin = await RecycleBin.ListAsync(client);
+            var bin = await RecycleBin.ListAsync(_client);
             if (account != Account) return new(null, nothing); // this bin may belong to someone else
             var found = Match(wanted, bin);
-            if (found.Count > 0) await client.Remote(c => c.RestoreRecentlyDeleted([.. found.Values]));
+            if (found.Count > 0) await _client.Remote(c => c.RestoreRecentlyDeleted([.. found.Values]));
             if (ReferenceEquals(_lastDeleted, wanted)) _lastDeleted = []; // not a delete made meanwhile
             var missing = wanted.Count - found.Count;
             return new(missing == 0 ? null
@@ -115,7 +124,7 @@ public sealed class DeleteModel(PhotosClient client)
                   + "Open Recently Deleted to restore by hand.", found.Keys.ToHashSet());
         }
         catch (Exception e) { return new(e.UserMessage("Could not undo the last delete."), nothing); }
-        finally { _undoing = false; }
+        finally { turn.Dispose(); }
     }
 
     /// <summary>

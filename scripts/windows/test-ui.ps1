@@ -51,7 +51,7 @@ public static class AppKey {
   [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
-  public static void Press(IntPtr window, int key, bool control) {
+  public static void Press(IntPtr window, int key, bool control, bool shift) {
     IntPtr site = IntPtr.Zero;
     EnumChildWindows(window, (h, p) => { var s = new StringBuilder(99); GetClassName(h, s, 99); if (s.ToString() == "InputSiteWindowClass" && site == IntPtr.Zero) site = h; return true; }, IntPtr.Zero);
     if (site == IntPtr.Zero) throw new InvalidOperationException("No window takes keys.");
@@ -60,7 +60,7 @@ public static class AppKey {
     var before = new byte[256];
     try {
       GetKeyboardState(before);
-      var state = (byte[])before.Clone(); if (control) state[0x11] = state[0xA2] = 0x80;
+      var state = (byte[])before.Clone(); if (control) state[0x11] = state[0xA2] = 0x80; if (shift) state[0x10] = state[0xA0] = 0x80;
       SetKeyboardState(state);
       long scan = MapVirtualKey((uint)key, 0) << 16;
       SendMessage(site, 0x100, (IntPtr)key, (IntPtr)(1 | scan));
@@ -70,7 +70,7 @@ public static class AppKey {
   }
 }
 '@
-function Send-Key([int]$Key, [switch]$Control) { [AppKey]::Press($app.MainWindowHandle, $Key, $Control) }
+function Send-Key([int]$Key, [switch]$Control, [switch]$Shift) { [AppKey]::Press($app.MainWindowHandle, $Key, $Control, $Shift) }
 function Send-SelectAll { Send-Key 0x41 -Control }
 # What the made up NAS does while a file of this name is there, see DemoLibrary.cs.
 function Set-Demo([string]$Name, [switch]$Off) { $file = Join-Path $data "cache\$Name"; if ($Off) { Remove-Item $file } else { New-Item $file -ItemType File -Force | Out-Null } }
@@ -347,6 +347,7 @@ try {
     }
     Open-Tile 'Album 1'; Set-Focus; Set-Demo fail-pages; Send-SelectAll; Assert-Toast $none; Assert-Missing SaveCopy
     Set-Demo fail-pages -Off; Send-SelectAll; Assert-Text '500 of 500 items selected'
+    Open-Tile 'Album 1'; Set-Focus; Select-Photo 0; Send-Key 0x23 -Shift; Assert-Text '500 of 500 items selected' # Shift+End
 
     Write-Step 'A change that takes long'
     $wait = 'Another change is still running*'

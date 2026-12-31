@@ -218,6 +218,23 @@ public class DeleteTests
     }
 
     [Fact]
+    public async Task An_undo_that_hangs_does_not_take_the_undo_of_the_next_user()
+    {
+        var bin = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"))).Request);
+        _fake.On("FetchRecentlyDeleted", _ => bin.Task);
+        var hanging = _model.UndoAsync();
+        _model.Forget();
+        await _model.ConfirmAsync((await Ask(Make.Asset(2, "b.jpg"))).Request);
+        Assert.True(_model.CanUndo);
+        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("b.jpg") });
+        Assert.Equal([2L], (await _model.UndoAsync()).Restored);
+        bin.SetResult([Make.Recycled("a.jpg")]);
+        await hanging;
+        Assert.Equal(1, _fake.Count("RestoreRecentlyDeleted")); // nothing of the first user
+    }
+
+    [Fact]
     public async Task Undo_tells_which_photos_are_back()
     {
         _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Enabled).On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null)
