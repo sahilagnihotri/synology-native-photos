@@ -1327,6 +1327,34 @@ fn cache_digest(parts: &[&str]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// Whether a rename failed because another handle holds the target open:
+/// 5 is ERROR_ACCESS_DENIED (what replacing an open file reports) and 32 is
+/// ERROR_SHARING_VIOLATION.
+#[cfg(windows)]
+fn is_file_in_use(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+/// True when `path` is a regular file (never a link) with exactly `bytes`.
+#[cfg(windows)]
+fn holds_exactly(path: &std::path::Path, bytes: &[u8]) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|found| found == bytes)
+}
+
+/// Removes the cache directory `dir`. On Windows a file that is open in a
+/// viewer cannot be deleted and `remove_dir_all` stops there, so the other
+/// files of the signed out account are then removed one by one.
+fn clear_cache_dir(dir: &std::path::Path) {
+    let _removed = std::fs::remove_dir_all(dir);
+    #[cfg(windows)]
+    if _removed.is_err() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Writes `bytes` to `final_path` atomically: creates `dir` if missing,
 /// writes to a freshly named temp file inside `dir`, then renames it into
 /// place. `rename` within the same directory is atomic on macOS (and POSIX
@@ -1384,12 +1412,11 @@ fn write_cache_file_atomically(
     };
     let _ = std::fs::remove_file(&tmp_path);
     // Windows refuses to replace a file another reader holds open (a video
-    // that is playing, an image being decoded). The name is a hash of the
-    // server's cache key, so a file already there with the same size is the
-    // same content: use it instead of failing the read.
-    let already_there =
-        std::fs::metadata(final_path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
-    if already_there {
+    // that is playing, an image being decoded). When that file already holds
+    // exactly these bytes there is nothing to write, so use it. The contents
+    // are compared because an equal name and size do not prove an equal file.
+    #[cfg(windows)]
+    if is_file_in_use(&e) && holds_exactly(final_path, bytes) {
         return Ok(());
     }
     Err(CoreError::Storage {
@@ -1640,7 +1667,7 @@ impl PhotosCore {
         for name in ["thumbs", ORIGINALS_DIR] {
             let dir = std::path::Path::new(&self.cache_dir).join(name);
             if dir.exists() {
-                let _ = std::fs::remove_dir_all(&dir);
+                clear_cache_dir(&dir);
             }
         }
     }
@@ -1842,7 +1869,7 @@ mod core_tests {
     /// replaced. The same content is a hit; different content is an error.
     #[cfg(windows)]
     #[test]
-    fn a_cache_write_over_a_file_in_use_is_a_hit_only_for_the_same_size() {
+    fn a_cache_write_over_a_file_in_use_is_a_hit_only_for_the_same_content() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = std::env::temp_dir().join(format!("photoscore-in-use-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1856,14 +1883,49 @@ mod core_tests {
             .unwrap();
 
         write_cache_file_atomically(&dir, &target, b"frames").expect("the open file is reused");
-        assert!(matches!(
-            write_cache_file_atomically(&dir, &target, b"other content"),
-            Err(CoreError::Storage { .. })
-        ));
+        for other in [b"other content".as_slice(), b"FRAMES"] {
+            assert!(
+                matches!(
+                    write_cache_file_atomically(&dir, &target, other),
+                    Err(CoreError::Storage { .. })
+                ),
+                "other content must fail, also at the same size"
+            );
+        }
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "no temp file is left behind");
         drop(player);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file open in a viewer cannot be deleted on Windows. Clearing the
+    /// caches on sign out must still remove every other file.
+    #[cfg(windows)]
+    #[test]
+    fn clearing_a_cache_removes_the_rest_when_one_file_is_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("photoscore-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        const FILE_SHARE_READ: u32 = 1;
+        let viewer = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(dir.join("a"))
+            .unwrap();
+
+        clear_cache_dir(&dir);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["a"]);
+        drop(viewer);
+        clear_cache_dir(&dir);
+        assert!(!dir.exists());
     }
 
     /// Concurrent atomic writes (the grid fetches many thumbnails at once)

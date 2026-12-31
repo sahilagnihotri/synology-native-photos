@@ -22,6 +22,7 @@ A native macOS app (Apple Photos-like: browse, view, edit, delete, albums, searc
 - **Delegate to sub-agents and sub-tasks aggressively to keep the main context clean.** Do NOT read large raw outputs (research transcripts, big JSON, long logs) into the main thread. Dispatch a sub-agent to digest raw material and return only the distilled conclusions. Parallelize independent work via the Task/Agent tools.
 - **Periodic commits.** After each logical chunk of work, commit with small, human-sounding messages grouped by logical change. Never mention Claude/AI. Push when appropriate.
 - **Adversarial review when it matters.** Before finalizing architecture decisions or shipping risky changes (anything touching delete, edit, or sync), run an adversarial review (skeptic sub-agents or `/ultrareview`) rather than trusting the first design.
+- **Shared or platform specific.** A change goes into shared code (`core/`) only when it is genuinely right for both macOS and Windows. Anything else is platform specific: `#[cfg(windows)]` or `#[cfg(target_os = "macos")]` in the core, or code in that platform's app. A Windows fix must never change how the Mac app behaves.
 - **Quality bar: catch bugs before deployment.** For a client app this means unit tests on the core, integration tests against a real/mocked DSM, UI tests for the grid and destructive actions, and a security pass on auth/secrets handling. Suggest additional test types proactively.
 
 ## Technical direction
