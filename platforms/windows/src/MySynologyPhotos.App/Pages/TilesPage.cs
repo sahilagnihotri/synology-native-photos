@@ -34,8 +34,7 @@ internal sealed partial class TilesPage : UserControl
         };
         _tiles.ItemClick += (_, e) =>
         {
-            if (e.ClickedItem is not FrameworkElement { Tag: Tile tile }) return;
-            if (tile.Collection is not null) open(tile);
+            if (e.ClickedItem is FrameworkElement { Tag: Tile tile }) open(tile);
         };
         Unloaded += (_, _) => _gone.Cancel();
         _ = LoadAsync(kind);
@@ -59,8 +58,6 @@ internal sealed partial class TilesPage : UserControl
                 TileKind.Tags => "No tags. Tags that you make in Synology Photos appear here.",
                 _ => "No albums. Albums that you make in Synology Photos appear here.",
             };
-            if (kind == TileKind.Subjects && tiles.Count > 0)
-                ToolTipService.SetToolTip(_tiles, "Your NAS lists subjects but offers no way to show their photos.");
         }
         catch (Exception e)
         {

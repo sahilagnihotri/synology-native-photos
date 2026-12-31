@@ -1452,8 +1452,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_fetch_assets_for();
-            if (checksum != 57496) {
-                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_assets_for` checksum `57496`, library returned `{checksum}`");
+            if (checksum != 63296) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_assets_for` checksum `63296`, library returned `{checksum}`");
             }
         }
         {
@@ -1494,8 +1494,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_fetch_subjects();
-            if (checksum != 59577) {
-                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_subjects` checksum `59577`, library returned `{checksum}`");
+            if (checksum != 22967) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_fetch_subjects` checksum `22967`, library returned `{checksum}`");
             }
         }
         {
@@ -1941,7 +1941,7 @@ public interface IPhotosCore {
     Asset[] FetchAssets(Space @space, uint @offset, uint @limit);
     /// <summary>
     /// Fetches the photos belonging to one discovery-browse `collection`
-    /// (a person, place, tag, an album, or the user's favorites), windowed
+    /// (a person, place, tag, subject, album, or the user's favorites), windowed
     /// the same way `fetch_assets` windows the library grid. Unlike
     /// `fetch_assets`, this always hits the NAS directly (no local index
     /// for discovery collections yet), but keeps the same unit_id/token
@@ -2023,10 +2023,7 @@ public interface IPhotosCore {
     Task<SearchFacets> FetchSearchFacets();
     /// <summary>
     /// Lists Subjects (`SYNO.Foto.Browse.Concept`). Same live-call and auth
-    /// discipline as `fetch_people`. Listing works; there is deliberately no
-    /// `fetch_assets_for` variant for a subject yet (see
-    /// `DiscoveryCollection`'s doc comment), so a subject tile has nothing
-    /// to route to on this NAS until a working item filter is found.
+    /// discipline as `fetch_people`.
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<Subject[]> FetchSubjects(uint @offset, uint @limit);
@@ -2680,7 +2677,7 @@ public class PhotosCore : IPhotosCore, IDisposable {
 
     /// <summary>
     /// Fetches the photos belonging to one discovery-browse `collection`
-    /// (a person, place, tag, an album, or the user's favorites), windowed
+    /// (a person, place, tag, subject, album, or the user's favorites), windowed
     /// the same way `fetch_assets` windows the library grid. Unlike
     /// `fetch_assets`, this always hits the NAS directly (no local index
     /// for discovery collections yet), but keeps the same unit_id/token
@@ -2889,10 +2886,7 @@ public class PhotosCore : IPhotosCore, IDisposable {
 
     /// <summary>
     /// Lists Subjects (`SYNO.Foto.Browse.Concept`). Same live-call and auth
-    /// discipline as `fetch_people`. Listing works; there is deliberately no
-    /// `fetch_assets_for` variant for a subject yet (see
-    /// `DiscoveryCollection`'s doc comment), so a subject tile has nothing
-    /// to route to on this NAS until a working item filter is found.
+    /// discipline as `fetch_people`.
     /// </summary>
     /// <exception cref="CoreException"></exception>
     public async Task<Subject[]> FetchSubjects(uint @offset, uint @limit) {
@@ -4510,13 +4504,8 @@ class FfiConverterBoolean: FfiConverter<bool, sbyte> {
 /// cover photo, mirrored from `additional.thumbnail.unit_id` the same way
 /// `Asset.unit_id` is (VERIFIED elsewhere in this crate that thumbnail
 /// endpoints key on unit_id, not an item id); `None` when the album has no
-/// cover yet (e.g. an empty album). `is_smart`/`is_shared` are best-effort:
-/// the real NAS account probed for this feature has zero albums of either
-/// kind, so the exact JSON marker for "this is a condition album" / "this
-/// album is shared" could not be captured from a live non-empty response.
-/// Both default to `false` when the marker is absent rather than failing
-/// decode, so an unrecognized/renamed marker degrades to "normal, unshared"
-/// rather than breaking the list.
+/// cover yet (e.g. an empty album). `is_smart`/`is_shared` come from the
+/// album's `type` and `shared` fields, and are `false` when those are absent.
 /// </summary>
 public record Album (
     long @id,
@@ -5721,11 +5710,9 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
 
 /// <summary>
 /// A discovery-browse collection to fetch photos for: one of People,
-/// Places, Tags, the user's Favorites, or one Album (normal or smart).
-/// Personal space only (see `synology_api::browse::CollectionFilter`, which
-/// this maps onto one-for-one); there is deliberately no `Subject` variant
-/// because no working item filter was found for Concept/Subjects on the
-/// real NAS.
+/// Places, Tags, Subjects, the user's Favorites, or one Album (normal or
+/// smart). Personal space only (see `synology_api::browse::CollectionFilter`,
+/// which this maps onto one-for-one).
 /// </summary>
 public record DiscoveryCollection {
 
@@ -5745,6 +5732,10 @@ public record DiscoveryCollection {
 
 
     public record Album (
+        long @id
+    ) : DiscoveryCollection {}
+
+    public record Subject (
         long @id
     ) : DiscoveryCollection {}
 
@@ -5777,6 +5768,10 @@ class FfiConverterTypeDiscoveryCollection : FfiConverterRustBuffer<DiscoveryColl
                 return new DiscoveryCollection.Album(
                     FfiConverterInt64.INSTANCE.Read(stream)
                 );
+            case 6:
+                return new DiscoveryCollection.Subject(
+                    FfiConverterInt64.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeDiscoveryCollection.Read()", value));
         }
@@ -5796,6 +5791,9 @@ class FfiConverterTypeDiscoveryCollection : FfiConverterRustBuffer<DiscoveryColl
             case DiscoveryCollection.Favorites variant_value:
                 return 4;
             case DiscoveryCollection.Album variant_value:
+                return 4
+                    + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.@id);
+            case DiscoveryCollection.Subject variant_value:
                 return 4
                     + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.@id);
             default:
@@ -5822,6 +5820,10 @@ class FfiConverterTypeDiscoveryCollection : FfiConverterRustBuffer<DiscoveryColl
                 break;
             case DiscoveryCollection.Album variant_value:
                 stream.WriteInt(5);
+                FfiConverterInt64.INSTANCE.Write(variant_value.@id, stream);
+                break;
+            case DiscoveryCollection.Subject variant_value:
+                stream.WriteInt(6);
                 FfiConverterInt64.INSTANCE.Write(variant_value.@id, stream);
                 break;
             default:

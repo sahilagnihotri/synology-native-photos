@@ -101,7 +101,7 @@ internal sealed class DemoCore : IPhotosCore
     public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => Task.FromResult(Locked(() => Page(Visible.Where(a => collection switch
     {
         DiscoveryCollection.Favorites => a.rating == 5, DiscoveryCollection.Album c => a.id % 40 == c.id, DiscoveryCollection.Person c => a.id % 60 == c.id,
-        DiscoveryCollection.Place c => a.id % 50 == c.id, DiscoveryCollection.Tag c => a.id % 70 == c.id, _ => false,
+        DiscoveryCollection.Place c => a.id % 50 == c.id, DiscoveryCollection.Tag c => a.id % 70 == c.id, DiscoveryCollection.Subject c => a.id % 80 == c.id, _ => false,
     }), offset, limit)));
     public Task<Asset[]> SearchAssets(string keyword, uint offset, uint limit) => SearchAssetsFiltered(keyword, new(null, null), offset, limit);
     public Task<Asset[]> SearchAssetsFiltered(string keyword, SearchFilters filters, uint offset, uint limit) =>

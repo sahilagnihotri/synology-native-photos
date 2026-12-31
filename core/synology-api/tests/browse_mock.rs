@@ -446,10 +446,9 @@ async fn list_albums_parses_albums() {
     assert!(!albums[0].is_shared);
 }
 
-/// A smart (condition) album carries a `condition` object; a shared album
-/// carries a `sharing_info` object. Presence alone (regardless of either
-/// object's own inner shape, unverified against real non-empty data) is
-/// what this crate treats as the marker, per `RawAlbum`'s doc comment.
+/// The two elements are the real NAS's own answer (2026-12-31, ids and names
+/// changed). A normal album has an empty `condition` object, so only `type`
+/// tells a smart album, and only `shared` a shared one.
 #[tokio::test]
 async fn list_albums_detects_smart_and_shared_markers() {
     let mut server = mockito::Server::new_async().await;
@@ -462,9 +461,16 @@ async fn list_albums_detects_smart_and_shared_markers() {
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
-            {"id":9,"name":"Sunsets","item_count":12,
-             "condition":{"time":{"start":0}},
-             "sharing_info":{"enabled":true,"role":"viewer"}}
+            {"additional":{"thumbnail":{}},"cant_migrate_condition":{},"condition":{},
+             "create_time":1798730264,"end_time":0,"freeze_album":false,"id":7,"item_count":0,
+             "name":"Normal and shared","owner_user_id":1,"passphrase":"abc","shared":true,
+             "sort_by":"default","sort_direction":"default","start_time":0,
+             "temporary_shared":false,"type":"normal","version":554515},
+            {"additional":{"thumbnail":{}},"condition":{"rating":[5],"user_id":1},
+             "create_time":1798730264,"end_time":0,"id":8,"item_count":0,"name":"Smart",
+             "owner_user_id":1,"passphrase":"","shared":false,"sort_by":"default",
+             "sort_direction":"default","start_time":0,"type":"condition","version":554512},
+            {"id":9,"name":"Odd markers","type":3,"shared":"yes"}
         ]}}"#,
         )
         .create_async()
@@ -473,19 +479,18 @@ async fn list_albums_detects_smart_and_shared_markers() {
     let albums = list_albums(&t, "SID", Space::Personal, 0, 100, 1, None)
         .await
         .expect("albums ok");
-    assert_eq!(albums.len(), 1);
-    assert!(
-        albums[0].is_smart,
-        "a condition object must mark the album as smart"
+    let seen: Vec<_> = albums
+        .iter()
+        .map(|a| (a.id, a.is_smart, a.is_shared, a.cover_unit_id))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (7, false, true, None),
+            (8, true, false, None),
+            (9, false, false, None),
+        ]
     );
-    assert!(
-        albums[0].is_shared,
-        "a sharing_info object must mark the album as shared"
-    );
-    // No thumbnail additional at all: cover fields must default cleanly,
-    // not fail decode.
-    assert_eq!(albums[0].cover_cache_key, None);
-    assert_eq!(albums[0].cover_unit_id, None);
 }
 
 /// Display paths (here a collection browse) stay tolerant: a bad element is

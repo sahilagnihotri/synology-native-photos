@@ -115,8 +115,9 @@ pub async fn upload_file(
 /// Whether a success envelope says DSM skipped the file (`data.blSkip`),
 /// which `overwrite=false` does for a name that already exists.
 ///
-/// The real skip reply on this NAS is unverified, so the flag is read
-/// leniently: a JSON `true`, the number `1`, or the strings `"1"`, `"true"`
+/// The real NAS answers `{"data":{"blSkip":true,"file":"<name>","pid":4632,
+/// "progress":1},"success":true}` for a skip and `"blSkip":false` for a stored
+/// file (seen 2026-12-31). The flag is still read leniently: a JSON `true`, the number `1`, or the strings `"1"`, `"true"`
 /// and `"yes"` (any case) all count as a skip. Anything else is not a skip.
 fn upload_was_skipped(body: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
@@ -187,8 +188,8 @@ mod tests {
 
     /// R1-8: with `overwrite=false`, DSM skips a name that already exists and
     /// still answers `success:true`, flagging it with `data.blSkip`. A skip
-    /// means nothing was stored, so it must be an error. The `data` shape is
-    /// the one community clients document; it is unverified on this NAS.
+    /// means nothing was stored, so it must be an error. The body is the
+    /// real NAS's own answer, with another file name.
     #[tokio::test]
     async fn upload_skipped_for_an_existing_name_is_an_error() {
         let mut server = mockito::Server::new_async().await;
@@ -198,7 +199,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
-                r#"{"success":true,"data":{"blSkip":true,"file":"edited.jpg","pid":1,"progress":1}}"#,
+                r#"{"data":{"blSkip":true,"file":"edited.jpg","pid":4632,"progress":1},"success":true}"#,
             )
             .create_async()
             .await;
@@ -262,7 +263,7 @@ mod tests {
             .match_query(mockito::Matcher::Any)
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(r#"{"success":true,"data":{"blSkip":false,"file":"edited.jpg"}}"#)
+            .with_body(r#"{"data":{"blSkip":false,"file":"edited.jpg","pid":4632,"progress":1},"success":true}"#)
             .create_async()
             .await;
         let transport = Transport::new(&conn(&server.url())).expect("transport builds");

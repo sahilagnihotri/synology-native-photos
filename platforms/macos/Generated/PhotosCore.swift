@@ -671,7 +671,7 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     
     /**
      * Fetches the photos belonging to one discovery-browse `collection`
-     * (a person, place, tag, an album, or the user's favorites), windowed
+     * (a person, place, tag, subject, album, or the user's favorites), windowed
      * the same way `fetch_assets` windows the library grid. Unlike
      * `fetch_assets`, this always hits the NAS directly (no local index
      * for discovery collections yet), but keeps the same unit_id/token
@@ -753,10 +753,7 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     
     /**
      * Lists Subjects (`SYNO.Foto.Browse.Concept`). Same live-call and auth
-     * discipline as `fetch_people`. Listing works; there is deliberately no
-     * `fetch_assets_for` variant for a subject yet (see
-     * `DiscoveryCollection`'s doc comment), so a subject tile has nothing
-     * to route to on this NAS until a working item filter is found.
+     * discipline as `fetch_people`.
      */
     func fetchSubjects(offset: UInt32, limit: UInt32) async throws  -> [Subject]
     
@@ -1358,7 +1355,7 @@ open func fetchAssets(space: Space, offset: UInt32, limit: UInt32)throws  -> [As
     
     /**
      * Fetches the photos belonging to one discovery-browse `collection`
-     * (a person, place, tag, an album, or the user's favorites), windowed
+     * (a person, place, tag, subject, album, or the user's favorites), windowed
      * the same way `fetch_assets` windows the library grid. Unlike
      * `fetch_assets`, this always hits the NAS directly (no local index
      * for discovery collections yet), but keeps the same unit_id/token
@@ -1536,10 +1533,7 @@ open func fetchSearchFacets()async throws  -> SearchFacets  {
     
     /**
      * Lists Subjects (`SYNO.Foto.Browse.Concept`). Same live-call and auth
-     * discipline as `fetch_people`. Listing works; there is deliberately no
-     * `fetch_assets_for` variant for a subject yet (see
-     * `DiscoveryCollection`'s doc comment), so a subject tile has nothing
-     * to route to on this NAS until a working item filter is found.
+     * discipline as `fetch_people`.
      */
 open func fetchSubjects(offset: UInt32, limit: UInt32)async throws  -> [Subject]  {
     return
@@ -2749,7 +2743,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_photoscore_checksum_method_photoscore_fetch_assets() != 29559) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_photoscore_checksum_method_photoscore_fetch_assets_for() != 57496) {
+    if (uniffi_photoscore_checksum_method_photoscore_fetch_assets_for() != 63296) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_fetch_certificate() != 19983) {
@@ -2770,7 +2764,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_photoscore_checksum_method_photoscore_fetch_search_facets() != 30002) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_photoscore_checksum_method_photoscore_fetch_subjects() != 59577) {
+    if (uniffi_photoscore_checksum_method_photoscore_fetch_subjects() != 22967) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_fetch_tags() != 10636) {

@@ -29,10 +29,9 @@
 //!   data, so they are decoded tolerantly with sensible defaults).
 //! - `SYNO.Foto.Browse.Concept` v1 list returns `{display_threshold, id,
 //!   item_count, name, sort_index, visibility}`.
-//! - There is no dedicated Favorite list API (`SYNO.Foto.Favorite.Item`
-//!   returns error 102, no such API), and filtering `Browse.Item` with
-//!   `favorite=true` returns the whole library because DSM ignores it. So
-//!   favorites cannot be listed; see `browse::CollectionFilter`.
+//! - There is no Favorite list API (`SYNO.Foto.Favorite.Item` returns error
+//!   102, no such API). Favorites are a filter of `Browse.Item`; see
+//!   `browse::CollectionFilter`.
 
 use crate::envelope::decode_envelope;
 use crate::transport::Transport;
@@ -266,11 +265,7 @@ pub async fn list_tags(
 
 /// `SYNO.Foto.Browse.Concept`, `method=list`. Personal space only.
 ///
-/// The list itself is real and verified; no working `Browse.Item` filter
-/// or dedicated item-list API was found for Concept on this NAS (see the
-/// discovery-browse plan doc), so this lister exists to show Subjects in
-/// the sidebar, but there is deliberately no matching `fetch_assets_for`
-/// variant yet -- selecting a subject tile has nothing to route to.
+/// The photos of one subject come from `browse::CollectionFilter::Subject`.
 pub async fn list_subjects(
     transport: &Transport,
     sid: &str,

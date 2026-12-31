@@ -32,10 +32,10 @@ struct DiscoveryTileTests {
         #expect(tile.itemCount == 16)
     }
 
-    @Test func subjectHasNoRoutableCollection() {
+    @Test func subjectRoutesToItsOwnId() {
         let subject = Subject(id: 103, name: "Food", itemCount: 2)
         let tile = DiscoveryTile(subject: subject)
-        #expect(tile.collection == nil, "Subjects has no working photo filter on this NAS, so a subject tile must not be selectable")
+        #expect(tile.collection == .subject(id: 103))
         #expect(tile.displayName == "Food")
     }
 

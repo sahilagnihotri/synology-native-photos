@@ -4,7 +4,7 @@ public enum TileKind { Albums, People, Places, Subjects, Tags }
 
 /// <summary>One album, person, place, subject or tag.</summary>
 public sealed record Tile(
-    string Name, uint ItemCount, DiscoveryCollection? Collection, long? CoverUnitId = null, string CoverCacheKey = "",
+    string Name, uint ItemCount, DiscoveryCollection Collection, long? CoverUnitId = null, string CoverCacheKey = "",
     bool IsSmart = false, bool IsShared = false)
 {
     public string Title => Name.Length > 0 ? Name : "Unnamed";
@@ -25,8 +25,8 @@ public sealed record Tile(
                 p.name, p.itemCount, new DiscoveryCollection.Person(p.id), p.coverUnitId) : null),
             TileKind.Places => All((c, o) => c.FetchPlaces(o, PageSize), p => new Tile(
                 p.name, p.itemCount, new DiscoveryCollection.Place(p.id))),
-            // The NAS lists subjects but offers no way to get their photos.
-            TileKind.Subjects => All((c, o) => c.FetchSubjects(o, PageSize), s => new Tile(s.name, s.itemCount, null)),
+            TileKind.Subjects => All((c, o) => c.FetchSubjects(o, PageSize), s => new Tile(
+                s.name, s.itemCount, new DiscoveryCollection.Subject(s.id))),
             _ => All((c, o) => c.FetchTags(o, PageSize), t => new Tile(
                 t.name, t.itemCount, new DiscoveryCollection.Tag(t.id))),
         };

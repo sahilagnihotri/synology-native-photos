@@ -25,6 +25,7 @@
                 <NavigationViewItem Content="Places" Tag="Places" AutomationProperties.AutomationId="Nav.Places"><NavigationViewItem.Icon><FontIcon Glyph="&#xE81D;" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="Subjects" Tag="Subjects" AutomationProperties.AutomationId="Nav.Subjects"><NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="Tags" Tag="Tags" AutomationProperties.AutomationId="Nav.Tags"><NavigationViewItem.Icon><FontIcon Glyph="&#xE8EC;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Favorites" Tag="Favorites" AutomationProperties.AutomationId="Nav.Favorites"><NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItemSeparator />
                 <NavigationViewItem Content="Recently Deleted" Tag="Trash" AutomationProperties.AutomationId="Nav.Trash"><NavigationViewItem.Icon><FontIcon Glyph="&#xE74D;" /></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.MenuItems>

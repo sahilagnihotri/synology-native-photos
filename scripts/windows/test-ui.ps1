@@ -89,7 +89,7 @@ try {
     Assert-Text '19,998 items'
 
     Write-Step 'Recently Deleted: restore, delete permanently'
-    Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'
+    Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'; Assert-Text 'A restored photo keeps*'
     $items = (Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
     (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Invoke-Control Trash.Restore; Assert-Text '1 item in your Synology recycle bin'
@@ -164,15 +164,14 @@ try {
     (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990'); Assert-Text '3 items'
     (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('')
     Assert-Text 'Library, filtered: Videos' # with its filter
-    foreach ($page in @('Albums', 'Album 1'), @('People', 'Person 1'), @('Places', 'Oslo'), @('Tags', 'family')) {
+    foreach ($page in @('Albums', 'Album 1'), @('People', 'Person 1'), @('Places', 'Oslo'), @('Subjects', 'Beach'), @('Tags', 'family')) {
         Invoke-Control "Nav.$($page[0])"
         $tile = Wait-For "tile $($page[1])" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$($page[1])*" } | Select-Object -First 1 }
         Invoke-Control $tile
         [void](Wait-For "photos of $($page[1])" { (Find-Id Title).Current.Name -like "$($page[1])*" -and @(Find-Photos).Count -gt 0 }); $script:checks++
     }
-    Invoke-Control Nav.Subjects; Assert-Text 'Beach*'
-    # The NAS ignores its favorites filter, so a Favorites page would show every photo.
-    if (@(Find-All $element::AutomationIdProperty 'Nav.Favorites').Count) { throw 'Favorites is back, but the NAS cannot list favorites.' }; $script:checks++
+    Invoke-Control Nav.Favorites
+    [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -like 'Favorites*' -and @(Find-Photos).Count -gt 0 }); $script:checks++
     Invoke-Control Nav.Map; Assert-Text '*photos with a location'
 
     Write-Step 'Settings and sign out'

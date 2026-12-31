@@ -60,11 +60,9 @@ pub enum SessionState {
 }
 
 /// A discovery-browse collection to fetch photos for: one of People,
-/// Places, Tags, the user's Favorites, or one Album (normal or smart).
-/// Personal space only (see `synology_api::browse::CollectionFilter`, which
-/// this maps onto one-for-one); there is deliberately no `Subject` variant
-/// because no working item filter was found for Concept/Subjects on the
-/// real NAS.
+/// Places, Tags, Subjects, the user's Favorites, or one Album (normal or
+/// smart). Personal space only (see `synology_api::browse::CollectionFilter`,
+/// which this maps onto one-for-one).
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiscoveryCollection {
     Person { id: i64 },
@@ -72,6 +70,7 @@ pub enum DiscoveryCollection {
     Tag { id: i64 },
     Favorites,
     Album { id: i64 },
+    Subject { id: i64 },
 }
 
 /// Where a video/live asset can be played back from, as decided by
@@ -288,13 +287,8 @@ pub enum RecycleBinStatus {
 /// cover photo, mirrored from `additional.thumbnail.unit_id` the same way
 /// `Asset.unit_id` is (VERIFIED elsewhere in this crate that thumbnail
 /// endpoints key on unit_id, not an item id); `None` when the album has no
-/// cover yet (e.g. an empty album). `is_smart`/`is_shared` are best-effort:
-/// the real NAS account probed for this feature has zero albums of either
-/// kind, so the exact JSON marker for "this is a condition album" / "this
-/// album is shared" could not be captured from a live non-empty response.
-/// Both default to `false` when the marker is absent rather than failing
-/// decode, so an unrecognized/renamed marker degrades to "normal, unshared"
-/// rather than breaking the list.
+/// cover yet (e.g. an empty album). `is_smart`/`is_shared` come from the
+/// album's `type` and `shared` fields, and are `false` when those are absent.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct Album {
     pub id: i64,

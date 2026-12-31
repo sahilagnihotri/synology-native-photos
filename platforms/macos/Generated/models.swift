@@ -571,13 +571,8 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
  * cover photo, mirrored from `additional.thumbnail.unit_id` the same way
  * `Asset.unit_id` is (VERIFIED elsewhere in this crate that thumbnail
  * endpoints key on unit_id, not an item id); `None` when the album has no
- * cover yet (e.g. an empty album). `is_smart`/`is_shared` are best-effort:
- * the real NAS account probed for this feature has zero albums of either
- * kind, so the exact JSON marker for "this is a condition album" / "this
- * album is shared" could not be captured from a live non-empty response.
- * Both default to `false` when the marker is absent rather than failing
- * decode, so an unrecognized/renamed marker degrades to "normal, unshared"
- * rather than breaking the list.
+ * cover yet (e.g. an empty album). `is_smart`/`is_shared` come from the
+ * album's `type` and `shared` fields, and are `false` when those are absent.
  */
 public struct Album {
     public var id: Int64
@@ -2593,11 +2588,9 @@ extension CoreError: Foundation.LocalizedError {
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
  * A discovery-browse collection to fetch photos for: one of People,
- * Places, Tags, the user's Favorites, or one Album (normal or smart).
- * Personal space only (see `synology_api::browse::CollectionFilter`, which
- * this maps onto one-for-one); there is deliberately no `Subject` variant
- * because no working item filter was found for Concept/Subjects on the
- * real NAS.
+ * Places, Tags, Subjects, the user's Favorites, or one Album (normal or
+ * smart). Personal space only (see `synology_api::browse::CollectionFilter`,
+ * which this maps onto one-for-one).
  */
 
 public enum DiscoveryCollection {
@@ -2610,6 +2603,8 @@ public enum DiscoveryCollection {
     )
     case favorites
     case album(id: Int64
+    )
+    case subject(id: Int64
     )
 }
 
@@ -2642,6 +2637,9 @@ public struct FfiConverterTypeDiscoveryCollection: FfiConverterRustBuffer {
         case 5: return .album(id: try FfiConverterInt64.read(from: &buf)
         )
         
+        case 6: return .subject(id: try FfiConverterInt64.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -2671,6 +2669,11 @@ public struct FfiConverterTypeDiscoveryCollection: FfiConverterRustBuffer {
         
         case let .album(id):
             writeInt(&buf, Int32(5))
+            FfiConverterInt64.write(id, into: &buf)
+            
+        
+        case let .subject(id):
+            writeInt(&buf, Int32(6))
             FfiConverterInt64.write(id, into: &buf)
             
         }

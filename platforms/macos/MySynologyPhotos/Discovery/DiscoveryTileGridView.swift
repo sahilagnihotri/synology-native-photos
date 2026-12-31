@@ -11,8 +11,7 @@ import PhotosCore
 ///
 /// Selecting a tile calls `onSelectCollection` with the tile's
 /// `DiscoveryCollection`, or does nothing for a tile with no collection
-/// (an unnamed person's disabled "Add Name" placeholder, or a Subject tile,
-/// which has no working photo filter yet).
+/// (an unnamed person's disabled "Add Name" placeholder).
 struct DiscoveryTileGridView: View {
     let model: DiscoveryTilesModel
     let cache: DiscoveryCoverCache
@@ -118,7 +117,7 @@ private struct DiscoveryTileView: View {
         case .place: return "map.fill"
         case .tag: return "tag.fill"
         case .album: return "rectangle.stack.fill"
-        case .favorites, nil: return "square.grid.2x2"
+        case .subject, .favorites, nil: return "square.grid.2x2"
         }
     }
 

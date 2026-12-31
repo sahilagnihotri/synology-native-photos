@@ -88,12 +88,22 @@ async fn list_items_filtered_by_tag_sends_bare_int_general_tag_id() {
     m.assert_async().await;
 }
 
-#[tokio::test]
-async fn list_items_filtered_by_favorites_sends_favorite_true() {
+/// Asks for one filtered page and returns the item count. The mock answers only
+/// the exact method, version and filter; anything else is a 501.
+async fn filtered_count(
+    filter: CollectionFilter,
+    method: &str,
+    param: &str,
+    value: &str,
+) -> Result<usize, models::CoreError> {
     let mut server = mockito::Server::new_async().await;
-    let m = server
+    let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded("favorite".into(), "true".into()))
+        .match_query(Matcher::AllOf(vec![
+            Matcher::UrlEncoded("method".into(), method.into()),
+            Matcher::UrlEncoded("version".into(), filter.desired_version().to_string()),
+            Matcher::UrlEncoded(param.into(), value.into()),
+        ]))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -104,11 +114,36 @@ async fn list_items_filtered_by_favorites_sends_favorite_true() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    let assets = list_items_filtered(&t, "SID", CollectionFilter::Favorites, 0, 100, 1, None)
+    let version = filter.desired_version();
+    list_items_filtered(&t, "SID", filter, 0, 100, version, None)
+        .await
+        .map(|a| a.len())
+}
+
+/// The real NAS filters on favorites only with `list_with_filter`, version 7
+/// and a bracketed bool. `favorite=true` on `list` returns the whole library.
+#[tokio::test]
+async fn list_items_filtered_by_favorites_uses_the_filter_method_of_version_7() {
+    assert_eq!(CollectionFilter::Favorites.desired_version(), 7);
+    let n = filtered_count(
+        CollectionFilter::Favorites,
+        "list_with_filter",
+        "favorite",
+        "[true]",
+    )
+    .await
+    .expect("filtered list ok");
+    assert_eq!(n, 1);
+}
+
+/// `concept_id` is refused below version 4.
+#[tokio::test]
+async fn list_items_filtered_by_subject_sends_concept_id_to_version_4() {
+    assert_eq!(CollectionFilter::Subject(9).desired_version(), 4);
+    let n = filtered_count(CollectionFilter::Subject(9), "list", "concept_id", "9")
         .await
         .expect("filtered list ok");
-    assert_eq!(assets.len(), 1);
-    m.assert_async().await;
+    assert_eq!(n, 1);
 }
 
 /// VERIFIED against the real NAS: `album_id` is a genuinely checked filter

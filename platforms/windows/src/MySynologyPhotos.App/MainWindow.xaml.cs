@@ -238,6 +238,7 @@ public sealed partial class MainWindow : Window
                 ShowPhotos("Shared", new PhotoQuery.Library(_space));
                 _ = _services.SharedSync.SyncIfDueAsync(SyncModel.MinimumInterval);
                 break;
+            case "Favorites": ShowPhotos("Favorites", new PhotoQuery.Collection(new DiscoveryCollection.Favorites())); break;
             case "Map":
                 var space = _space;
                 ShowPage(new MapPage(_services, space, (title, assets) => OpenFrom("Map", title, new PhotoQuery.Fixed(space, assets))));

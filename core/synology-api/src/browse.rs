@@ -65,12 +65,11 @@ use serde::Deserialize;
 /// silently ignored, which is how an accepted-but-empty filter is told
 /// apart from an unrecognized param that DSM just ignores).
 ///
-/// `Favorites` does NOT work on the real NAS (measured 2026-12-31). It sends
-/// `favorite=true`, which DSM ignores like any unknown param: the answer is
-/// the whole library, the same as with a made-up param name. The
-/// `list_with_filter` method refuses it ("favorite is not supported"), and
-/// every read method tried on `SYNO.Foto.Favorite` v1..2 answers error 103.
-/// Callers must not offer it as a filter. DEFER(FAV-1)
+/// `Favorites` is a filter of the `list_with_filter` method only, from version
+/// 7, as `favorite=[true]`. VERIFIED against the real NAS (2026-12-31): it
+/// returned exactly the one photo that was marked, and nothing before and
+/// after. Versions 2 to 6 answer error 120 ("favorite is not supported"), and
+/// `favorite=true` on the plain `list` is ignored like any unknown param.
 ///
 /// `Album` sends `album_id=<id>`. VERIFIED against the real NAS: unlike
 /// `condition_album_id`/`normal_album_id` (both tried first and found to be
@@ -82,16 +81,17 @@ use serde::Deserialize;
 /// param. Works for both normal and smart (condition) albums, since both
 /// share the one `SYNO.Foto.Browse.Album` list surface.
 ///
-/// Deliberately has no `Subject`/`Concept` variant: no working filter
-/// param or dedicated item-list API was found for `SYNO.Foto.Browse.Concept`
-/// on the real NAS (every candidate name tried was either explicitly
-/// rejected or silently ignored; see the plan doc for the full list), so
-/// there is nothing yet for a `Subject` collection to route to.
+/// `Subject` sends `concept_id=<id>` on the plain `list`, from version 4.
+/// VERIFIED as a checked filter (2026-12-31): version 3 answers error 120
+/// ("concept_id is not supported"), a made-up id returns an empty list, and an
+/// unknown param returns the whole library. The account had no subjects, so a
+/// list with photos in it has not been seen.
 #[derive(Debug, Clone, Copy)]
 pub enum CollectionFilter {
     Person(i64),
     Place(i64),
     Tag(i64),
+    Subject(i64),
     Favorites,
     Album(i64),
 }
@@ -102,8 +102,26 @@ impl CollectionFilter {
             CollectionFilter::Person(id) => ("person_id", id.to_string()),
             CollectionFilter::Place(id) => ("geocoding_id", id.to_string()),
             CollectionFilter::Tag(id) => ("general_tag_id", id.to_string()),
-            CollectionFilter::Favorites => ("favorite", "true".to_string()),
+            CollectionFilter::Subject(id) => ("concept_id", id.to_string()),
+            CollectionFilter::Favorites => ("favorite", "[true]".to_string()),
             CollectionFilter::Album(id) => ("album_id", id.to_string()),
+        }
+    }
+
+    fn method(&self) -> &'static str {
+        match self {
+            CollectionFilter::Favorites => "list_with_filter",
+            _ => "list",
+        }
+    }
+
+    /// The `Browse.Item` version to ask for: the lowest one that knows this
+    /// filter and the enriched `ITEM_ADDITIONAL`.
+    pub fn desired_version(&self) -> u32 {
+        match self {
+            CollectionFilter::Favorites => 7,
+            CollectionFilter::Subject(_) => 4,
+            _ => 2,
         }
     }
 }
@@ -351,6 +369,16 @@ struct AlbumList {
     list: Vec<serde_json::Value>,
 }
 
+fn string_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .map(str::to_string))
+}
+
+fn bool_or_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool() == Some(true))
+}
+
 #[derive(Debug, Deserialize)]
 struct RawAlbum {
     id: i64,
@@ -364,18 +392,15 @@ struct RawAlbum {
     item_count: u32,
     #[serde(default)]
     additional: Option<AlbumAdditional>,
-    // ASSUMPTION (unverified against a real non-empty album; the probed
-    // account has zero albums of either kind): DSM's community-documented
-    // convention nests smart-album rule data under `condition` and shared-
-    // album info under `sharing_info`. Presence of either object (regardless
-    // of its own inner shape, which was never observed) is treated as the
-    // marker for `is_smart`/`is_shared`; absence defaults both to `false`
-    // rather than failing decode, so an unrecognized/renamed marker just
-    // degrades to "normal, unshared" instead of breaking the whole list.
-    #[serde(default)]
-    condition: Option<serde_json::Value>,
-    #[serde(default)]
-    sharing_info: Option<serde_json::Value>,
+    // VERIFIED against the real NAS (2026-12-31, versions 1 to 4): `type` is
+    // "normal" or "condition" (a smart album), and `shared` is a bool. The
+    // `condition` object is no marker: a normal album has an empty one. Both
+    // are read leniently, so an unexpected value means "normal, not shared"
+    // and never drops the album.
+    #[serde(default, rename = "type", deserialize_with = "string_or_none")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "bool_or_false")]
+    shared: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -521,7 +546,7 @@ async fn list_items_inner(
     let mut query: Vec<(&str, String)> = vec![
         ("api", browse_item_api(space).to_string()),
         ("version", version.to_string()),
-        ("method", "list".to_string()),
+        ("method", filter.map_or("list", |f| f.method()).to_string()),
         ("offset", offset.to_string()),
         ("limit", limit.to_string()),
         ("additional", ITEM_ADDITIONAL.to_string()),
@@ -1013,9 +1038,8 @@ pub async fn search_filtered(
 /// renamed `id`, the minimum viable identity for an `Album`) is skipped and
 /// logged via `tracing::warn!` rather than failing the whole page. A
 /// missing `name` still produces a usable `Album` (falls back to the id).
-/// `is_smart`/`is_shared` are best-effort (see `RawAlbum`'s doc comment):
-/// absence of their marker fields defaults both to `false` rather than
-/// failing decode.
+/// `is_smart`/`is_shared` come from `type` and `shared` (see `RawAlbum`);
+/// when they are absent both are `false` rather than failing decode.
 ///
 /// `syno_token` is forwarded the same way as `list_items`: see that
 /// function's doc comment.
@@ -1054,8 +1078,8 @@ pub async fn list_albums(
                 item_count: album.item_count,
                 cover_cache_key,
                 cover_unit_id,
-                is_shared: album.sharing_info.is_some(),
-                is_smart: album.condition.is_some(),
+                is_shared: album.shared,
+                is_smart: album.kind.as_deref() == Some("condition"),
                 space,
             })
         })

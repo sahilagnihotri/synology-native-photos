@@ -608,10 +608,7 @@ impl PhotosCore {
     }
 
     /// Lists Subjects (`SYNO.Foto.Browse.Concept`). Same live-call and auth
-    /// discipline as `fetch_people`. Listing works; there is deliberately no
-    /// `fetch_assets_for` variant for a subject yet (see
-    /// `DiscoveryCollection`'s doc comment), so a subject tile has nothing
-    /// to route to on this NAS until a working item filter is found.
+    /// discipline as `fetch_people`.
     pub async fn fetch_subjects(&self, offset: u32, limit: u32) -> Result<Vec<Subject>, CoreError> {
         let (transport, sid, version, syno_token) =
             self.discovery_call_context("SYNO.Foto.Browse.Concept")?;
@@ -643,7 +640,7 @@ impl PhotosCore {
     }
 
     /// Fetches the photos belonging to one discovery-browse `collection`
-    /// (a person, place, tag, an album, or the user's favorites), windowed
+    /// (a person, place, tag, subject, album, or the user's favorites), windowed
     /// the same way `fetch_assets` windows the library grid. Unlike
     /// `fetch_assets`, this always hits the NAS directly (no local index
     /// for discovery collections yet), but keeps the same unit_id/token
@@ -658,15 +655,16 @@ impl PhotosCore {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<Asset>, CoreError> {
-        let (transport, sid, version, syno_token) =
-            self.discovery_call_context("SYNO.Foto.Browse.Item")?;
         let filter = match collection {
             DiscoveryCollection::Person { id } => CollectionFilter::Person(id),
             DiscoveryCollection::Place { id } => CollectionFilter::Place(id),
             DiscoveryCollection::Tag { id } => CollectionFilter::Tag(id),
             DiscoveryCollection::Favorites => CollectionFilter::Favorites,
             DiscoveryCollection::Album { id } => CollectionFilter::Album(id),
+            DiscoveryCollection::Subject { id } => CollectionFilter::Subject(id),
         };
+        let (transport, sid, version, syno_token) =
+            self.write_call_context("SYNO.Foto.Browse.Item", filter.desired_version())?;
         synology_api::list_items_filtered(
             &transport,
             &sid,
@@ -1610,8 +1608,8 @@ impl PhotosCore {
     }
 
     /// Same as `discovery_call_context`, but lets the caller pin a specific
-    /// `desired` version (the album write calls want v1, the item delete
-    /// wants v7). Clamps into the advertised window when `api` is known,
+    /// `desired` version (the album write calls want v1, the item delete and
+    /// the favorites filter want v7). Clamps into the advertised window when `api` is known,
     /// falling back to `desired` when the capability probe never saw `api`
     /// (matching `discovery_call_context`'s own fallback). Locks `live` only
     /// long enough to clone what is needed; the guard is dropped before the
@@ -3812,7 +3810,7 @@ mod core_tests {
     }
 
     #[tokio::test]
-    async fn fetch_assets_for_favorites_sends_favorite_true() {
+    async fn fetch_assets_for_asks_favorites_at_v7_and_subjects_at_v4() {
         let mut server = mockito::Server::new_async().await;
         let _login = server
             .mock("POST", "/webapi/entry.cgi")
@@ -3821,17 +3819,33 @@ mod core_tests {
             .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
             .create_async()
             .await;
-        let _filtered = server.mock("GET", "/webapi/entry.cgi")
-            .match_query(mockito::Matcher::UrlEncoded("favorite".into(), "true".into()))
-            .with_status(200)
-            .with_body(r#"{"success":true,"data":{"list":[{"id":73459,"filename":"IMG_1910.JPG","type":"photo","additional":{"thumbnail":{"cache_key":"CK3","unit_id":55805}}}]}}"#)
-            .create_async().await;
+        let mut page = |method: &str, version: &str, param: &str, value: &str, id: i64| {
+            server
+                .mock("GET", "/webapi/entry.cgi")
+                .match_query(mockito::Matcher::AllOf(vec![
+                    mockito::Matcher::UrlEncoded("method".into(), method.into()),
+                    mockito::Matcher::UrlEncoded("version".into(), version.into()),
+                    mockito::Matcher::UrlEncoded(param.into(), value.into()),
+                ]))
+                .with_status(200)
+                .with_body(format!(
+                    r#"{{"success":true,"data":{{"list":[{{"id":{id},"filename":"a.jpg","type":"photo","additional":{{"thumbnail":{{"cache_key":"CK","unit_id":5}}}}}}]}}}}"#
+                ))
+                .create()
+        };
+        let _favorites = page("list_with_filter", "7", "favorite", "[true]", 1);
+        let _subject = page("list", "4", "concept_id", "31", 2);
         let core = logged_in_core("fetch-assets-for-favorites", &server).await;
-        let assets = core
-            .fetch_assets_for(DiscoveryCollection::Favorites, 0, 50)
-            .await
-            .expect("fetch_assets_for favorites ok");
-        assert_eq!(assets.len(), 1);
+        for (collection, id) in [
+            (DiscoveryCollection::Favorites, 1),
+            (DiscoveryCollection::Subject { id: 31 }, 2),
+        ] {
+            let assets = core
+                .fetch_assets_for(collection, 0, 50)
+                .await
+                .expect("fetch_assets_for ok");
+            assert_eq!(assets.iter().map(|a| a.id).collect::<Vec<_>>(), [id]);
+        }
     }
 
     #[tokio::test]

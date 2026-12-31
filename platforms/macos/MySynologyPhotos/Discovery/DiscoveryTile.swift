@@ -31,8 +31,7 @@ struct DiscoveryTile: Identifiable, Hashable {
     let isSmart: Bool
     let isShared: Bool
     /// What selecting this tile should route to, or `nil` if the tile is
-    /// not selectable (a Subject tile: Subjects has no working photo
-    /// filter on this NAS, see `DiscoveryKind.subjects`'s doc comment).
+    /// not selectable.
     let collection: DiscoveryCollection?
 
     init(person: Person) {
@@ -68,11 +67,7 @@ struct DiscoveryTile: Identifiable, Hashable {
         isNameless = false
         isSmart = false
         isShared = false
-        // Subjects (Concept) has no working Browse.Item filter on the real
-        // NAS (every candidate param tried was rejected or silently
-        // ignored; see the discovery-browse plan doc), so a subject tile
-        // has nothing to route to yet.
-        collection = nil
+        collection = .subject(id: subject.id)
     }
 
     init(tag: Tag) {
