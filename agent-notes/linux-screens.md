@@ -8,3 +8,6 @@
 - A sync that ended while a delete or a change ran could leave its reload waiting until the next selection. `PhotoActions.Finished` starts it now.
 - For whoever breaks code inside the Docker volume to falsify a test: rsync puts the old file back with its old date, and the build then keeps the broken program. Touch the sources before the next build.
 - After photos leave an album with more than 200, the count can be too high until the last page loads again. `PhotoSource` works that way for every list without a total from the NAS.
+- A lambda with a single `_` parameter makes `_` a real name, so `out _` inside it does not compile when the types differ.
+- An action that opens a dialog from a menu first focuses the control the menu was about. Otherwise the dialog wants to give the keyboard back to the menu item, which is gone.
+- `PhotoActions.AlbumsChanged` loads the albums page again, also when the change began on another page.

@@ -423,4 +423,124 @@ public class AlbumScreens
             await s.Until(() => s.Every<PhotoGrid>().Single() is { Selection.Count: 0 } g && g.SelectionGeneration > generation, "loaded again");
         });
     }
+
+    // The page with the albums
+
+    [Fact]
+    public Task A_new_album_is_empty_and_in_the_list() => Screen.Run(async s =>
+    {
+        await Albums(s);
+        await s.Click("Album.New");
+        await s.Text("New Album");
+        Assert.Same(await s.Find("Album.Name"), s.Focused);
+        Assert.Null(s.Now("Album.List"));
+        await s.Enabled("Dialog.Action", false);
+        s.Press(Key.Enter); // no name yet
+        Assert.NotNull(s.Now("Dialog"));
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+        await s.Click("Album.New");
+        s.Window.KeyTextInput("Trip");
+        await s.Click("Dialog.Action");
+        await s.Text("Album \"Trip\" created");
+        await s.Until(() => Tile(s, "Trip") is not null, "the new album");
+        Assert.Equal("Trip, 0 items", AutomationProperties.GetName(Tile(s, "Trip")!));
+        Assert.Single(s.Every<Button>(), b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Album 1")); // not twice
+        s.Shot("albums");
+    });
+
+    [Fact]
+    public Task Deleting_an_album_asks_first_and_keeps_its_photos() => Screen.Run(async s =>
+    {
+        await OpenAlbum(s, "Album 1");
+        var names = Names(s)[..3];
+        await s.Click("Back");
+        await s.Text("Album 12");
+        s.Click(await Screen.Until(() => Tile(s, "Album 1"), () => "Album 1"), button: MouseButton.Right);
+        await s.Menu("Delete album");
+        await s.Text("Delete the album \"Album 1\"? Its photos stay in your library.");
+        s.Shot("album-delete");
+        Assert.Same(await s.Find("Dialog.Close"), s.Focused);
+        s.Press(Key.Enter); // Cancel is the default
+        await s.Gone("Dialog");
+        Assert.Equal(500u, await Count(s, "Album 1"));
+        Assert.NotNull(Tile(s, "Album 1"));
+
+        // With the keyboard only
+        Tile(s, "Album 1")!.Focus(NavigationMethod.Tab);
+        s.Press(Key.Apps);
+        await s.Menu("Delete album");
+        await s.Find("Dialog");
+        await s.Click("Dialog.Action");
+        await s.Text("Album \"Album 1\" deleted. Its photos are still in your library.");
+        await s.Until(() => Tile(s, "Album 1") is null && Tile(s, "Album 2") is not null, "the list without it");
+        Assert.DoesNotContain(await s.Services.Client.Remote(c => c.FetchAlbums(0, 500)), a => a.name == "Album 1");
+        await s.Until(() => s.Focused == Tile(s, "Album 2"), "the keyboard is on the next album");
+        await s.Click("Nav.Library");
+        await s.Text("20,000 items");
+        await s.Until(() => s.Photos.Length > 2, "photos");
+        Assert.Equal(names[0], Names(s)[0]); // the newest photo was in the album
+        await s.Enter("Search", names[1]);
+        await s.Until(() => Names(s).Contains(names[1]), "another one of the album");
+    });
+
+    [Fact]
+    public Task Only_own_albums_can_be_deleted_and_made() => Screen.Run(async s =>
+    {
+        await Albums(s);
+        foreach (var name in new[] { "Album 2", "Album 3" }) // one smart, one shared
+        {
+            s.Click(Tile(s, name)!, button: MouseButton.Right);
+            Tile(s, name)!.Focus(NavigationMethod.Tab);
+            s.Press(Key.Apps);
+            await Task.Delay(150);
+            s.Frame();
+            Assert.Empty(s.Every<MenuItem>());
+        }
+        s.Click(Tile(s, "Album 4")!, button: MouseButton.Right);
+        Assert.Equal(["Open", "Delete album"], await Offered(s));
+        await s.Click("Nav.People");
+        await s.Text("Person 1");
+        Assert.Null(s.Now("Album.New"));
+        s.Click(Tile(s, "Person 1")!, button: MouseButton.Right);
+        await Task.Delay(150);
+        Assert.Empty(s.Every<MenuItem>());
+    });
+
+    [Fact]
+    public Task A_sign_out_closes_the_question_about_an_album_and_keeps_it() => Screen.Run(async s =>
+    {
+        await Albums(s);
+        s.Click(Tile(s, "Album 1")!, button: MouseButton.Right);
+        await s.Menu("Delete album");
+        await s.Find("Dialog");
+        s.Services.SignIn.SessionLost();
+        await s.Gone("Dialog");
+        await s.Text("Sign in to your NAS");
+        await Task.Delay(100);
+        Assert.Null(s.Now("Toast"));
+        Assert.Equal(500u, await Count(s, "Album 1"));
+    });
+
+    [Fact]
+    public Task An_error_takes_the_place_of_the_albums_until_they_load_again()
+    {
+        var broken = false;
+        return RunOn(call => broken ? Task.FromException(new CoreException.Network("The made up NAS is away.")) : Task.CompletedTask, async s =>
+        {
+            await Albums(s);
+            s.Click(Tile(s, "Album 1")!, button: MouseButton.Right);
+            await s.Menu("Delete album");
+            await s.Find("Dialog");
+            broken = true;
+            await s.Click("Dialog.Action");
+            await s.Until(() => s.Every<NoticeBar>().Any(n => n is { Severity: Severity.Error }), "the error");
+            await s.Find("Tiles.Retry");
+            Assert.Null(Tile(s, "Album 1"));
+            broken = false;
+            await s.Click("Tiles.Retry");
+            await s.Until(() => Tile(s, "Album 1") is not null, "the albums");
+            await s.Gone("Tiles.Retry");
+        });
+    }
 }

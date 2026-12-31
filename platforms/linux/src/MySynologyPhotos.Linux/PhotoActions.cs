@@ -13,6 +13,8 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
     /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
     public event Action<IReadOnlySet<long>>? Undone;
+    /// <summary>An album was made, filled, emptied or deleted, or a part of that was done.</summary>
+    public event Action? AlbumsChanged;
     /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
     public event Action? Finished;
     /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
@@ -62,11 +64,11 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public Task<bool> SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite) => ChangeAsync(async account =>
         await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null);
 
-    public Task<bool> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album) => ChangeAsync(async account =>
+    public Task<bool> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album) => ChangeAlbumAsync(async account =>
         await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null);
 
     /// <summary>Asks for an album, or for the name of a new one.</summary>
-    public Task<bool> AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos) => ChangeAsync(async account =>
+    public Task<bool> AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos) => ChangeAlbumAsync(async account =>
     {
         if (await photos() is not { Count: > 0 } assets || account != services.Collections.Account) return null;
         var form = new AlbumForm(services, choose: true);
@@ -74,6 +76,25 @@ public sealed class PhotoActions(MainWindow window, Services services)
         if (form.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
         return form.NewName is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
     });
+
+    /// <summary>Asks for a name and makes an empty album.</summary>
+    public Task<bool> CreateAlbumAsync() => ChangeAlbumAsync(async account =>
+    {
+        var form = new AlbumForm(services, choose: false);
+        return await window.ShowFormAsync("New Album", form, "Create") == true && form.NewName is { } name
+            ? await services.Collections.CreateAsync(account, name, []) : null;
+    });
+
+    /// <summary>Always asks first.</summary>
+    public Task<bool> DeleteAlbumAsync(Tile album) => ChangeAlbumAsync(async account =>
+        await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete album") ? await services.Collections.DeleteAsync(account, album) : null);
+
+    private async Task<bool> ChangeAlbumAsync(Func<int, Task<Change?>> run)
+    {
+        if (!await ChangeAsync(run)) return false;
+        AlbumsChanged?.Invoke();
+        return true;
+    }
 
     /// <summary>Carries out one change and tells how it went. True when something changed, or may have.</summary>
     private async Task<bool> ChangeAsync(Func<int, Task<Change?>> run)
