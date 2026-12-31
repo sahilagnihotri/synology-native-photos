@@ -164,6 +164,17 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
         return Task.WhenAll(pages.Where(p => !_loaded.Contains(p) && !_failed.Contains(p)).Select(LoadPageAsync).ToArray());
     }
 
+    /// <summary>
+    /// The photo at a place, for a viewer that moves there. Null when it could not
+    /// be loaded, or when the list changed or the viewer closed while it loaded.
+    /// </summary>
+    public async Task<Asset?> LoadAtAsync(int index, Func<bool> isWanted)
+    {
+        var generation = _generation;
+        if (this[index] is null) await EnsureAsync(index, index);
+        return generation == _generation && isWanted() ? this[index] : null;
+    }
+
     private Task LoadPageAsync(int page)
     {
         if (_loading.TryGetValue(page, out var running)) return running;

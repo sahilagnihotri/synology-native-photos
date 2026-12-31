@@ -138,6 +138,28 @@ public class PhotoSourceTests
         Assert.Equal(15, _source.Count);
     });
 
+    /// <summary>What happens while the page loads decides whether the viewer moves (WIN-12).</summary>
+    [Theory]
+    [InlineData("nothing", true), InlineData("closed", false), InlineData("other list", false), InlineData("failed", false)]
+    public void A_viewer_moves_to_a_late_photo_only_when_it_still_should(string meanwhile, bool moves) => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        var page = new TaskCompletionSource<Asset[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchAssetsFor", _ => page.Task);
+        var isOpen = true;
+        var move = _source.LoadAtAsync(10, () => isOpen);
+        Assert.False(move.IsCompleted);
+        if (meanwhile == "closed") isOpen = false;
+        if (meanwhile == "other list")
+        {
+            await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+            await _source.EnsureAsync(10, 10); // another photo has this place now
+        }
+        if (meanwhile == "failed") page.SetException(new CoreException.Network("gone"));
+        else page.SetResult([Make.Asset(10)]);
+        Assert.Equal(moves ? 10L : null, (await move)?.id);
+    });
+
     [Fact]
     public void A_late_page_of_an_old_list_is_dropped() => UiThread.Run(async () =>
     {

@@ -149,8 +149,7 @@ public sealed partial class ViewerPage : UserControl
         var to = _index + step;
         if (!IsFree || to < 0 || to >= _source.Count) return;
         if (_generation != _source.Generation) { _close(-1); return; } // places mean other photos now
-        if (_source[to] is null) await _source.EnsureAsync(to, to);
-        if (!IsFree || _generation != _source.Generation || _source[to] is not { } asset) return;
+        if (await _source.LoadAtAsync(to, () => IsFree) is not { } asset) return;
         (_index, _asset) = (to, asset);
         await ShowAsync();
     }
