@@ -2924,6 +2924,61 @@ mod core_tests {
         );
     }
 
+    /// VC-4: the same when the next account signs in without a sign out in
+    /// between. Signing in again as the same account keeps the file.
+    #[tokio::test]
+    async fn an_account_switch_removes_downloaded_originals() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await;
+        let _dl = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "method".into(),
+                "download".into(),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/octet-stream")
+            .with_body(b"ORIGINAL-BYTES")
+            .create_async()
+            .await;
+        let conn = || Connection {
+            host: server.url(),
+            verify_tls: true,
+            pinned_cert_der: None,
+            allow_untrusted_tls: false,
+        };
+        let core = core_at("switch-originals");
+        core.login(conn(), "alice".into(), "p".into(), None, None)
+            .await
+            .expect("login alice");
+        let path = core
+            .download_original(Space::Personal, 4242, "CK-SWITCH".into())
+            .await
+            .expect("download ok");
+
+        core.login(conn(), "alice".into(), "p".into(), None, None)
+            .await
+            .expect("login alice again");
+        assert!(
+            std::path::Path::new(&path).exists(),
+            "the same account keeps its cached originals: {path}"
+        );
+
+        core.login(conn(), "bob".into(), "p".into(), None, None)
+            .await
+            .expect("login bob");
+        assert!(
+            !std::path::Path::new(&path).exists(),
+            "alice's original must be gone once bob is signed in: {path}"
+        );
+    }
+
     /// Task 37 TDD: a thumbnail cache miss fetches the bytes over the network,
     /// writes them to the composite-key cache path, and returns both the path
     /// and the bytes.

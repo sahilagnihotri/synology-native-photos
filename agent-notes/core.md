@@ -13,3 +13,10 @@ All runs on Windows against the mock server and temporary folders.
   requests). Limit 1: all three new tests fail. Counting any code, or never
   resetting the count: the "not in a row" test fails.
 - synology-api: 270 passed, 0 failed, 1 ignored (`real_nas_ignored`).
+
+## VC-4: originals on an account switch
+
+- New test `an_account_switch_removes_downloaded_originals`. No code change.
+- Falsified: without `clear_account_caches` in `bind_index_to_account` only
+  this test fails (the original of the first account is still there). With the
+  caches cleared on every sign in, its "same account keeps it" half fails.
