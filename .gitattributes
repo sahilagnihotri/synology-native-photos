@@ -22,3 +22,7 @@ Cargo.lock text eol=lf
 *.jpg binary
 *.icns binary
 *.dmg binary
+*.cs text eol=lf
+*.xaml text eol=lf
+*.csproj text eol=lf
+*.iss text eol=lf

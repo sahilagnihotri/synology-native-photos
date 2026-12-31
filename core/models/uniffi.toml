@@ -1,0 +1,5 @@
+# Read by scripts/windows/build-core.ps1, which merges these types into the
+# photoscore bindings. They must be public there too.
+[bindings.csharp]
+cdylib_name = "photoscore"
+access_modifier = "public"

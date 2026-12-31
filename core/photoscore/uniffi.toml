@@ -1,3 +1,8 @@
 [bindings.swift]
 module_name = "PhotosCore"
 cdylib_name = "photoscore"
+
+[bindings.csharp]
+namespace = "MySynologyPhotos.Interop"
+cdylib_name = "photoscore"
+access_modifier = "public"
