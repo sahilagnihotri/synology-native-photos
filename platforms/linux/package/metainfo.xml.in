@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sahilagnihotri.MySynologyPhotos</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>MySynology Photos</name>
+  <summary>Photo library of your Synology NAS</summary>
+  <developer id="io.github.sahilagnihotri">
+    <name>Sahil Agnihotri</name>
+  </developer>
+  <description>
+    <p>MySynology Photos shows the photos and videos that Synology Photos keeps on your NAS.</p>
+    <ul>
+      <li>Browse the whole library by date, search it, and see it on a map</li>
+      <li>View photos, also HEIC from an iPhone, and watch videos</li>
+      <li>Work with albums, people and places</li>
+      <li>Edit without risk: a changed photo is saved as a new copy</li>
+      <li>Delete safely: photos move to the recycle bin of the NAS</li>
+    </ul>
+    <p>The app talks only to your own NAS. It needs Synology Photos on it.</p>
+  </description>
+  <launchable type="desktop-id">mysynologyphotos.desktop</launchable>
+  <icon type="stock">mysynologyphotos</icon>
+  <provides>
+    <binary>mysynologyphotos</binary>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>Photography</category>
+    <category>Viewer</category>
+  </categories>
+  <url type="homepage">https://github.com/sahilagnihotri/synology-native-photos</url>
+  <url type="bugtracker">https://github.com/sahilagnihotri/synology-native-photos/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

@@ -1,0 +1,4 @@
+# Skia and .NET are delivered as their makers build and test them. They contain
+# their own copies of these libraries, and updates come with new versions of the app.
+mysynologyphotos: embedded-library *libSkiaSharp.so*
+mysynologyphotos: embedded-library *libSystem.IO.Compression.Native.so*

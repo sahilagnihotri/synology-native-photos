@@ -1,0 +1,19 @@
+Package: mysynologyphotos
+Version: @VERSION@
+Section: graphics
+Priority: optional
+Architecture: amd64
+Maintainer: Sahil Agnihotri <noreply@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: @SHLIBS@, @DEPENDS@
+Recommends: @RECOMMENDS@
+Homepage: https://github.com/sahilagnihotri/synology-native-photos
+Description: photo library of a Synology NAS
+ MySynology Photos shows the photos and videos that Synology Photos keeps on
+ a NAS. Browse the library by date, watch videos, search, work with albums,
+ people and places, and see the photos on a map.
+ .
+ Editing makes a new copy and never changes the original. Deleting asks first
+ and moves photos to the recycle bin of the NAS.
+ .
+ The app talks only to your own NAS. It needs Synology Photos on it.

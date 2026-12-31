@@ -1,0 +1,25 @@
+# Packages that the app needs but that no tool can find, because it opens the
+# libraries by name while it runs. package.sh adds what dpkg-shlibdeps finds.
+# One dependency per line. The names must fit Ubuntu 22.04 and 24.04, Debian 12 and 13.
+
+# Sign in kept in the keyring, HEIC photos, videos.
+libsecret-1-0
+libheif1
+# Since libheif 1.16 the HEVC decoder is a package of its own, and Ubuntu 24.04
+# only suggests it. Older versions have it inside.
+libheif-plugin-libde265 | libheif1 (<< 1.16)
+libvlc5
+vlc-plugin-base
+
+# Window, keyboard and mouse.
+libx11-6
+libice6
+libsm6
+libxext6
+libxi6
+libxrandr2
+libxcursor1
+
+# .NET opens OpenSSL by name. The new name came with Debian 13 and Ubuntu 24.04.
+libssl3t64 | libssl3
+ca-certificates

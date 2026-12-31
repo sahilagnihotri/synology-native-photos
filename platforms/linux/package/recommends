@@ -1,0 +1,8 @@
+# Useful, but the app also starts without them. Same format as the file depends.
+
+# A keyring. Without one the app asks for the password at each start.
+gnome-keyring | kwalletmanager
+# Drawing with the graphics card.
+libgl1
+# Opens links and folders.
+xdg-utils

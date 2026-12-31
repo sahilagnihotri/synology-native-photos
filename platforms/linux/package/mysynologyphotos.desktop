@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=MySynology Photos
+GenericName=Photo Library
+Comment=Browse, view and organize the photos on your Synology NAS
+Exec=mysynologyphotos
+Icon=mysynologyphotos
+Terminal=false
+Categories=Graphics;Photography;Viewer;
+Keywords=photo;picture;video;album;synology;nas;
+StartupWMClass=MySynologyPhotos
