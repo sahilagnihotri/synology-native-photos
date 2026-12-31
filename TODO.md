@@ -2,16 +2,39 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (Windows 1.0.0 is finished and the installer in `build/windows` is current. A Linux app is being started, see LNX-1. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (Windows 1.0.0 and Linux 1.0.0 are finished; the installer is in `build/windows`, the package in `build/linux/out`. Mac gates owed, see WIN-4)
 
-## 2026-12-31: Linux app
+## 2026-12-31: Linux app 1.0.0
 
-- [ ] LNX-1: an app for Linux with a package. WinUI does not run on Linux, so
-  the screens are new; the Rust core and most of the C# logic are shared. Plan:
-  `documentation/plans/2026-12-31-linux-app.md`. Done so far: the core and the
-  shared C# logic build and pass their tests on Linux (135 of 135).
-- [ ] LNX-2: other package formats (Flatpak, AppImage, rpm). Only a `.deb` is planned.
+Built and tested (`Fixed.md`), package in `build/linux/out` only, not published.
+Developer guide: `documentation/developer/`. Open:
+
+- [ ] LNX-2: other package formats (Flatpak, AppImage, rpm). There is only a `.deb`.
 - [ ] LNX-3: Linux on ARM.
+- [ ] LNX-4 (low): with libheif before 1.19 (Ubuntu 22.04 and 24.04, Debian 12)
+  a HEIC whose header lies about its size is decoded before the app notices. The
+  side of a picture is limited to 20,000 there.
+- [ ] LNX-5 (low): dragging photos out to a file manager has no test on Linux,
+  and nobody tried it on a real desktop.
+- [ ] LNX-6 (low): when the keyring asks for its password longer than two
+  minutes, the app gives up but the question stays open, and a late answer still
+  finishes the call. Cancelling it crashed GNOME Keyring 40.
+- [ ] LNX-7 (low): HEIC colours given only as nclx (no ICC profile) are treated
+  as sRGB. The 512 px icon is scaled up and a little soft. No man page.
+- [ ] CORE-1 (low): old comments and dead code, listed in section 10 of
+  `documentation/developer/core.md`: `delete_item.rs`, `Subject`, `verify_tls`.
+  Also `CoreError::WriteRefused` is never produced, and the test against a real
+  NAS asks for `Browse.Item` version 1, which the NAS refuses.
+- [ ] CORE-2 (low): after a fresh sign in nothing reads the API versions of the
+  NAS until the next start, see `documentation/synology-api-versions.md`.
+- [ ] MAC-1: on the Mac nothing calls `forgetPin`, so after the certificate of
+  the NAS changes its file has to be deleted by hand. Found by reading. Unused
+  too: `markExpired`, `PathMonitor`, `HostSelector`, `PhotoGridScreen`.
+- [ ] MAC-2 (low): wrong comments: the team id in `project.yml`, and
+  `CertApprovalViewModel` says Keychain where certificates are files.
+- [ ] REPO-1: `CLAUDE.md` and a comment in `KeychainSID.swift` name the address
+  of the NAS, and the repository is public. Sahil decides whether to replace it
+  with a placeholder. The history keeps it in any case.
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -33,7 +56,8 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   The Swift files without a user interface were compiled and tested with Swift
   6.4 for Linux and the real core: 226 of 226 tests pass. The SwiftUI and AppKit
   files were only parsed. `644faa6` adds `endSession` to the core and the Swift
-  bindings; the Mac app does not call it.
+  bindings; the Mac app does not call it. `bb928b0` names
+  the device per system in the core, the Mac name should be as before.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts

@@ -13,9 +13,11 @@ DSM version: DSM 7.3.2-86009 Update 4, model DS925+ (captured 2026-07-25).
 
 ## How versions are chosen at runtime
 
-The app almost never hardcodes the version it sends. On each connection it
-probes `SYNO.API.Info` once (`probe_capabilities`), caches the advertised
-`[minVersion, maxVersion]` window per API, then calls
+The app almost never hardcodes the version it sends. When it starts with a
+remembered session (`restore_session`) it probes `SYNO.API.Info` once and caches
+the advertised `[minVersion, maxVersion]` window per API. After a fresh sign in
+nothing probes, so the versions in the table are sent as they are until the next
+start. With a window known it calls
 `pin_version(&caps, api, desired)` before each request.
 `pin_version` clamps `desired` into the advertised window
 (`core/synology-api/src/info.rs:98`), so a "version the app sends" value
@@ -26,12 +28,17 @@ noted in the table.
 
 ## API table
 
+Line numbers are from 2026-07-25; search for the function name instead. Not in
+the table, added since: `SYNO.FileStation.List`, `.CopyMove`, `.Delete`,
+`.Upload` and `.Thumb`, `SYNO.Core.User.Home` (all in `recycle.rs` and
+`upload.rs`), `SYNO.Foto.Index` and `SYNO.Foto.Browse.NormalAlbum`.
+
 | API | Advertised range on this NAS (min..max) | Version the app sends | Where the version is pinned or sent |
 | --- | --- | --- | --- |
 | SYNO.API.Auth | 1..7 | 3 (hardcoded) | `core/synology-api/src/auth.rs:69` `AUTH_VERSION`, used by `login`/`logout` |
 | SYNO.API.Info | 1 (issued at `/webapi/query.cgi`) | 1 (hardcoded) | `core/synology-api/src/info.rs:32` `INFO_VERSION`, used by `probe_capabilities` |
 | SYNO.Foto.Browse.Item | 1..7 | 2 (pinned, desired 2); subjects 4, favorites and delete 7 | `core/photoscore/src/lib.rs:722` `page_source_for`; also `discovery_call_context` at `lib.rs:750` for `fetch_assets_for` |
-| SYNO.FotoTeam.Browse.Item | 1..7 | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:723` fallback in `page_source_for` |
+| SYNO.FotoTeam.Browse.Item | 1..7 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs` fallback in `page_source_for` |
 | SYNO.Foto.Thumbnail | 1..2 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` |
 | SYNO.FotoTeam.Thumbnail | not captured (Shared space returns 801; mirrors 1..2) | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` (Shared branch, api name from `namespace.rs:19`) |
 | SYNO.Foto.Download | 1..2 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:575` `download_original` |

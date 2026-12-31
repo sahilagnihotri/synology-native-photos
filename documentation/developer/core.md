@@ -518,8 +518,6 @@ Before a delete, edit or sync change goes out, run the core tests and the FFI te
 
 The code is right in each case.
 
-- `documentation/synology-api-versions.md` says that every connection reads the API versions. Only `restore_session` does. After `login` no app calls `probe_capabilities`, so the core sends its default versions until the next start.
-- The same page gives version 1 for `SYNO.FotoTeam.Browse.Item`. The code asks for 2. Its line numbers are old, and it lacks `SYNO.FileStation.*`, `SYNO.Foto.Index` and `SYNO.Core.User.Home`.
 - The top comment of `delete_item.rs` describes a method `permanently_delete` and a trash album. Both are gone. `delete_assets` calls it.
 - The comment on `Subject` in `models` says that its photos cannot be fetched. `DiscoveryCollection::Subject` does that now.
 - `Connection.verify_tls` is not read by any code. Only `pinned_cert_der` and `allow_untrusted_tls` count.

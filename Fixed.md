@@ -2,6 +2,36 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: Linux app and developer guide
+
+- LNX-1: the Linux app (Avalonia) with a `.deb` for Ubuntu 22.04 and later and
+  Debian 12 and later. Core and shared C# on Linux `bb928b0`, screens `f77fd59`,
+  keyring, pictures, editor and single instance `f366c14` to `6b46ceb`, package
+  `965e5f4`, tests `62d6670` and `0fa431d`.
+- An independent review found four things, all fixed with tests that fail
+  without the fix. It found no way to lose an original.
+  - a locked keyring kept the window from opening (`4bf20c3`, shared with
+    Windows). Checked with the real app: the window opens after 1.6 s.
+  - saved copies could only be read by the user, a number typed in Settings was
+    not kept without Enter, and a click beside the sidebar reopened the page
+    (`eec4a32`)
+- `8d0c262`: a stream list disguised as a video could make the player open an
+  address. Every video now gets the reader for its type.
+- Developer guide in `documentation/developer/` with diagrams, files and classes,
+  build and release: `4ae29ee`, `4f2d921`, `cd45f19`, `a29fb79`, `78ba0ce`.
+- `419069a`: `scripts/shared/audit-deps.sh` covers the Linux app. Nothing known
+  on either system apart from WIN-14.
+- Gates on `419069a`, nothing failed or skipped: shared logic 140, Linux pieces
+  58 (both in Debug and in Release), screens 30, real window 17 checks. Package
+  test 22 checks each on Ubuntu 22.04 and 24.04, Debian 12 and 13, lint 3. It
+  also installs and opens under WSL 2. SHA-256 of the package:
+  `aa15eb1a069062bb12b7678500722673310edc23234668fb3b82ee0c0c39b7bc`.
+- Windows on the same commit: `ci.ps1 all` passes (core 515 passed, 0 failed, 1
+  ignored; app 156/0/0 in Debug and in Release; UI test 88 checks). New
+  installer with the keyring fix, passed `test-installer.ps1`. SHA-256, replaces
+  the ones below:
+  `A23652F880FBC84FAEAA7B02E18241A24EAB5455F71EB2B7E50F3E37C2007876`.
+
 ## Session 2026-12-31: old sessions on the NAS
 
 - WIN-15 (`644faa6`): a remembered session that another sign in replaces is now

@@ -38,8 +38,10 @@ The photos on the NAS are not touched.
 
 ### Under WSL
 
-The app runs under WSL with WSLg. WSL has no keyring by default, so it asks for
-the sign in at every start.
+The package installs and the app opens under WSL 2 with WSLg (tried with Ubuntu
+24.04, up to the sign in page). `apt` installs GNOME Keyring with it. Nothing
+unlocks that keyring when WSL starts, so expect its password question. Without a
+keyring the app asks for the sign in at every start.
 
 ## Build
 
