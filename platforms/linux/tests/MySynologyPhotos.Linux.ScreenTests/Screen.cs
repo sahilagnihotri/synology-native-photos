@@ -27,10 +27,16 @@ internal sealed class Screen
     public required MainWindow Window { get; init; }
     public required Services Services { get; init; }
 
-    public static Task Run(Func<Screen, Task> test, bool away = false, bool fullBin = false, bool signIn = true) => Session.Dispatch(async () =>
+    public static Task Run(Func<Screen, Task> test, bool away = false, bool fullBin = false, bool signIn = true, Action<SlowCore>? slow = null) => Session.Dispatch(async () =>
     {
         if (Directory.Exists(DemoLibrary.Folder)) Directory.Delete(DemoLibrary.Folder, recursive: true); // made by the demo, in the folder for temporary files
         var services = DemoLibrary.Services(away, fullBin);
+        if (slow is not null)
+        {
+            var (core, handle) = SlowCore.Around(new DemoCore(services.Paths.Cache, away, fullBin));
+            slow(handle);
+            services = new Services(core, new SlowCore.Secrets(), services.Paths);
+        }
         var screen = new Screen { Services = services, Window = new MainWindow(services) };
         Exception? thrown = null;
         DispatcherUnhandledExceptionEventHandler catcher = (_, e) => { thrown ??= e.Exception; e.Handled = true; };

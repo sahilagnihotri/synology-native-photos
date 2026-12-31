@@ -440,6 +440,55 @@ public class ViewerScreen
         await s.Enabled("Nav.Library");
     });
 
+    /// <summary>The list arrives in pages of 200. The step to the next page has to wait for it, and the user can close the viewer meanwhile.</summary>
+    [Fact]
+    public Task Closing_while_the_next_page_loads_loads_no_photo_behind_the_closed_viewer()
+    {
+        SlowCore core = null!;
+        return Screen.Run(async s =>
+        {
+            var grid = s.Every<PhotoGrid>().Single();
+            string? Name() => (s.Now("Viewer.Name") as TextBlock)?.Text;
+            // Opens the last photo of a page and asks for the next one, which is not here yet.
+            async Task StepOver(int next)
+            {
+                grid.Selection.Only(next - 1);
+                grid.BringIntoView(next - 1);
+                s.Frame();
+                grid.Focus();
+                await s.Until(() => s.Photos.Any(p => p.Index == next - 1), $"photo {next - 1}");
+                s.Press(Key.Enter);
+                await s.Find("Viewer.Close");
+                await s.Until(() => core.Waiting.ContainsKey((uint)next), "the next page is asked for");
+                var before = Name();
+                s.Press(Key.Right);
+                await Task.Delay(100);
+                Assert.Equal(before, Name());
+            }
+            Task Arrives(int index) => s.Until(() => s.Photos.Any(p => p.Index == index), $"photo {index}");
+            // The made up library counts its unit ids from 100,001.
+            bool IsLoaded(int index) => core.Loaded.Contains(index + 100_001);
+
+            // An open viewer goes on when the page is there.
+            await StepOver(200);
+            core.Release(200);
+            await s.Until(() => IsLoaded(200), "the next photo");
+            Assert.Equal("IMG_9799.JPG", Name());
+            s.Press(Key.Escape);
+            await s.Gone("Viewer");
+
+            // A closed one does not: it would download the photo, and play it if it is a video.
+            await StepOver(400);
+            s.Press(Key.Escape);
+            await s.Gone("Viewer");
+            core.Release(400);
+            await Arrives(400);
+            await Task.Delay(800); // the viewer asks for the preview at once and for the original after 250 ms
+            Assert.False(IsLoaded(400));
+            Assert.Null(s.Now("Viewer.Close"));
+        }, slow: c => { core = c; c.Hold(200); c.Hold(400); });
+    }
+
     [Fact]
     public Task Space_and_Enter_that_are_still_held_do_not_close_or_open_again() => Screen.Run(async s =>
     {
