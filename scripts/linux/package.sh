@@ -96,11 +96,21 @@ elf_requires() {
   find "$WORK/programs" -type f | /usr/lib/rpm/elfdeps --requires | LC_ALL=C sort -u |
     awk -F '(' 'NR == FNR { own[$0]; next } !($1 in own) && $1 != "rtld"' <(ls "$WORK/programs") -
 }
+# rpm_list <file>: its dependencies. rpm takes every word of a line for one, so
+# a comment without its # would end up in the package.
+rpm_list() {
+  local wrong
+  wrong="$(lines "$1" | grep -vxE '[^ (][^ ]*( (<|<=|=|>=|>) [^ ]+)?|\([^ ].*[^ ]\)' || true)"
+  [ -z "$wrong" ] || { err "Not one dependency in $1: $wrong"; return 1; }
+  lines "$1"
+}
 SPEC="$WORK/$NAME.spec"
 elf_requires > "$WORK/requires"
 [ -s "$WORK/requires" ] || { err "elfdeps found nothing."; exit 1; }
-{ cat "$WORK/requires"; lines "$FILES/rpm-requires"; } | sed 's/^/Requires: /' > "$WORK/requires.spec"
-lines "$FILES/rpm-recommends" | sed 's/^/Recommends: /' > "$WORK/recommends.spec"
+rpm_list "$FILES/rpm-requires" >> "$WORK/requires"
+sed 's/^/Requires: /' "$WORK/requires" > "$WORK/requires.spec"
+rpm_list "$FILES/rpm-recommends" > "$WORK/recommends"
+sed 's/^/Recommends: /' "$WORK/recommends" > "$WORK/recommends.spec"
 # The description is the one of the Debian package.
 tr -d '\r' < "$FILES/control.in" | sed -e '1,/^Description:/d' -e 's/^ \.$//' -e 's/^ //' > "$WORK/description"
 fill "$FILES/$NAME.spec.in" | sed -e "s|@TREE@|$ROOT|" -e "s|@MAINTAINER@|$MAINTAINER|" \

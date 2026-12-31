@@ -82,6 +82,11 @@ missing_names() {
 heic_decoder() {
   { ldd "$LIBS/libheif.so.1"; find "$LIBS/libheif" -name '*.so*' 2>/dev/null || true; } | grep libde265
 }
+# Exactly these, so nothing gets in by mistake. It is the list of rpm-recommends.
+recommends() {
+  diff <(printf '%s\n' '(gnome-keyring or kf6-kwallet)' 'libGL.so.1()(64bit)' libavcodec-freeworld \
+    libheif-freeworld xdg-utils) <(rpm -qp --recommends "$1" | LC_ALL=C sort)
+}
 rpm_fusion() {
   local release; release="$(rpm -E %fedora)"
   install_only "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$release.noarch.rpm" &&
@@ -150,6 +155,7 @@ inside_system() {
   chmod 700 "$DATA" "$DATA/kept"; chmod 600 "$DATA/kept/file"
 
   check "a keyring comes with a normal install" in_plan "$package" gnome-keyring
+  [ "$SUFFIX" = deb ] || check "the recommended packages are the ones meant" recommends "$package"
   check "install" install_only "$package"
   if ! is_installed >/dev/null 2>&1; then echo "  FAIL  the package is not installed"; exit 1; fi
   check "the installed files are complete" nothing verify
