@@ -20,5 +20,6 @@
     <ProjectReference Include="../../../windows/src/MySynologyPhotos.Core/MySynologyPhotos.Core.csproj" />
     <Compile Include="../../src/MySynologyPhotos.Linux/Platform/*.cs" LinkBase="Platform" />
     <Using Include="Xunit" />
+    <None Include="Files/*.heic" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

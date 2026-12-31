@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using MySynologyPhotos.Desktop;
@@ -68,9 +69,9 @@ public sealed class PicturesTests : IDisposable
     }
 
     [Theory] // An iPhone writes the rotation twice: for the format, and in EXIF. It counts once.
-    [InlineData(null, 1, 80, 40, "RGWB"), InlineData(3, 6, 40, 80, "BRGW"), InlineData(2, 3, 80, 40, "WBRG"), InlineData(1, 8, 40, 80, "GWBR")]
-    public void Heic_is_turned_once(int? turn, ushort orientation, int w, int h, string corners) =>
-        Assert.Equal((w, h, corners), Look(Pictures.Show(Samples.Heic(Samples.Tiff(orientation), turn: turn))));
+    [InlineData(0, 1, 160, 80, "RGWB"), InlineData(3, 6, 80, 160, "BRGW"), InlineData(2, 3, 160, 80, "WBRG"), InlineData(1, 8, 80, 160, "GWBR")]
+    public void Heic_is_turned_once(byte turn, ushort orientation, int w, int h, string corners) =>
+        Assert.Equal((w, h, corners), Look(Pictures.Show(Samples.Turned(turn, orientation))));
 
     [Theory]
     [InlineData("-b", "10"), InlineData("-A"), InlineData("-A", "-b", "10")]
@@ -113,20 +114,20 @@ public sealed class PicturesTests : IDisposable
     [Fact]
     public void A_small_part_of_a_picture_that_is_too_large_fails_too()
     {
-        // An odd size gets a box with the visible part (clap, 40 bytes) and one with the stored
-        // size (ispe, 20 bytes). Changed here to 8 x 8 visible, and in the order of a camera: ispe first.
-        var heic = Samples.Heic(w: 79, h: 39);
-        var at = Samples.Find(heic, "clap") - 4;
-        Assert.Equal(at + 44, Samples.Find(heic, "ispe"));
-        byte[] clap = heic[at..(at + 40)], ispe = heic[(at + 40)..(at + 60)];
-        foreach (var (place, value) in new[] { (8, 8), (12, 1), (16, 8), (20, 1), (24, 0), (28, 1), (32, 0), (36, 1) })
-            BinaryPrimitives.WriteInt32BigEndian(clap.AsSpan(place), value);
-        ispe.CopyTo(heic, at);
-        clap.CopyTo(heic, at + 20);
-        using (var image = Heif.Decode(heic, 10_000)) Assert.Equal((8, 8), (image.Width, image.Height));
+        // 160 x 80 stored, of which a clap box shows 8 x 8. The box takes the place of
+        // the one with this profile, which has the same length.
+        var heic = Samples.Heic(icc: new byte[28], w: 160, h: 80);
+        var at = Samples.Find(heic, "colr");
+        Assert.Equal(40, heic[at - 1]);
+        "clap"u8.CopyTo(heic.AsSpan(at));
+        foreach (var value in new[] { 8, 1, 8, 1, 0, 1, 0, 1 }) // width, height and offsets as fractions
+            BinaryPrimitives.WriteInt32BigEndian(heic.AsSpan(at += 4), value);
+        using (var image = Heif.Decode(heic, 20_000)) Assert.Equal((8, 8), (image.Width, image.Height));
         Assert.Contains("too large", Assert.Throws<InvalidDataException>(() => Heif.Decode(heic, 1000).Dispose()).Message);
-        // Smaller than one side: libheif itself refuses, before there is a picture to ask about.
-        Assert.StartsWith("libheif: ", Assert.Throws<InvalidDataException>(() => Heif.Decode(Samples.Heic(), 50).Dispose()).Message);
+        // A limit below one side. Until 1.18 libheif refuses while it reads the file. Newer ones do so when
+        // they decode, after the check of this app.
+        var newer = NativeLibrary.TryGetExport(NativeLibrary.Load("libheif.so.1"), "heif_context_get_security_limits", out _);
+        Assert.StartsWith(newer ? "The picture is too large" : "libheif: ", Assert.Throws<InvalidDataException>(() => Heif.Decode(Samples.Heic(), 50).Dispose()).Message);
     }
 
     private static uint Crc(ReadOnlySpan<byte> data)
