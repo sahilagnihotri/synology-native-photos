@@ -1,0 +1,504 @@
+# The macOS app, for developers
+
+This page explains how the app in `platforms/macos` is built and how its parts work together. It is written
+from the source code and the scripts. Read [the architecture page](../architecture.md) first for the shared
+core, and [the platform page](../platforms/macos.md) for the short list of commands.
+
+Paths in the tables are relative to `platforms/macos/MySynologyPhotos/` unless the text says otherwise.
+
+## 1. Structure
+
+The app is a SwiftUI shell. The photo grid, the map, the zoomable picture and the video player are AppKit
+views inside it. Everything that talks to the NAS or reads the local index is in the Rust core. Swift reaches
+it through generated bindings.
+
+```mermaid
+flowchart TD
+    subgraph Screens["Screens (SwiftUI and AppKit)"]
+        App["MySynologyPhotosApp"] --> Root["RootView"]
+        Root --> Login["LoginView"]
+        Root --> Lib["LibraryView"]
+        Lib --> Side["SidebarView"]
+        Lib --> Grid["PhotoGridView and PhotoGridController"]
+        Lib --> Detail["DetailViewerHost"]
+        Lib --> Editor["PhotoEditorView"]
+        Lib --> Other["Map, tiles, Recently Deleted"]
+    end
+    subgraph State["State and logic"]
+        Env["AppEnvironment"]
+        Auth["AuthStateMachine"]
+        Data["WindowedDataSource"]
+        Crawl["CrawlProgressModel"]
+        Del["DeleteController"]
+        Caches["ThumbnailCache, OriginalImageCache, TempFileCache"]
+    end
+    subgraph Bridge["Bridge"]
+        Client["PhotosCoreClient (actor)"]
+        Gen["Generated/PhotosCore.swift and models.swift"]
+    end
+    Core["Rust core: libphotoscore.a in PhotosCore.xcframework"]
+    Root --> Env
+    Env --> Auth
+    Env --> Data
+    Env --> Crawl
+    Env --> Caches
+    Lib --> Del
+    Grid --> Data
+    Grid --> Caches
+    Detail --> Caches
+    Data --> Client
+    Crawl --> Client
+    Del --> Client
+    Caches --> Client
+    Auth --> Gen
+    Client --> Gen
+    Gen --> Core
+```
+
+The main objects:
+
+| Object | Role |
+|---|---|
+| `AppEnvironment` | Made once at launch. Owns the client, the sign in state, the data source, the caches and the models that live as long as the app |
+| `LibraryView` | The centre of the app. It decides what is on screen, runs search, filter, sync, delete and undo, and connects the callbacks of the grid. When you do not know where something happens, look here |
+| `PhotosCoreClient` | The door to the core. Its methods only pass the call on |
+| `PhotosCoreProtocol` | The interface of the core, from the generated file. The tests replace it with `FakePhotosCore` |
+| `WindowedDataSource` | The rows of the grid. It holds only the pages that were needed |
+| `PhotoGridController` | The `NSCollectionView`: layout, keys, selection, context menu, drag |
+
+## 2. Files
+
+### Top level
+
+| File | What it does | Main types |
+|---|---|---|
+| `MySynologyPhotosApp.swift` | Entry point. Makes the folders, opens the core, restores the last session, declares the windows and the menu bar | `MySynologyPhotosApp`, `AppPaths`, `LaunchOutcome`, `StoreFailedView` |
+| `RootView.swift` | Login or library, and the whole library screen with its rules | `RootRouter`, `LibraryStartup`, `SearchSession`, `AutoSyncGate`, `AppEnvironment`, `RootView`, `LibraryContentRoute`, `LibraryView`, `CrawlFailedView` |
+
+### CoreBridge and Auth
+
+| File | What it does | Main types |
+|---|---|---|
+| `CoreBridge/PhotosCoreClient.swift` | Calls into the core | `PhotosCoreClient` |
+| `CoreBridge/CoreError+Swift.swift` | The text the user sees for each core error, and whether a retry makes sense | extension of `CoreError` |
+| `Auth/AuthStateMachine.swift` | Sign in, restore, sign out states | `AuthPhase`, `AuthStateMachine` |
+| `Auth/LoginView.swift` | The sign in form and the certificate question | `LoginFormModel`, `LoginView`, `CertApprovalView` |
+| `Auth/CertApprovalViewModel.swift` | Asks once whether a certificate is trusted, then keeps it | `CertTrustPhase`, `CertApprovalViewModel` |
+| `Auth/KeychainSID.swift` | Everything stored for the sign in | `StoredSession`, `KeychainService`, `KeychainSID`, `KeychainDeviceToken`, `KeychainCertPin` |
+| `Auth/LoginPreferences.swift` | Fills the form at the next start | `LoginPreferences`, `LoginPreferencesStore` |
+
+### Session, Reachability, Menu, Settings, About
+
+| File | What it does | Main types |
+|---|---|---|
+| `Session/CrawlProgressModel.swift` | Runs the import and the sync, holds progress and failure | `CrawlProgressModel` |
+| `Session/SignOutController.swift` | The steps of a sign out, in order | `SignOutController` |
+| `Session/SpaceToggle.swift` | Personal or shared space | `SpaceSelection` |
+| `Reachability/PathMonitor.swift` | Network state and choice of host. The app does not use it yet, only its tests do | `PathMonitor`, `HostSelector`, `PreferredHost` |
+| `Menu/LibraryCommands.swift` | Menu bar items and their shortcuts | `LibraryCommandActions`, `LibraryCommandAvailability`, `LibraryCommands` |
+| `Settings/CacheSettingsStore.swift`, `Settings/CacheSettingsView.swift` | Cache limits with their bounds, and the settings window | `CacheSizeDefaults`, `CacheSettingsStore`, `CacheSettingsModel`, `CacheSettingsView` |
+| `About/AboutInfo.swift`, `About/AboutView.swift` | The About window and its versions | `AboutInfo`, `AboutView` |
+
+### Sidebar, Discovery, Map, Trash
+
+| File | What it does | Main types |
+|---|---|---|
+| `Sidebar/SidebarItem.swift` | The rows: order, title, icon | `SidebarItem`, `SidebarSections` |
+| `Sidebar/SidebarSelection.swift` | What each row opens | `SidebarSelectionRoute`, `DiscoveryKind` |
+| `Sidebar/SidebarView.swift` | Draws the rows | `SidebarView` |
+| `Discovery/DiscoveryTile.swift` | One tile for a person, place, subject, tag or album | `DiscoveryTile` |
+| `Discovery/DiscoveryTilesModel.swift` | Loads up to 500 tiles, holds titles and empty texts | `DiscoveryTilesRoute`, `DiscoveryTilesModel` |
+| `Discovery/DiscoveryTileGridView.swift` | Draws the tiles with `LazyVGrid` | `DiscoveryTileGridView` |
+| `Discovery/DiscoveryCoverCache.swift` | Covers of the tiles, in memory | `DiscoveryCoverCache` |
+| `Map/MapModel.swift` | Photos with a usable position | `PhotoAnnotationData`, `MapModel` |
+| `Map/PhotoMapView.swift` | `MKMapView` with clusters | `PhotoPointAnnotation`, `PhotoMapView` |
+| `Map/MapDestinationView.swift` | The map screen with its loading and empty states | `MapDestinationView`, `MapEmptyView` |
+| `Trash/RecentlyDeletedModel.swift` | The recycle bin: list, restore, delete for good | `RecentlyDeletedModel` |
+| `Trash/RecentlyDeletedView.swift` | Its screen and its confirmation | `RecentlyDeletedView`, `RecycleItemCell`, `EmptyRecycleBinConfirmModifier` |
+
+### Search and Filter
+
+| File | What it does | Main types |
+|---|---|---|
+| `Search/SearchFilterModel.swift` | Date range of a search, and what DSM offers | `SearchFilterModel` |
+| `Search/SearchFilterBarView.swift` | Button and popover | `SearchFilterBarView` |
+| `Filter/FilterQuery.swift` | One filter as a value. A person or a place makes it a server filter | `FilterQuery` |
+| `Filter/QuickFilterModel.swift` | What is chosen in the popover. Also turns a picked day into its first and last second | `QuickFilterModel`, `CaptureDay` |
+| `Filter/QuickFilterBarView.swift` | Button and popover | `QuickFilterBarView` |
+
+### Grid
+
+| File | What it does | Main types |
+|---|---|---|
+| `Grid/WindowedDataSource.swift` | Rows by position, loaded in pages of 200 | `AssetItemID`, `WindowedDataSource` |
+| `Grid/PhotoGridController.swift` | The grid itself | `KeyHandlingCollectionView`, `PhotoGridController` |
+| `Grid/PhotoGridView.swift` | Puts the controller into SwiftUI | `PhotoGridView` |
+| `Grid/PhotoCellView.swift` | One cell: picture, selection ring, video badge | `PhotoCellView` |
+| `Grid/PhotoSelectionModel.swift` | Click, Command click, Shift click, select all | `PhotoSelectionModel` |
+| `Grid/GridDateSections.swift` | Days of the library and conversion between a row and its place in a day | `GridSectionID`, `GridDateSections`, `DateSectionFormatter` |
+| `Grid/GridKeyAction.swift` | Which key does what | `GridKeyAction`, `GridKeyMapper`, `KeyCode` |
+| `Grid/GridNavigation.swift` | Which photo an arrow key reaches | `GridNavigation` |
+| `Grid/GridZoomModel.swift`, `Grid/ZoomSliderView.swift` | Thumbnail size, 60 to 320 points, and its slider | `GridZoomModel`, `ZoomSliderView` |
+| `Grid/GridAccessibility.swift` | Texts for VoiceOver | `GridAccessibility` |
+| `Grid/DateSectionHeaderView.swift`, `Grid/DateScrubberView.swift` | Header of a day, and the month shown while scrolling | `DateSectionHeaderView`, `DateScrubberView` |
+| `Grid/DeleteController.swift` | Delete, its confirmation, undo | `DeleteController`, `DeleteConfirmModifier` |
+| `Grid/PhotoDragExport.swift` | Drag of an original to the Finder | `PhotoDragExport`, `PhotoExportPromiseDelegate` |
+| `Grid/ImportProgressView.swift` | Progress banner. `PhotoGridScreen`, the view that shows it, is not used by the app | `ImportProgressView`, `PhotoGridScreen` |
+| `Grid/EmptyLibraryView.swift` | Shown for an empty library | `EmptyLibraryView` |
+
+### Detail and Thumbnails
+
+| File | What it does | Main types |
+|---|---|---|
+| `Detail/DetailQuickLookView.swift` | The viewer: picture, zoom, bar, info panel, keys. The name is historical, it draws the picture itself and does not use Apple's QuickLook | `DetailViewerHost`, `DetailQuickLookView`, `DetailImageLoader`, `ZoomableImageScrollView`, `AssetInfoPanelView`, `QuickLookFilename`, `TempFileCache` |
+| `Detail/DetailVideoPlayerView.swift` | Video with `AVPlayerView` | `DetailVideoPlayerView`, `VideoTempFilename`, `VideoPlaybackAssetBuilder`, `VideoPlayerContainerView` |
+| `Detail/DetailKeyAction.swift` | Keys of the viewer | `DetailKeyAction`, `DetailKeyMapper` |
+| `Detail/DetailPagingModel.swift`, `Detail/DetailZoomModel.swift` | Previous and next, zoom limits of 1 to 8 times | `DetailPagingModel`, `DetailZoomModel` |
+| `Detail/AssetInfoFormatter.swift` | Texts of the info panel | `AssetInfoFields` |
+| `Detail/PhotoEditorModel.swift` | State of the editor, saving, name of the new file | `PhotoEditorModel` |
+| `Detail/PhotoEditorView.swift` | The editor and its crop frame | `PhotoEditorView` |
+| `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop and rotate | `CropRotateMath`, `PhotoTransformRenderer` |
+| `Thumbnails/ThumbnailCache.swift` | Decoded thumbnails in memory | `ThumbKey`, `ThumbnailCache` |
+| `Thumbnails/OriginalImageCache.swift` | Originals on disk and decoded pictures in memory | `OriginalDiskName`, `OriginalImageCache` |
+| `Thumbnails/ImageDownsample.swift` | Decodes a picture at a smaller size | `ImageDownsample` |
+
+### Generated code
+
+`platforms/macos/Generated/` holds `PhotosCore.swift`, `models.swift`, two C headers and `module.modulemap`.
+They come from the Rust code. Do not edit them.
+
+## 3. How the parts work together
+
+### Start and sign in
+
+```mermaid
+sequenceDiagram
+    participant App as MySynologyPhotosApp
+    participant KC as Keychain and pin files
+    participant Auth as AuthStateMachine
+    participant Form as LoginFormModel
+    participant Core as Rust core
+    App->>Core: open index and cache folders
+    App->>KC: loadMostRecentAccount
+    alt a session is stored
+        App->>Auth: restore with the stored certificate
+        Auth->>Core: restoreSession
+        Core-->>Auth: valid, expired or invalid
+    else no session
+        Form->>KC: load the certificate of this host
+        opt no certificate yet
+            Form->>Core: fetchCertificate
+            Form->>Form: show fingerprint, wait for approval
+        end
+        Form->>Auth: attemptLogin
+        Auth->>Core: login
+        Core-->>Auth: session, or a code is needed
+        Auth->>KC: save device token, and session when wanted
+    end
+```
+
+`RootRouter` shows the library only in the state `valid`. Every other state shows the sign in form. If the
+index cannot be opened, `StoreFailedView` is shown instead, and only a new start tries again.
+
+### Sync to grid
+
+```mermaid
+sequenceDiagram
+    participant Lib as LibraryView
+    participant Crawl as CrawlProgressModel
+    participant Data as WindowedDataSource
+    participant Grid as PhotoGridController
+    participant Core as Rust core
+    Lib->>Crawl: startCrawl through LibraryStartup
+    Crawl->>Core: crawlSpace
+    Core-->>Crawl: progress, from another thread
+    Core-->>Crawl: complete
+    Lib->>Data: refreshCount
+    Data->>Core: assetCount and dateHistogram
+    Lib->>Data: loadWindow for the first page
+    Data->>Core: fetchAssets
+    Lib->>Grid: applySnapshot
+```
+
+The grid appears when the core says the import is complete, never earlier. Later, `autoSyncTick` runs a
+lighter sync (`reconcileDelta`) when the app becomes active and every 150 seconds, at least 20 seconds apart,
+and only while the library grid is on screen. The Refresh button does the same without waiting.
+
+A `WindowedDataSource` has one source at a time: a space, a collection, a search, a local filter, a server
+filter or a fixed list (a cluster of the map). The space and the local filter know their exact number of rows.
+The others are read from the NAS page by page: a full page means there may be more, a short page is the end.
+
+`SearchSession` hands out a number for every search, and only the newest may show its result. Typing waits 300
+milliseconds. Search and Quick Filter exclude each other.
+
+### Scrolling and thumbnails
+
+```mermaid
+sequenceDiagram
+    participant Grid as PhotoGridController
+    participant Data as WindowedDataSource
+    participant Cell as PhotoCellView
+    participant Cache as ThumbnailCache
+    participant Core as Rust core
+    Grid->>Data: rows that come next
+    Data-->>Grid: page loaded, placeholders replaced
+    Grid->>Cell: configure with asset
+    Cell->>Cache: peekMemory
+    alt in memory
+        Cache-->>Cell: picture at once
+    else not in memory
+        Cell->>Cache: image
+        Cache->>Core: thumbnail, from its disk cache or the NAS
+        Core-->>Cache: bytes
+        Cache-->>Cell: decoded picture
+        Cell->>Cell: drop it when the cell shows another photo now
+    end
+```
+
+A row that is not loaded has a placeholder with a negative id, so the scroll bar is right from the start. If
+the wanted size fails, the cache asks for the preview size.
+
+Two ids matter. `id` is the item, used for delete. `unitId` is the file, used for thumbnails and downloads. A
+mix up gives an error from the NAS.
+
+### Viewer and video
+
+A double click, Return or Space opens `DetailViewerHost` on top of the grid. The grid stays alive below it.
+Pictures go to `DetailQuickLookView`, videos to `DetailVideoPlayerView`. Both look into `OriginalImageCache`
+first, and download the original through the core only when it is not there. Meanwhile a picture shows its
+thumbnail.
+
+A picture is decoded for the size of the screen. The large version is decoded only when the user zooms in. A
+video is downloaded completely before it plays, because no working streaming call was found on the NAS. Its
+copy gets a video extension, because AVFoundation needs one.
+
+### Delete and undo
+
+```mermaid
+sequenceDiagram
+    participant Lib as LibraryView
+    participant Del as DeleteController
+    participant Core as Rust core
+    Lib->>Del: requestDelete with ids and names
+    Del->>Core: recycleBinStatus, every time
+    alt the bin is off
+        Del-->>Lib: notice, nothing is deleted
+    else on or unknown
+        Del-->>Lib: confirmation, with a warning when unknown
+        Lib->>Del: confirmDelete
+        Del->>Core: deleteAssets
+        Del-->>Lib: close the viewer, reload the grid
+    end
+    Lib->>Del: undoLastDelete
+    Del->>Core: fetchRecentlyDeleted
+    Del->>Del: newest entries with the same names
+    Del->>Core: restoreRecentlyDeleted
+    Del-->>Lib: sync and reload
+```
+
+Only the last delete can be undone. It is found by file name, because an item in the recycle bin has no photo
+id. `RecentlyDeletedModel.confirmEmpty` is the only place that deletes for good, and it always asks first.
+
+### Editor
+
+`PhotoEditorView` loads the original through `OriginalImageCache` and shows a turned preview. Save calls
+`PhotoEditorModel.save`: it draws a new JPEG and calls `saveEditedPhoto` with a name such as
+`IMG_1-edited-20260102-030405.jpg`. The core uploads it as a new file. The original is never written. Save
+stays off while nothing was changed. The library syncs after a save, and the new photo can appear a little
+later, when the NAS has indexed it.
+
+## 4. State, threads and storage
+
+### Where state lives
+
+- For the life of the app: `AppEnvironment`.
+- For the library screen: `@State` in `LibraryView`, for example the open photo, the sidebar row, the active
+  filter, and `DeleteController`.
+- For one screen: its own model, for example `MapModel` or `PhotoEditorModel`.
+- The menu bar gets its actions from `LibraryView` through a focused scene value. `LibraryCommands` greys out
+  an item that has no action.
+
+### Threads
+
+- Models are `@MainActor @Observable`. They change only on the main thread, and SwiftUI redraws by itself.
+- `PhotosCoreClient`, `ThumbnailCache`, `OriginalImageCache`, `TempFileCache` and `DiscoveryCoverCache` are
+  actors. Calls to them need `await`.
+- `ThumbnailCache.peekMemory` is the exception. It is `nonisolated`, so a cell can paint without waiting.
+- The core reports progress from its own thread. `CrawlProgressModel.Observer` moves it to the main thread.
+- After every `await`, ask whether the result is still wanted. The code does this with a counter
+  (`DetailImageLoader`, `SearchSession`) or with the id of the asset (`PhotoCellView`,
+  `DetailVideoPlayerView`). Keep to it in new code.
+- `project.yml` sets strict concurrency to `minimal` and Swift 5, so the compiler does not find every mistake
+  here.
+
+### What is stored where
+
+| What | Where |
+|---|---|
+| Session, when "remember me" is on | Keychain, `KeychainSID`, this Mac only, not synced |
+| Device token, so no code is needed next time | Keychain, `KeychainDeviceToken`. It stays after a sign out |
+| Approved certificates | Files in `~/Library/Application Support/SynologyNativePhotos/pins`. They are public data, not secrets |
+| Index | `~/Library/Application Support/SynologyNativePhotos/db` (SQLite, owned by the core) |
+| Thumbnails | `~/Library/Caches/SynologyNativePhotos/cache`, written by the core |
+| Originals | The folder `originals` in there, 4 GB by default, oldest use removed first |
+| Pictures in memory | 1 GB for originals by default, 128 MB for thumbnails |
+| Copies with a proper file name | The temporary folder, `MySynologyPhotosQuickLook`, up to 24 files |
+| Form values and cache limits | `UserDefaults`. Never a password, and never the "skip certificate check" choice |
+
+`SignOutController` signs out at the NAS, removes the session from the Keychain, empties the cache folder and
+the caches in memory, and returns to the form. It does not delete the index folder, the certificates or the
+device token.
+
+Two gaps to know. No button removes an approved certificate (`forgetPin` has no caller): delete its file in
+`pins` by hand. And nothing in the app calls `markExpired`, so a session that ends while the app runs shows
+errors until the user signs out.
+
+## 5. Build
+
+You need a Mac with Apple silicon, Xcode 26 or later, Swift 6.3 or later and Rust. The app needs macOS 26. The
+Rust version is in `rust-toolchain.toml`.
+
+1. `scripts/macos/setup.sh` installs Rust and its target, and checks Xcode. `scripts/macos/setup.sh --verify`
+   only checks. It does not install `xcodegen`: use `brew install xcodegen`.
+2. Open `platforms/macos/MySynologyPhotos.xcodeproj`, choose the scheme `MySynologyPhotos` and build. The core
+   is built by itself, see below.
+3. After a change to `project.yml`, or when a Swift file was added, renamed or removed:
+   `cd platforms/macos && xcodegen generate`. Commit both the spec and the project.
+
+### What happens in a build
+
+The order is: Rust library, bindings, xcframework, target `PhotosCore`, target `MySynologyPhotos`, installer.
+
+- **Bindings.** `make bindings` builds the static library for `aarch64-apple-darwin`, reads the exported
+  functions from it and writes the Swift files. The core and its `models` crate each have their own C module,
+  so the two module maps are joined into one `module.modulemap`. The generated files are in git. Commit them
+  with the Rust change.
+- **xcframework.** `make xcframework` runs the bindings step and packs library and headers. The result is not
+  in git.
+- **On every Xcode build** the target `PhotosCore` runs `scripts/macos/xcodegen/ensure-xcframework.sh`. It
+  asks `xcframework-staleness.sh` whether anything in `core/`, the Cargo files, the toolchain file or the
+  `Makefile` is newer than the library, and runs `make xcframework` if so.
+- **Commit hash.** `scripts/macos/xcodegen/generate-git-version.sh` writes
+  `build/macos/Generated/GitVersion.swift` for the About window.
+
+### Versions
+
+`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. Both are there twice, for the framework
+and for the app. The app's value names the installer. The version of the core is in its Cargo files, and
+`CoreBridgeSmokeTests` expects it. The minimum macOS is `MACOSX_DEPLOYMENT_TARGET` in `project.yml` and again
+in the `Makefile`. Keep the two equal.
+
+### Signing
+
+Signing is automatic with an "Apple Development" identity. The team id is in `project.yml` (for all targets,
+and again for the app), and as a default in `scripts/macos/package/dmg.sh` and
+`scripts/macos/package/dmg-from-app.sh`. If you take over with another Apple account, change all of these. App
+and tests must have the same team, or the tests do not load. A stable team also keeps the Keychain from asking
+again after every build. `ADHOC_SIGN=1` signs without a team, for tests only.
+
+### Installer
+
+`make dmg` runs `scripts/macos/package/dmg.sh`:
+
+1. creates the Xcode project if it is missing, and builds the core,
+2. builds the app in Release,
+3. calls `dmg-from-app.sh`, which refuses a tree with uncommitted changes (`DMG_ALLOW_DIRTY=1` allows it) and
+   an app signed by another team,
+4. writes `build/macos/dist/MySynologyPhotos-<version>.dmg`. The short commit hash is added to the name when
+   the commit has no tag.
+
+The scheme `Installer` in Xcode packs with the same script. The app is not notarized. On another Mac the first
+start needs a right click and Open. For notarization you need a "Developer ID Application" certificate and an
+extra step that does not exist yet.
+
+`make clean` removes `target` and the whole `build` folder, also the results of the other platforms.
+
+## 6. Tests
+
+| Command | What it runs |
+|---|---|
+| `scripts/test.sh macos` | the unit tests |
+| `ADHOC_SIGN=1 scripts/test.sh macos` | the same without a signing identity |
+| `scripts/ci/ci.sh macos` | the same as a gate: a skipped test counts as a failure |
+| `scripts/macos/ffi-smoke.sh` | a small Swift program against the real core, without a NAS |
+| `scripts/ci/ci.sh core` | format, lint and tests of the core, and the tests of the scripts |
+
+One file, or one test, from the root of the repo:
+
+```bash
+xcodebuild test -project platforms/macos/MySynologyPhotos.xcodeproj \
+  -scheme MySynologyPhotos -destination 'platform=macOS' \
+  -only-testing:MySynologyPhotosTests/DeleteControllerTests
+```
+
+The name after the slash is the type, not the file. Add the function for one test. Most tests use Swift
+Testing, where the function name ends in `()`, so put the argument in quotes. In Xcode, click the diamond
+beside the test.
+
+The tests are in `platforms/macos/MySynologyPhotosTests/`. They use `FakePhotosCore`, so they need no NAS.
+Under a test the Keychain entries have another name and the certificates go to a temporary folder, so a test
+cannot touch a real sign in.
+
+| Files | What they cover |
+|---|---|
+| `AuthStateMachineTests`, `LoginViewModelTests`, `KeychainSIDTests` | sign in, code, certificate, remember me, storage |
+| `RootRouterTests` | start, automatic sync, search order, what the library shows. `ViewWiringGuardTests` in it reads the source text of three views, so a renamed call there fails it |
+| `CrawlProgressModelTests`, `SpaceToggleTests`, `SignOutControllerTests`, `PathMonitorTests` | import and sync, spaces, sign out, host choice |
+| `WindowedDataSourceTests` | paging, sources, totals, errors |
+| `PhotoGridControllerTests`, `PhotoGridSectioningTests`, `PhotoSelectionModelTests` | grid, days, selection, context menu |
+| `GridKeyActionTests`, `GridZoomModelTests`, `GridDateSectionsTests`, `DateSectionFormatterTests`, `GridAccessibilityTests` | keys, sizes, dates, VoiceOver |
+| `DeleteControllerTests`, `DeleteConfirmGateTests`, `RecentlyDeletedModelTests` | delete, undo, recycle bin, wording of the questions |
+| `ThumbnailCacheTests`, `OriginalImageCacheTests`, `TempCacheTests`, `ImageDownsampleTests`, `CacheSettingsStoreTests` | caches and their limits |
+| `DetailVideoPlayerViewTests` | video, and also `DetailImageLoader` for pictures |
+| `DetailKeyActionTests`, `DetailPagingModelTests`, `DetailZoomModelTests`, `AssetInfoFormatterTests`, `PhotoDragExportTests` | the rest of the viewer, drag to the Finder |
+| `PhotoEditorModelTests`, `CropRotateTransformTests` | editor |
+| `DiscoveryTileTests`, `DiscoveryTilesModelTests`, `MapModelTests`, `SidebarItemTests` | tiles, map, sidebar |
+| `SearchFilterModelTests`, `QuickFilterModelTests` | filters |
+| `LibraryCommandsTests`, `AboutInfoTests` | menu bar, About window |
+| `CoreBridgeSmokeTests`, `PhotosCoreClientTests`, `FakePhotosCoreTests` | the bridge, and the fake itself |
+
+`AssetTestFixture.swift` has a short initialiser for test photos.
+
+`MySynologyPhotosUITests` has one small test that only checks that the types of the core can be used. No
+automatic test clicks through the real app. After a change to a screen, try it by hand.
+
+## 7. Where do I change X
+
+| Change | Where |
+|---|---|
+| A key in the grid | `GridKeyMapper` in `Grid/GridKeyAction.swift`, then `perform` in `Grid/PhotoGridController.swift` |
+| A key in the viewer | `DetailKeyMapper` in `Detail/DetailKeyAction.swift`, then `handleKey` in `DetailViewerHost` |
+| A menu bar item | `Menu/LibraryCommands.swift`, and the action in `LibraryView` |
+| The context menu of a photo | `contextMenuItems` and `contextMenu` in `Grid/PhotoGridController.swift` |
+| A sidebar row | `Sidebar/SidebarItem.swift` and `Sidebar/SidebarSelection.swift`, then the routing in `LibraryView` |
+| Smallest, largest and first thumbnail size | `Grid/GridZoomModel.swift` |
+| How dates are written in the grid | `DateSectionFormatter` in `Grid/GridDateSections.swift` |
+| How often the app syncs | `AutoSyncGate` in `RootView.swift` |
+| A button in the toolbar | `libraryToolbar` in `RootView.swift` |
+| The bar or the info panel of the viewer | `DetailViewerHost` and `AssetInfoPanelView` in `Detail/DetailQuickLookView.swift`, texts in `Detail/AssetInfoFormatter.swift` |
+| The text of an error | `CoreBridge/CoreError+Swift.swift` |
+| The question before a delete | `confirmMessage` in `Grid/DeleteController.swift`. Its tests check the wording |
+| Cache limits | `CacheSizeDefaults` in `Settings/CacheSettingsStore.swift` |
+| A new filter | `FilterQuery`, `QuickFilterModel` and `QuickFilterBarView`, then `setFilter` in `WindowedDataSource` and the core |
+| The name of an edited photo | `editedFilename` in `Detail/PhotoEditorModel.swift` |
+| A new call to the NAS | Rust first: `core/synology-api`, then `core/photoscore`. Then `make xcframework`, a method in `PhotosCoreClient` and in `FakePhotosCore`. The bindings of the other apps change too |
+| The API versions in the About window | `knownApiVersions` in `About/AboutInfo.swift`, together with `documentation/synology-api-versions.md` |
+| App name, identifier, version, minimum macOS | `platforms/macos/project.yml`, then `xcodegen generate` |
+
+## 8. Compared with the Windows and Linux apps
+
+| | macOS | Windows and Linux |
+|---|---|---|
+| Language and screens | Swift, SwiftUI and AppKit | C#, WinUI 3 on Windows, Avalonia on Linux |
+| Logic above the core | In this app | Shared by the two in `platforms/windows/src/MySynologyPhotos.Core` |
+| Library from Rust | Static, inside the app | `photoscore.dll`, `libphotoscore.so` |
+| Map | Apple Maps with streets, so Apple's map service is asked for the area shown | Drawn on the PC, without streets and without a map service |
+| Certificate | Every new host is shown once for approval. There is also a "skip certificate check" choice, off at every start | Shown for approval only when the PC does not know it, no such choice |
+| Secrets | Keychain. Certificates in files | Windows Credential Manager, or the keyring of the Linux desktop. Certificates too |
+| Trying it without a NAS | Not possible | A Debug build started with `demo` shows a made up library |
+| Tests of the real window | None | `scripts/windows/test-ui.ps1`, `scripts/linux/test.sh window` |
+| Installer | dmg, not notarized | Setup program with a self signed certificate, or a deb package without a signature |
+
+A fix in the Swift logic does not reach the other two apps, and the other way round. Look for the same mistake
+there. A fix in `core/` reaches all three, so it must be right for all three. See
+[Windows](../platforms/windows.md) and [Linux](../platforms/linux.md).
