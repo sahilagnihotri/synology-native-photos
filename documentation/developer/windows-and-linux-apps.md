@@ -84,6 +84,7 @@ the same rules and the rules can be tested.
 | `Auth/SignInModel.cs` | `SignInModel`, `SignInStage` | Sign in, certificate question, two factor code, remembered session, sign out. |
 | `Library/SyncModel.cs` | `SyncModel` | Brings the local index up to date. One object per space. |
 | `Library/PhotoSource.cs` | `PhotoQuery`, `FilterQuery`, `PhotoSource` | What is shown, and the list behind the grid, loaded in pages of 200. |
+| `Library/OneAtATime.cs` | `OneAtATime` | Lets one delete or change run at a time, and forgets one that still hangs after a sign out. |
 | `Library/Selection.cs` | `Selection` | Which photos are selected, and the rules for click, Ctrl and Shift. |
 | `Library/GridLayout.cs` | `GridLayout`, `CellRect`, `Header`, `GridMove` | Arithmetic of the grid: where each photo and each day title lies. |
 | `Library/OriginalsStore.cs` | `OriginalsStore` | Downloads originals, keeps them up to a size limit, hands out copies. |
@@ -130,6 +131,8 @@ classDiagram
         ShowAsync(query)
         ReloadAsync()
         EnsureAsync(first, last)
+        LoadToEndAsync()
+        LoadAtAsync(index, isWanted)
         ResolveAsync(indices, generation)
     }
     class DeleteModel {
@@ -227,7 +230,7 @@ purpose, so a change in one is easy to find in the other.
 | Secrets | `Auth/CredentialManagerStore.cs` in Core | `Platform/KeyringStore.cs` | Credential Manager, or the keyring of the desktop through libsecret. |
 | Decoding pictures | Windows | `Platform/Pictures.cs`, `PictureFile.cs`, `Heif.cs`, `Exif.cs` | The drawing library on Linux cannot read HEIC, so libheif does. `Exif` reads and writes date and camera. |
 | Demo library | `Demo/DemoLibrary.cs` | the same file | Debug builds only. |
-| Installer | `platforms/windows/installer/setup.iss` | `platforms/linux/package/` | Inno Setup for one user, or a `.deb`. |
+| Installer | `platforms/windows/installer/setup.iss` | `platforms/linux/package/` | Inno Setup for one user, or a `.deb` and a `.rpm`. |
 
 `platforms/linux/package` has these files: `control.in` (name and description),
 `depends` and `recommends` (packages the app needs or can use, with the reason),
@@ -321,6 +324,10 @@ sequenceDiagram
   viewer is open or a delete is running (`IsIdle` in `MainWindow`).
 - `PhotoSource.Generation` goes up with every new list. A page that arrives for
   an old generation is dropped.
+- The NAS gives no total for albums, favorites and searches. Such a list shows
+  one place more than it has loaded, until a page comes that is not full.
+  `LoadToEndAsync` finds the real end first, which Ctrl+A needs. `LoadAtAsync` is
+  for the viewer: the last step wins when an earlier photo is still loading.
 - The two spaces never sync at the same time. They share one `SemaphoreSlim`,
   made in `Services`.
 

@@ -2,36 +2,48 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (Windows 1.0.0 and Linux 1.0.0 are finished; the installer is in `build/windows`, the package in `build/linux/out`. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (albums and favorites can be changed in the Windows and Linux apps; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Linux app 1.0.0
 
-Built and tested (`Fixed.md`), package in `build/linux/out` only, not published.
+Built and tested (`Fixed.md`), a `.deb` and a `.rpm` in `build/linux/out` only,
+not published.
 Developer guide: `documentation/developer/`. Open:
 
-- [ ] LNX-2: other package formats (Flatpak, AppImage, rpm). There is only a `.deb`.
+- [ ] LNX-2 (low): no Flatpak and no AppImage. The `.rpm` is not signed, so
+  `rpm -K` says so and `dnf` warns when it installs the file.
 - [ ] LNX-3: Linux on ARM.
 - [ ] LNX-4 (low): with libheif before 1.19 (Ubuntu 22.04 and 24.04, Debian 12)
   a HEIC whose header lies about its size is decoded before the app notices. The
   side of a picture is limited to 20,000 there.
-- [ ] LNX-5 (low): dragging photos out to a file manager has no test on Linux,
-  and nobody tried it on a real desktop.
+- [ ] LNX-5 (low): dragging photos out is tested on X11 with openbox only.
+  Nobody tried it on Wayland or into the file manager of a real desktop.
 - [ ] LNX-6 (low): when the keyring asks for its password longer than two
   minutes, the app gives up but the question stays open, and a late answer still
   finishes the call. Cancelling it crashed GNOME Keyring 40.
 - [ ] LNX-7 (low): HEIC colours given only as nclx (no ICC profile) are treated
-  as sRGB. The 512 px icon is scaled up and a little soft. No man page.
-- [ ] CORE-1 (low): old comments and dead code, listed in section 10 of
-  `documentation/developer/core.md`: `delete_item.rs`, `Subject`, `verify_tls`.
-  Also `CoreError::WriteRefused` is never produced, and the test against a real
-  NAS asks for `Browse.Item` version 1, which the NAS refuses.
-- [ ] CORE-2 (low): after a fresh sign in nothing reads the API versions of the
-  NAS until the next start, see `documentation/synology-api-versions.md`.
+  as sRGB.
+- [ ] LNX-8 (low): Fedora without RPM Fusion has no HEVC decoder. HEIC photos
+  should then show the preview of the NAS (read in the code, not run), and HEVC
+  videos do not play. `documentation/platforms/linux.md` names the two packages.
+- [ ] LNX-9 (low): every `scripts/linux/docker.sh` run downloads the pinned Rust
+  again, because the image has only the stable one.
+- [ ] ALB-1: the Mac app cannot change albums or favorites yet. The core and the
+  Swift bindings have the calls (`6c123bf`), see section 5 of
+  `documentation/developer/core.md`.
+- [ ] ALB-2 (low): not measured on the real NAS: `set_favorite` with
+  `favorite=false`, and adding a photo that is in the album already (the apps
+  say "1 item added" then too).
+- [ ] ALB-3 (low): the NAS gives no total for an album, so after a removal from
+  one with more than 200 photos the count is too high until the last page loads.
+- [ ] ALB-4 (low): shared and smart albums cannot be changed in the apps, on
+  purpose: a shared one would show the photos to other people. Drag to an album
+  is missing.
+- [ ] CORE-3 (low): a download over plain http without a length that is cut off
+  looks complete. Over TLS, which the apps always use, it is an error.
 - [ ] MAC-1: on the Mac nothing calls `forgetPin`, so after the certificate of
   the NAS changes its file has to be deleted by hand. Found by reading. Unused
   too: `markExpired`, `PathMonitor`, `HostSelector`, `PhotoGridScreen`.
-- [ ] MAC-2 (low): wrong comments: the team id in `project.yml`, and
-  `CertApprovalViewModel` says Keychain where certificates are files.
 - [ ] REPO-1: `CLAUDE.md` and a comment in `KeychainSID.swift` name the address
   of the NAS, and the repository is public. Sahil decides whether to replace it
   with a placeholder. The history keeps it in any case.
@@ -58,12 +70,14 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   files were only parsed. `644faa6` adds `endSession` to the core and the Swift
   bindings; the Mac app does not call it. `bb928b0` names
   the device per system in the core, the Mac name should be as before.
+  `d939b6c` and `a8f4f27` change the shared core once more: reading while a sync
+  runs, sign in while a sync is busy, time limits, and downloads written straight
+  to disk. `6c123bf` adds the album and favorite calls to the Swift bindings.
+  Try on the Mac: browse during a Refresh, open a large video, sign out and in.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
-- [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has
-  no test; the fix was checked by reading only.
 - [ ] WIN-13 (low): rustls marks `ring`, the cryptography behind the TLS
   connections, as deprecated because it has no post-quantum key exchange. Moving
   to aws-lc-rs needs a C toolchain (and NASM on Windows) on the build machines.
@@ -71,8 +85,8 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
 - [ ] WIN-14 (low): `basic-toml`, a build tool of UniFFI, is no longer
   maintained (RUSTSEC-2026-0374). No fix exists; it goes with a newer UniFFI.
 - [ ] VC-5a (low): the startup sweep leaves the temp files of builds from before
-  `f884666` (2026-07-24, `syno-orig-<id>-<cache_key>`) and `.tmp-*` files of a
-  crash, because those names are too general to delete safely.
+  `f884666` (2026-07-24, `syno-orig-<id>-<cache_key>`), because that name is too
+  general to delete safely.
 
 ## 2026-11-27: open items after closing VF and AV
 
@@ -102,13 +116,12 @@ Dispatch state and owned paths are in `tasks.md`.
   ever needs the dylib on macOS, set `strip = false` for the whole release
   profile and measure the app size change first.
 - [ ] REV-2026-11 (open remainder): the review reported 72 findings against
-  `1c2c107`. 52 are fixed (counting R6-4), most with a test that failed first; the
+  `1c2c107`. 53 are fixed (counting R6-4), most with a test that failed first; the
   exceptions are in `Fixed.md` and VF-1.
-  The 20 below were not fixed in this pass. Reports with evidence and suggested
+  The 19 below were not fixed in this pass. Reports with evidence and suggested
   fixes: `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
   - [ ] R1-12 (low): Most mock tests do not assert the session or the parameters actually sent.
-  - [ ] R2-7 (medium): every local read fails for the whole duration of a crawl or Refresh.
-  - [ ] R2-9 (medium): download_original and video playback hold the whole original in memory and re-download it every time.
+  - [ ] R2-9 (medium): the Mac app downloads an original again each time it plays a video. The part about memory is fixed in the core (`d939b6c`).
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
   - [ ] R3-9 (low): tests that cannot fail or pin the hazard.
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
@@ -138,8 +151,7 @@ Dispatch state and owned paths are in `tasks.md`.
 - [ ] REV-F5: a sync refused because its session belongs to the previous
   account (`07c86b4`) returns a storage error, and the app shows its generic
   storage message for it.
-- [ ] REV-F6 (remainder, the setup script part is fixed): the `platforms/macos/project.yml` comment says `DEVELOPMENT_TEAM` is left
-  unset while the next line sets it. `Fixed.md` records the old bundle ids
+- [ ] REV-F6 (remainder): `Fixed.md` records the old bundle ids
   `se.agnihotri.synologyphotos.*` (the project uses `se.agnihotri.mysynologyphotos`).
 - [ ] REV-F7: none of the Mac app fixes (13 commits covering 16 IDs) of 2026-11-26 has been exercised in
   the running app or against the real NAS, only through unit tests. The UI test
@@ -160,9 +172,6 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] AV-3 (medium, touches delete): a Shared space delete checks the user
     home recycle bin setting, not the photo share's own. Shared space is off on
     this NAS (error 801), so it cannot be measured here.
-  - [ ] AV-4 (medium): login binds the index after the network login. If a
-    crawl holds the store, the OTP is already spent, the server session is left
-    open and the user sees "store busy". `restore_session` fails the same way.
   - [ ] AV-5 (medium): the account identity includes the host, so moving between
     the LAN address and the Tailscale name clears the index and thumbnails and
     forces a full crawl each time. Fix: bind to a NAS id (serial or pinned
@@ -221,11 +230,9 @@ timeline date-section headers + date scrubber, and Quick Filter (file type / dat
   `SYNO.Foto.Browse.Album get` v4 with `additional=["sharing_info"]` reads it.
   Password and expiry (`update`) were not tried. Publishing photos needs a clear
   question in the app first.
-- [ ] NAS-W2 mark a photo as favorite: `SYNO.Foto.Browse.Item` v7
-  `set_favorite` with `id=[..]` and `favorite=true` works (measured
-  2026-12-31). `set` v7 with `rating` or `description` works too, but writes into
-  the photo's own FILE, so it breaks "never change an original": do not use it
-  without a decision by Sahil.
+- [ ] NAS-W2 (decision): rating and description. `SYNO.Foto.Browse.Item` v7
+  `set` works, but writes into the photo's own FILE, so it breaks "never change
+  an original": do not use it without a decision by Sahil.
 - [ ] Favorites in the Quick Filter: possible since `list_with_filter` v7 is
   known, on the server only, like People.
 
@@ -314,13 +321,9 @@ Bigger bets:
 
 ## Phase 2: manage (own plan)
 
-- [ ] Albums (browse, create, add/remove); replace the sidebar Albums placeholder.
-- [ ] Albums next steps: the `synology-api` calls exist (`create_album`,
-  `add_items`, `remove_items`, `list_album_items`) and create, add, list and
-  delete were seen to work on the real NAS (2026-12-31). Still to do: the
-  `PhotosCore` methods, the UI in both apps, and drag to album.
+- [ ] Albums on the Mac: create, delete, add and remove photos, drag to album (ALB-1). Windows and Linux have all but the drag.
 - [ ] Search filter facets (`SYNO.Foto.Search.Filter`): confirmed present and working (camera, geocoding, time buckets, folder_filter, etc.) but deferred this pass; plain keyword search shipped instead (see `Fixed.md`).
-- [ ] Favoriting/naming mutations: toggling a favorite (NAS-W2), naming a person, and creating or editing tags are still not implemented. The calls: `Browse.Item` v7 `add_tag` and `remove_tag`, `GeneralTag` v2 `create`, `Person` v1 `set` (names from the NAS's own web page, not tried).
+- [ ] Favoriting/naming mutations: toggling a favorite on the Mac (ALB-1), naming a person, and creating or editing tags are still not implemented. The calls: `Browse.Item` v7 `add_tag` and `remove_tag`, `GeneralTag` v2 `create`, `Person` v1 `set` (names from the NAS's own web page, not tried).
 - [ ] Plan: `documentation/plans/2026-07-25-phase2-manage-implementation.md`.
 
 ## Phase 3+

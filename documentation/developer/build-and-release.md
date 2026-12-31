@@ -34,7 +34,7 @@ and downloads that version by itself.
 | Windows, to try | `pwsh scripts/windows/build-app.ps1 -Configuration Debug` | `build/windows/dotnet/bin/MySynologyPhotos.App/debug_win-x64` |
 | Windows, to give away | `pwsh scripts/windows/installer.ps1` | `build/windows/MySynologyPhotos-Setup-<version>.exe` |
 | Linux, to try | `scripts/linux/build.sh debug`, on a Linux PC | `build/linux/dotnet/bin/MySynologyPhotos.Linux/debug_linux-x64` |
-| Linux, to give away | `scripts/linux/docker.sh scripts/linux/package.sh` | `build/linux/out/mysynologyphotos_<version>_amd64.deb` |
+| Linux, to give away | `scripts/linux/docker.sh scripts/linux/package.sh` | `build/linux/out/mysynologyphotos_<version>_amd64.deb` and `mysynologyphotos-<version>-1.x86_64.rpm` |
 
 On Windows run the `.sh` scripts in Git Bash. The first build takes long,
 because it downloads and compiles all libraries. Later ones build only what
@@ -66,6 +66,7 @@ flowchart LR
     cs --> linapp["Linux app"]
     so --> linapp
     linapp -->|dpkg-deb| deb[".deb"]
+    linapp -->|rpmbuild| rpm[".rpm"]
 ```
 
 Three things explain most of it:
@@ -109,8 +110,8 @@ flowchart TD
     container --> package["package.sh"]
     package --> build["build.sh release<br/>library and app"]
     package --> licenses["licenses.sh<br/>license texts"]
-    package --> deb["build/linux/out/*.deb"]
-    test["test-package.sh, on the host"] --> clean["installs it on clean<br/>Ubuntu and Debian containers"]
+    package --> deb["build/linux/out<br/>.deb and .rpm"]
+    test["test-package.sh, on the host"] --> clean["installs it on clean<br/>Ubuntu, Debian and Fedora containers"]
     deb --> test
 ```
 
