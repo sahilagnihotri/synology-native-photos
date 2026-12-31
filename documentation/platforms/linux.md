@@ -22,7 +22,8 @@ On Fedora 44 or later, 64 bit Intel or AMD:
 
 It is then in the menu as MySynology Photos. Install a newer file the same way
 to update. The packages are not signed; `sha256sum -c` with the `.sha256` file
-next to each shows whether a copy is complete. The command is `mysynologyphotos`.
+next to each shows whether a copy is complete. The command is `mysynologyphotos`;
+`man mysynologyphotos` describes it.
 
 ### HEIC photos and HEVC videos on Fedora
 
@@ -80,6 +81,7 @@ The version is `<Version>` in `MySynologyPhotos.Linux.csproj`.
 Both packages hold the same files. What differs is in `platforms/linux/package`:
 `control.in`, `depends` and `recommends` for Debian and Ubuntu,
 `mysynologyphotos.spec.in`, `rpm-requires` and `rpm-recommends` for Fedora.
+The man page is `mysynologyphotos.1.in`. Change it when the command line changes.
 
 ## Test
 

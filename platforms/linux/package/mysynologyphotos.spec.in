@@ -35,6 +35,7 @@ cp -a @TREE@/. %{buildroot}/
 /usr/share/applications/mysynologyphotos.desktop
 /usr/share/icons/hicolor/*/apps/mysynologyphotos.png
 /usr/share/metainfo/io.github.sahilagnihotri.MySynologyPhotos.metainfo.xml
+/usr/share/man/man1/mysynologyphotos.1.gz
 %dir /usr/share/doc/mysynologyphotos
 %license /usr/share/doc/mysynologyphotos/*
 

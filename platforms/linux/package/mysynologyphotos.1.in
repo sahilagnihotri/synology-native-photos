@@ -1,0 +1,60 @@
+.\" package.sh fills in the version and the date.
+.TH MYSYNOLOGYPHOTOS 1 "@DATE@" "MySynology Photos @VERSION@" "User Commands"
+.SH NAME
+mysynologyphotos \- photo library of a Synology NAS
+.SH SYNOPSIS
+.B mysynologyphotos
+.br
+.B mysynologyphotos forget
+.SH DESCRIPTION
+.B mysynologyphotos
+opens a window with the photos and videos that Synology Photos keeps on a NAS.
+Sign in with the address of the NAS and an account on it. Editing makes a new
+copy and never changes the original. Deleting asks first and moves photos to the
+recycle bin of the NAS.
+.PP
+One app runs per user. When it is already open, a second start brings its window
+to the front and ends.
+.PP
+The program has no options. It ignores arguments other than the command below.
+.SH COMMANDS
+.TP
+.B forget
+Removes the sign in, the trusted device and the approved certificate from the
+keyring, and the index, the pictures kept on this computer and the settings from
+the home folder. It asks nothing, opens no window and prints nothing when all
+went well. The photos on the NAS are not touched. The app must be closed.
+.IP
+Removing the package leaves this data in place, so run
+.B mysynologyphotos forget
+before that when it should go too. When no keyring service runs, for example
+outside a desktop session, only the files are removed.
+.SH EXIT STATUS
+.TP
+.B 0
+The app was closed or was already open, or
+.B forget
+removed everything it could reach.
+.TP
+.B 1
+.B forget
+did nothing because the app is open, or could not remove everything. A message
+on standard error says which.
+.SH ENVIRONMENT
+.TP
+.B XDG_DATA_HOME
+Where the folder of the app is, instead of
+.IR ~/.local/share .
+.TP
+.B XDG_RUNTIME_DIR
+Where the files are that keep a second app from starting. Without it they are in
+.IR ~/.cache/mysynologyphotos .
+.SH FILES
+.TP
+.I ~/.local/share/MySynologyPhotos
+Index, thumbnails, opened photos and settings, readable for the user only. The
+sign in is never written to a file. It is in the keyring of the desktop.
+.SH BUGS
+Report them at
+.UR https://github.com/sahilagnihotri/synology-native-photos/issues
+.UE .

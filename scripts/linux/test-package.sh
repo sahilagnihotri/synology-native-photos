@@ -31,7 +31,7 @@ apt() { apt-get -qq -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0 "$@"; }
 # What differs between the systems. Packages are installed without the
 # recommended ones, so that a missing dependency shows.
 if command -v dnf >/dev/null; then
-  SUFFIX=rpm LIBS=/usr/lib64 TOOLS="xorg-x11-server-Xvfb xdotool xprop procps-ng desktop-file-utils"
+  SUFFIX=rpm LIBS=/usr/lib64 TOOLS="man-db xorg-x11-server-Xvfb xdotool xprop procps-ng desktop-file-utils"
   prepare() {
     # The image leaves out documentation. A real system does not.
     sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf
@@ -47,7 +47,7 @@ if command -v dnf >/dev/null; then
   plan() { dnf -y install --assumeno "$1" 2>&1 || true; }
   package_records() { nothing rpm -qa "*$NAME*"; }
 else
-  SUFFIX=deb LIBS=/usr/lib/x86_64-linux-gnu TOOLS="xvfb xdotool x11-utils procps desktop-file-utils"
+  SUFFIX=deb LIBS=/usr/lib/x86_64-linux-gnu TOOLS="man-db xvfb xdotool x11-utils procps desktop-file-utils"
   prepare() {
     # Docker images leave out /usr/share/doc. A real system does not.
     rm -f /etc/dpkg/dpkg.cfg.d/excludes /etc/dpkg/dpkg.cfg.d/docker
@@ -107,6 +107,31 @@ license_texts() {
       'SkiaSharp.NativeAssets.Linux ' 'Microsoft.NETCore.App.Runtime.linux-x64 ' 'Inter, the font' 'SIL OPEN FONT LICENSE' 'rusqlite '; do
     grep -q "$word" "$doc/THIRD-PARTY-NOTICES" || { echo "Not in THIRD-PARTY-NOTICES: $word"; return 1; }
   done
+}
+
+# As man shows it, without a complaint, and with the command and the version.
+man_page() {
+  local text word version man=man
+  # The image of Ubuntu has a note in the place of man, and moves the real one.
+  [ ! -x /usr/bin/man.REAL ] || man=man.REAL
+  text="$(MANWIDTH=80 LC_ALL=C.UTF-8 "$man" --warnings "$NAME" 2>&1 | sed 's/.\x08//g')"
+  if grep -E '^[a-z]*:.*(warning|error)' <<<"$text"; then return 1; fi
+  version="$(if [ "$SUFFIX" = rpm ]; then rpm -q --qf '%{VERSION}' "$NAME"; else dpkg-query -W -f '${Version}' "$NAME"; fi)"
+  for word in "$NAME forget" "MySynology Photos $version" "EXIT STATUS"; do
+    grep -qF "$word" <<<"$text" || { echo "Not in the man page: $word"; printf '%s\n' "$text" | head -n 12; return 1; }
+  done
+}
+# The command forget, as the man page tells it.
+forget_waits() {
+  local output code=0; output="$(as_user "$NAME" forget 2>&1)" || code=$?
+  echo "Exit code $code: $output"
+  [ "$code" = 1 ] && [ "$output" = "Close MySynology Photos first." ] && [ -d "$DATA/db" ]
+}
+forget() {
+  local left
+  [ -d "$DATA/db" ] && nothing as_user "$NAME" forget || return 1
+  left="$(cd "$DATA" && find . -type f)"
+  [ "$left" = ./kept/file ] || { echo "Left: $left"; return 1; }
 }
 
 as_user() { runuser -u tester -- env -i HOME=/home/tester USER=tester PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY=:99 "$@"; }
@@ -170,6 +195,7 @@ inside_system() {
 
   # Only now, because these tools bring libraries that the package may lack.
   check "install the test tools" install_only $TOOLS
+  check "man page" man_page
   check "desktop file" desktop-file-validate "/usr/share/applications/$NAME.desktop"
 
   if [ "$with_window" = yes ]; then
@@ -180,11 +206,15 @@ inside_system() {
     check "the window stays open" stays_open
     check "the window belongs to the desktop file" window_class
     check "data is readable by the user only" private_data
+    check "forget does nothing while the app is open" forget_waits
     check "install over the running app" install_again "$package"
     check "the running app goes on" stays_open
     stop_app
     start_app "the app starts after the update"
     stop_app
+    cp -a "$DATA" /tmp/data
+    check "forget removes what the app made and nothing else" forget
+    cp -a /tmp/data/. "$DATA/"
   else
     check "install over it" install_again "$package"
   fi

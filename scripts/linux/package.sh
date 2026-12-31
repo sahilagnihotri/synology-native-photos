@@ -79,6 +79,8 @@ for size in 16 24 32 48 64 128 256 512; do
     -define png:exclude-chunks=date,time "PNG32:$icons/$NAME.png"
 done
 
+mkdir -p "$ROOT/usr/share/man/man1"
+fill "$FILES/$NAME.1.in" | gzip -9n > "$ROOT/usr/share/man/man1/$NAME.1.gz"
 fill "$FILES/copyright" > "$DOC/copyright"
 # The texts are in the folder of the app, because it can show them.
 ln -s "../../../lib/$NAME/licenses/ThirdPartyNotices.txt" "$DOC/THIRD-PARTY-NOTICES"
