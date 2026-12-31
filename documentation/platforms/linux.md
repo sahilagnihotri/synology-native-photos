@@ -82,6 +82,8 @@ Both packages hold the same files. What differs is in `platforms/linux/package`:
 `control.in`, `depends` and `recommends` for Debian and Ubuntu,
 `mysynologyphotos.spec.in`, `rpm-requires` and `rpm-recommends` for Fedora.
 The man page is `mysynologyphotos.1.in`. Change it when the command line changes.
+The icons are drawn from `mysynologyphotos.svg`, which has the same numbers as
+the drawing in `scripts/windows/build-icon.ps1`.
 
 ## Test
 

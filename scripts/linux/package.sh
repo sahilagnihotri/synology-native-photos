@@ -22,7 +22,7 @@ case "${1:-}" in
   --no-build) [ -x "$APP/MySynologyPhotos" ] || { err "No app in $APP. Run without --no-build."; exit 1; } ;;
   *) err "usage: package.sh [--no-build]"; exit 2 ;;
 esac
-for tool in dpkg-deb dpkg-shlibdeps rpmbuild strip convert python3 desktop-file-validate; do
+for tool in dpkg-deb dpkg-shlibdeps rpmbuild strip rsvg-convert python3 desktop-file-validate; do
   have "$tool" || { err "$tool is missing. Use scripts/linux/docker.sh scripts/linux/package.sh"; exit 1; }
 done
 
@@ -75,8 +75,7 @@ fill "$FILES/metainfo.xml.in" > "$ROOT/usr/share/metainfo/io.github.sahilagnihot
 for size in 16 24 32 48 64 128 256 512; do
   icons="$ROOT/usr/share/icons/hicolor/${size}x$size/apps"
   mkdir -p "$icons"
-  convert "$APP/Assets/AppIcon.png" -filter Lanczos -resize "${size}x$size" -strip \
-    -define png:exclude-chunks=date,time "PNG32:$icons/$NAME.png"
+  rsvg-convert -w "$size" -h "$size" "$FILES/$NAME.svg" -o "$icons/$NAME.png"
 done
 
 mkdir -p "$ROOT/usr/share/man/man1"

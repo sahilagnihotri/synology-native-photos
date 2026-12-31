@@ -164,6 +164,14 @@ stop_app() {
   pkill -9 -u tester -f "MySynologyPhotos|$NAME" || true
 }
 DATA=/home/tester/.local/share/MySynologyPhotos
+# Every size is there and really has that size: the bytes 16 to 23 of a PNG.
+icons() {
+  local size file
+  for size in 16 24 32 48 64 128 256 512; do
+    file="/usr/share/icons/hicolor/${size}x$size/apps/$NAME.png"
+    [ "$(od -An -tx1 -j16 -N8 "$file" | tr -d ' \n')" = "$(printf '%08x%08x' "$size" "$size")" ] || { echo "Wrong: $file"; return 1; }
+  done
+}
 private_data() {
   [ -d "$DATA" ] && [ -n "$(find "$DATA" -type f)" ] || { echo "Nothing in $DATA."; return 1; }
   nothing find "$DATA" \( -type d ! -perm 700 -o -type f ! -perm 600 \) -printf '%m %p\n'
@@ -191,6 +199,7 @@ inside_system() {
   [ "$SUFFIX" = rpm ] || check "HEIC photos can be decoded" heic_decoder
   check "videos can be decoded" video_decoder
   check "license texts" license_texts
+  check "icons" icons
   files="$(files_of | while read -r f; do [ -d "$f" ] && [ ! -L "$f" ] || echo "$f"; done)"
 
   # Only now, because these tools bring libraries that the package may lack.

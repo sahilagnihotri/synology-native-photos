@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The drawing of scripts/windows/build-icon.ps1 with the same numbers, so that
+     package.sh can make every size sharp. Change both together. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="256">
+    <stop offset="0" stop-color="rgb(34,116,214)"/>
+    <stop offset="1" stop-color="rgb(122,205,240)"/>
+  </linearGradient>
+  <clipPath id="card"><rect x="8" y="8" width="240" height="240" rx="50"/></clipPath>
+  <g clip-path="url(#card)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#sky)"/>
+    <circle cx="186" cy="70" r="26" fill="rgb(255,209,84)"/>
+    <path d="M96 256 184 122 280 256z" fill="rgb(32,84,128)"/>
+    <path d="M-20 256 96 84 214 256z" fill="#fff"/>
+  </g>
+</svg>

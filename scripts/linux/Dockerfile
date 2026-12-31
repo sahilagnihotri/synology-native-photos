@@ -4,7 +4,7 @@
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git pkg-config rsync python3 libicu70 dpkg-dev lintian rpm desktop-file-utils \
+      build-essential ca-certificates curl git pkg-config rsync python3 libicu70 dpkg-dev lintian rpm librsvg2-bin desktop-file-utils \
       xvfb openbox xdotool x11-utils imagemagick dbus dbus-x11 gnome-keyring libsecret-1-0 libsecret-tools \
       libvlc5 vlc-plugin-base libheif1 libheif-examples fontconfig fonts-dejavu-core libx11-6 libice6 libsm6 xdg-utils \
       libxext6 libxi6 libxrandr2 libxcursor1 libgl1 \
