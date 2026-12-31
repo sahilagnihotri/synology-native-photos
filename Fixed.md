@@ -2,6 +2,34 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: second full review
+
+Four independent reviews: core and Mac, Windows app, security and privacy, and a
+compile of the Swift code. None found a way to lose an original. Fixed:
+
+- Both apps (`68865f7`, `cb0caa0`): a NAS too old for favorites or subjects is
+  named as the reason. The Mac showed an endless spinner for every failed
+  collection, search or server filter. A photo changed in place gets its new
+  thumbnail on the Mac. Two Mac tests were wrong and are corrected.
+- Windows (`8cef025`):
+  - an edited copy of a picture without a date got a time shifted by the time
+    zone, up to the next day
+  - the count could stay too high after a delete in a list without a total
+  - "Try again" on the sign in page when the NAS was away at the start
+  - signing in under another address or name removes the session of the one before
+  - a late refusal of an old session no longer signs the next account out
+  - the crop works with the keyboard, and Tab works in the editor
+  - Recently Deleted builds views only for what is on screen
+  - copies for other programs count as cache and go with "Clear cache"
+  - names like `NUL.jpg` get a `_`; smart and shared are read aloud; Undo says
+    that albums and favorite marks do not come back
+  - Settings and the document say that device trust stays after signing out
+- Security: DSM lists the Windows PC under its own name (`68865f7`), the binding
+  generator is pinned to a commit, and private names are out of the files
+  (`58b88ad`).
+- Tests: 1 core, 1 Mac and 9 Windows ways to undo these fixes, each caught. Without a
+  test: the thumbnail refresh on the Mac, the look of "Try again", the crop keys.
+
 ## Session 2026-12-31: everything that needed the real NAS
 
 Measured on DSM Photos 1.9.1 with test files that were removed again. The 183

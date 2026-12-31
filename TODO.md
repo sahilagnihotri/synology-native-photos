@@ -18,13 +18,18 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   and the copyright line in `project.yml` and the Xcode project.
   Swift changed on Windows without a compiler (`bb64f77`, `928e238`, `818ea65`):
   look at the info panel's date, both date filters, Favorites, Subjects (back
-  in the sidebar), the album badges and the note in Recently Deleted.
+  in the sidebar), the album badges and the note in Recently Deleted. `cb0caa0`
+  adds the reason when a collection, search or filter cannot load, and new
+  thumbnails for photos changed in place (`refreshVisibleCells`, no test).
+  The Swift files without a user interface were compiled and tested with Swift
+  6.4 for Linux and the real core: 228 of 228 tests pass. The SwiftUI and AppKit
+  files were only parsed.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-8: try with a real mouse and keyboard what UI Automation cannot do:
   drag photos to Explorer and to another program, Ctrl+Z, Ctrl+B, Ctrl with
   plus and minus, Ctrl with arrows and Space, Space on a video, Shift+F10 and
-  the right click menus, the menu key on a photo, and moving an enlarged photo with the mouse. Files
+  the right click menus, the menu key on a photo, and moving an enlarged photo with the mouse, the crop with Tab and the arrow keys, "Try again" on the sign in page after a start without the NAS, and a recycle bin with thousands of items. Files
   dragged out are read only on purpose: see if that is a nuisance in practice. The code
   is written and reviewed, but nobody has used it by hand. The build PC was in
   use at the time.
@@ -32,6 +37,9 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 - [ ] WIN-12 (low, remainder): closing the viewer while the next page loads has
   no test; the fix was checked by reading only.
+- [ ] WIN-15 (low): when the user signs in under another address or name after a
+  start without the NAS, the old session is removed from the PC but not ended on
+  the NAS. It runs out by itself; ending it needs a second connection.
 - [ ] WIN-13 (low): rustls marks `ring`, the cryptography behind the TLS
   connections, as deprecated because it has no post-quantum key exchange. Moving
   to aws-lc-rs needs a C toolchain (and NASM on Windows) on the build machines.
@@ -272,7 +280,7 @@ Bigger bets:
 
 - [ ] HIGH: change the DSM password. It was exposed in chat and committed in plain text to this PUBLIC repo in `db2a439` (removed from the file 2026-10-16, still in git history). Rotating it is the only fix.
 - [ ] Switch the app from the main DSM account to a dedicated least-privilege `photosclient` user (Photos-only). Main account used during dev only. Steps in `documentation/phase0-probe-results.md`.
-- [ ] Tailscale host and IP appear in tracked files (`CLAUDE.md`, docs, tests). The repo is PUBLIC; low risk, consider placeholders.
+- [ ] Tailscale host and IP appear in tracked files (`CLAUDE.md`, docs, tests). The repo is PUBLIC; low risk, consider placeholders. The public `synology.me` name of the NAS, the employer and the data of one real photo were removed from the files in `68865f7`, `cb0caa0` and `58b88ad`, but stay in the git history.
 
 ## Empirical NAS probes
 
