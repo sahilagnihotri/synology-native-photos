@@ -16,6 +16,8 @@ use synology_api::browse::CollectionFilter;
 use synology_api::namespace::browse_item_api;
 use synology_api::Transport;
 
+mod temp_sweep;
+
 uniffi::setup_scaffolding!("photoscore");
 
 /// The dedicated folder inside the Personal Photos library that edited copies
@@ -187,6 +189,8 @@ impl PhotosCore {
     pub fn new(db_dir: String, cache_dir: String) -> Result<Arc<Self>, CoreError> {
         let db_path = std::path::Path::new(&db_dir).join("photos.sqlite");
         let store = Store::open_at(&db_path)?;
+        // Originals that old builds left in the system temp folder.
+        temp_sweep::start(std::path::Path::new(&db_dir));
         Ok(Arc::new(PhotosCore {
             store: Mutex::new(Some(store)),
             cache_dir,
