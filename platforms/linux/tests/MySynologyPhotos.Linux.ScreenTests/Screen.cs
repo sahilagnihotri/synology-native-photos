@@ -125,8 +125,11 @@ internal sealed class Screen
 
     public void Click(Control c, RawInputModifiers keys = 0, MouseButton button = MouseButton.Left)
     {
+        var place = (c as PhotoCell)?.Index;
         c.BringIntoView();
         Frame();
+        // The grid uses its cells again for other places when the list was loaded again meanwhile, for example after a sync.
+        if (place is not null && Photos.FirstOrDefault(p => p.Index == place) is { } now) c = now;
         var at = Middle(c);
         var top = Window.InputHitTest(at) as Visual;
         Assert.True(top is not null && (c == top || c.IsVisualAncestorOf(top)), $"{AutomationProperties.GetAutomationId(c) ?? c.GetType().Name} is covered by {top}");
