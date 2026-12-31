@@ -147,7 +147,8 @@ public sealed class KeyringTests
             "$1" child keyring-available
             "$1" child keyring-use "$2" x 2
             """, "bash", Environment.ProcessPath!, _prefix]).Split('\n');
-        Assert.Equal("False", output[0]);
+        // It is there. Without it an approved certificate would be forgotten, and a changed one would look new.
+        Assert.Equal("True", output[0]);
         Assert.All(output[1..], l => Assert.Contains(": failed, ", l));
         Assert.Equal(4, output.Length);
         Assert.InRange(clock.Elapsed.TotalSeconds, 5, 40);

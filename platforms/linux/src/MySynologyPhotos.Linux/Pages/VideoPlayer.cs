@@ -40,6 +40,39 @@ internal sealed unsafe class VideoPlayer : UserControl
     private Playing? _playing;
     private bool _following;
 
+    /// <summary>
+    /// VLC goes by the content and not by the name. A playlist called .mov would
+    /// make it open addresses in the network, so only containers of video pass.
+    /// </summary>
+    internal static bool IsVideo(string path)
+    {
+        Span<byte> head = stackalloc byte[12];
+        try { using var file = File.OpenRead(path); if (file.ReadAtLeast(head, 12, throwOnEndOfStream: false) < 12) return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        var box = head[4..8];
+        return box.SequenceEqual("ftyp"u8) || box.SequenceEqual("moov"u8) || box.SequenceEqual("mdat"u8) || box.SequenceEqual("wide"u8)
+            || box.SequenceEqual("free"u8) || box.SequenceEqual("skip"u8) // MP4 and QuickTime
+            || head.StartsWith((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3]) // Matroska, WebM
+            || (head.StartsWith("RIFF"u8) && head[8..].SequenceEqual("AVI "u8))
+            || head.StartsWith((ReadOnlySpan<byte>)[0x30, 0x26, 0xB2, 0x75]) // Windows Media
+            || head.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0xBA]) || head.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0xB3]) // MPEG
+            || head.StartsWith("FLV\x1"u8) || head.StartsWith("OggS"u8)
+#if DEBUG
+            || head.StartsWith("YUV4MPEG2"u8) // the made up library
+#endif
+            || IsTransportStream(path);
+    }
+
+    /// <summary>MPEG-TS, also from AVCHD cameras: a mark in every packet.</summary>
+    private static bool IsTransportStream(string path)
+    {
+        var head = new byte[4 + 3 * 192];
+        using var file = File.OpenRead(path);
+        if (file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) < head.Length) return false;
+        bool Marks(int first, int step) => head[first] == 0x47 && head[first + step] == 0x47 && head[first + 2 * step] == 0x47;
+        return Marks(0, 188) || Marks(4, 192);
+    }
+
     /// <summary>VLC is missing or cannot play this file.</summary>
     public event Action? Failed;
 
@@ -73,6 +106,7 @@ internal sealed unsafe class VideoPlayer : UserControl
     public void Play(string path)
     {
         Stop();
+        if (!IsVideo(path)) { Failed?.Invoke(); return; }
         try { _playing = new Playing(this, path); }
         catch (Exception e) when (e is DllNotFoundException or VLCException or TypeInitializationException or TargetInvocationException) { Failed?.Invoke(); return; }
         _playing.Player.Volume = (int)_volume.Value;

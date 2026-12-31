@@ -38,8 +38,13 @@ public sealed unsafe class KeyringStore(string prefix = "MySynologyPhotos") : IS
                 return service != 0;
             });
         }
+        // There, but slow or stuck. Going on without it would forget an approved
+        // certificate, and a changed one would then look like a new one.
+        catch (NoAnswerException) { return true; }
         catch (Exception e) when (e is IOException or DllNotFoundException) { return false; }
     }
+
+    private sealed class NoAnswerException() : IOException("The keyring did not answer in time.");
 
     public byte[]? Read(string name) => Call(Limit, () =>
     {
@@ -111,7 +116,7 @@ public sealed unsafe class KeyringStore(string prefix = "MySynologyPhotos") : IS
     private static T Call<T>(TimeSpan limit, Func<T> call)
     {
         var work = Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        if (Task.WaitAny([work], limit) < 0) throw new IOException("The keyring did not answer in time.");
+        if (Task.WaitAny([work], limit) < 0) throw new NoAnswerException();
         return work.GetAwaiter().GetResult();
     }
 
