@@ -26,6 +26,12 @@ Completed work with commit hashes. Newest at top.
 - A changed photo without a version from the NAS was never updated in the index
   (`7439931`, shared core, so for the Mac app too).
 
+- Gates on `818efdc`: `ci.ps1 all` exit 0 (core 496 passed, 0 failed, 1 ignored;
+  app 128/0/0 in Debug and in Release; UI test 66 checks), then the installer
+  was built again and `test-installer.ps1` passed. SHA-256 of
+  `MySynologyPhotos-Setup-1.0.0.exe`:
+  `03E8F75F4F980FCD2257B05455E0D0F1C280BBB0907E37B85A65FAC633E56146`.
+
 ## Session 2026-12-31: Windows app 1.0.0 with a signed installer
 
 - Windows app (`519b217`, `048c4be`, `9ff0f6f`, `392d700`, `2ce7f00`): WinUI 3
