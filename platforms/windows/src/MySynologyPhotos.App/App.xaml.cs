@@ -48,7 +48,7 @@ public partial class App : Application
     private Services CreateServices()
     {
 #if DEBUG
-        if (_args.Contains("demo")) return Demo.DemoLibrary.Services();
+        if (_args.Contains("demo")) return Demo.DemoLibrary.Services(_args.Contains("away"), _args.Contains("full-bin"));
 #endif
         var paths = AppPaths.Standard();
         paths.Create();

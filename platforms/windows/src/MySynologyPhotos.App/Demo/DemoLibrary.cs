@@ -6,16 +6,29 @@ namespace MySynologyPhotos.Desktop.Demo;
 /// A made up library for development: start a Debug build with the argument
 /// "demo". No NAS, no network and no real settings are touched. Not compiled
 /// into Release builds. Any password signs in; the two-factor code is 123456.
+/// "demo away" starts with a remembered session while the NAS does not answer the
+/// first time; "demo full-bin" starts with 3,000 items in the recycle bin.
 /// </summary>
 internal static class DemoLibrary
 {
     public static string Folder { get; } = Path.Combine(Path.GetTempPath(), "MySynologyPhotos-demo");
 
-    public static Services Services()
+    public static Services Services(bool away, bool fullBin)
     {
         var paths = AppPaths.Under(Folder);
         paths.Create();
-        return new Services(new DemoCore(paths.Cache), new Memory(), paths);
+        var memory = new Memory();
+        if (away)
+        {
+            const string host = "https://demo-nas";
+            var secrets = new AccountSecrets(memory);
+            secrets.SaveCertificate(host, [1, 2, 3]);
+            secrets.SaveSession(host, new Session("demo", null, "demo", "device"));
+            var settings = AppSettings.Load(paths.Settings);
+            (settings.Host, settings.Username, settings.RememberMe, settings.SessionActive) = (host, "demo", true, true);
+            settings.Save();
+        }
+        return new Services(new DemoCore(paths.Cache, away, fullBin), memory, paths);
     }
 
     private sealed class Memory : ISecretStore
@@ -39,9 +52,11 @@ internal sealed class DemoCore : IPhotosCore
     private static readonly (string Name, double Lat, double Lon)[] Places =
         [("Oslo", 59.91, 10.75), ("Bergen", 60.39, 5.32), ("Lisbon", 38.72, -9.14), ("Kyoto", 35.01, 135.77), ("Mumbai", 19.08, 72.88), ("New York", 40.71, -74.0)];
 
-    public DemoCore(string cache)
+    private bool _away;
+
+    public DemoCore(string cache, bool away, bool fullBin)
     {
-        _cache = cache;
+        (_cache, _away) = (cache, away);
         var random = new Random(7);
         var time = new DateTimeOffset(2026, 12, 30, 18, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
         for (var i = 0; i < 20_000; i++)
@@ -55,6 +70,9 @@ internal sealed class DemoCore : IPhotosCore
                 place.Name is null ? null : place.Lat + random.NextDouble() * .3, place.Name is null ? null : place.Lon + random.NextDouble() * .3));
         }
         _shared.AddRange(_assets.Where(a => a.id % 40 == 0).Select(a => a with { id = a.id + 500_000, unitId = a.unitId + 500_000, filename = "SHARED_" + a.filename, space = Space.Shared }));
+        if (!fullBin) return;
+        _bin.AddRange(_assets.Take(3_000).Select(a => (a, Binned(a))));
+        _assets.RemoveRange(0, 3_000);
     }
 
     private static Asset[] Page(IEnumerable<Asset> all, uint offset, uint limit) => [.. all.Skip((int)offset).Take((int)limit)];
@@ -71,7 +89,12 @@ internal sealed class DemoCore : IPhotosCore
         _user = username;
         return new Session("demo", null, username, "device");
     }
-    public Task<SessionState> RestoreSession(Connection connection, Session session) => Task.FromResult(SessionState.Valid);
+    public Task<SessionState> RestoreSession(Connection connection, Session session)
+    {
+        if (_away) { _away = false; throw new CoreException.Network("The made up NAS is away."); }
+        _user = session.username;
+        return Task.FromResult(SessionState.Valid);
+    }
     public Task SignOut() => Task.CompletedTask;
     public Task EndSession(Connection connection, Session session) => Task.CompletedTask;
     public Task<ApiCapability[]> ProbeCapabilities() => Task.FromResult<ApiCapability[]>([]);
@@ -154,6 +177,8 @@ internal sealed class DemoCore : IPhotosCore
 
     // Changes, in memory only
     public Task<RecycleBinStatus> RecycleBinStatus() => Task.FromResult(Interop.RecycleBinStatus.Enabled);
+    private static RecycleItem Binned(Asset a) =>
+        new($"/home/#recycle/Photos/{a.id}/{a.filename}", a.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), a.fileSize!.Value, a.mediaKind);
     public Task DeleteAssets(Space space, long[] assetIds)
     {
         lock (_lock)
@@ -161,7 +186,7 @@ internal sealed class DemoCore : IPhotosCore
             {
                 if (space == Space.Shared) { _shared.Remove(asset); continue; } // its recycle bin is another one
                 _assets.Remove(asset);
-                _bin.Add((asset, new($"/home/#recycle/Photos/{asset.id}/{asset.filename}", asset.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), asset.fileSize!.Value, asset.mediaKind)));
+                _bin.Add((asset, Binned(asset)));
             }
         return Task.CompletedTask;
     }

@@ -222,6 +222,22 @@ try {
     Invoke-Control Editor.Save
     Assert-Text 'You were signed out while your edit was being saved*'
     Assert-Text 'Sign in to your NAS'
+
+    Write-Step 'A start without the NAS, Try again, and a full recycle bin'
+    Stop-Process -Id $app.Id; $app.WaitForExit()
+    $app = Start-Process $exe -ArgumentList 'demo', 'away', 'full-bin' -PassThru
+    [void](Wait-For 'the window' { $app.Refresh(); $app.MainWindowHandle -ne 0 } 30)
+    Assert-Text '*The made up NAS is away.*'
+    Invoke-Control RetryRestore; Assert-Text '17,000 items'
+    Invoke-Control Nav.Trash; Assert-Text '3,000 items in your Synology recycle bin'
+    $list = Find-Id Trash.Items
+    $scroll = Wait-For 'the bin to scroll' { $p = Get-Pattern $list ([System.Windows.Automation.ScrollPattern]::Pattern); if ($p -and $p.Current.VerticallyScrollable) { $p } }
+    $named = { @($list.FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like '*.*' }) }
+    [void](Wait-For 'the first items' { (& $named).Count -gt 0 })
+    $scroll.SetScrollPercent(-1, 100)
+    [void](Wait-For 'the last item' { (& $named) | Where-Object { $_.Current.Name -like '*IMG_7000*' } }); $script:checks++
+    if ((& $named).Count -gt 500) { throw 'The recycle bin builds a view for every item.' }; $script:checks++
+    (Get-Pattern @(& $named)[-1] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select(); Assert-Text '1 of 3,000 selected'
     $log = Join-Path $data 'last-error.txt'
     if (Test-Path $log) { throw "The app logged an error:`n$(Get-Content $log -Raw)" }
     Write-Step ("UI test passed: {0} checks in {1:0} s" -f $script:checks, $watch.Elapsed.TotalSeconds)
