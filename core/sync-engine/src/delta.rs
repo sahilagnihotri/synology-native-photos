@@ -15,9 +15,11 @@
 //! Algorithm:
 //! - NEW: a server id absent from the local version index is inserted.
 //! - CHANGED: a server id present locally whose `server_version` differs
-//!   from the server's is upserted (overwrites the local row).
-//! - UNCHANGED: a server id present locally with an identical
-//!   `server_version` is left alone (no write, no re-decode).
+//!   from the server's is upserted (overwrites the local row). When a side has
+//!   no version, the item differs from the local row in any field. VERIFIED
+//!   against the real NAS: it sends no version for any item, so the fields are
+//!   what decides there.
+//! - UNCHANGED: everything else is left alone (no write).
 //! - DELETED (mirror only): reconcile pages through the *entire* current
 //!   server listing for the space, building the full set of ids the server
 //!   reports right now. Once paging reaches the end, any local row whose id
@@ -27,9 +29,21 @@
 //!   has already changed.
 
 use crate::PageSource;
-use models::{CoreError, CrawlProgress, Space};
+use models::{Asset, CoreError, CrawlProgress, Space};
 use persistence::Store;
 use std::collections::{HashMap, HashSet};
+
+/// Whether `listed` must be written over `stored`. No field is compared with a
+/// clock, only with the same field of the local row.
+fn is_changed(stored: Option<&Asset>, listed: &Asset) -> bool {
+    match stored {
+        None => true,
+        Some(s) => match (s.server_version, listed.server_version) {
+            (Some(ours), Some(theirs)) => ours != theirs,
+            _ => s != listed,
+        },
+    }
+}
 
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -86,23 +100,19 @@ impl<'a> DeltaReconciler<'a> {
 
     /// Reconciles local state against the server for `space`.
     ///
-    /// The only inputs to the NEW/CHANGED/UNCHANGED decision are `server_id`
-    /// and `server_version`; no timestamp field is ever read for this
-    /// purpose, so a clock-skewed or backdated `taken_at` cannot hide an item
-    /// from the reconcile pass. Deletion is detected by diffing the full set
+    /// NEW/CHANGED/UNCHANGED is decided by `is_changed`; nothing is ever
+    /// compared with a clock, so a clock-skewed or backdated `taken_at` cannot
+    /// hide an item from the reconcile pass. Deletion is detected by diffing the full set
     /// of server ids seen while paging against the full set of local ids;
     /// this module only ever removes local rows and never sends a write or
     /// delete request to the NAS.
     pub async fn reconcile(&self, space: Space) -> Result<CrawlProgress, CoreError> {
         let local = self.store.fetch_assets(space, 0, u32::MAX)?;
-        let mut local_versions: HashMap<i64, Option<i64>> = HashMap::with_capacity(local.len());
-        for a in &local {
-            local_versions.insert(a.id, a.server_version);
-        }
+        let mut known: HashMap<i64, Asset> = local.into_iter().map(|a| (a.id, a)).collect();
 
         let limit = self.page_limit.max(1);
         let mut offset: u32 = 0;
-        let mut seen_ids: HashSet<i64> = HashSet::with_capacity(local.len());
+        let mut seen_ids: HashSet<i64> = HashSet::with_capacity(known.len());
 
         let mut guard = crate::PageGuard::default();
         loop {
@@ -118,25 +128,16 @@ impl<'a> DeltaReconciler<'a> {
             }
             seen_ids.extend(page.skipped_ids.iter().copied());
 
-            // Keyed strictly on (server_id, server_version): a row with no
-            // local entry is NEW, a row whose stored version differs is
-            // CHANGED, and anything else is UNCHANGED and skipped. Nothing
-            // here consults taken_at/added_at.
             let to_write: Vec<_> = page
                 .assets
                 .iter()
-                .filter(|a| match local_versions.get(&a.id) {
-                    None => true,
-                    Some(stored) => *stored != a.server_version,
-                })
+                .filter(|a| is_changed(known.get(&a.id), a))
                 .cloned()
                 .collect();
 
             if !to_write.is_empty() {
                 self.store.upsert_assets(&to_write)?;
-                for a in &to_write {
-                    local_versions.insert(a.id, a.server_version);
-                }
+                known.extend(to_write.into_iter().map(|a| (a.id, a)));
             }
 
             if let Some(v) = page.assets.iter().filter_map(|a| a.server_version).max() {
@@ -160,11 +161,8 @@ impl<'a> DeltaReconciler<'a> {
         // `sweep_is_plausible`. A refused sweep keeps every local row (the
         // upserts above still stand), leaves `reconcile_at` unset and
         // returns an error so the caller does not report a clean sync.
-        let local_count = local_versions.len();
-        let stale = local_versions
-            .keys()
-            .filter(|id| !seen_ids.contains(id))
-            .count();
+        let local_count = known.len();
+        let stale = known.keys().filter(|id| !seen_ids.contains(id)).count();
         let mut keep_ids: Vec<i64> = seen_ids.into_iter().collect();
         keep_ids.sort_unstable();
         if stale > 0 && !self.sweep_is_plausible(space, &keep_ids, stale, local_count)? {
@@ -229,7 +227,7 @@ impl<'a> DeltaReconciler<'a> {
 mod tests {
     use super::*;
     use crate::{AssetPage, PageSource};
-    use models::{Asset, CoreError, MediaKind, Space};
+    use models::MediaKind;
     use persistence::Store;
 
     fn asset_v(id: i64, ver: i64, taken: Option<i64>) -> Asset {
@@ -363,6 +361,58 @@ mod tests {
         rec.reconcile(Space::Personal).await.unwrap();
         let local = store.fetch_assets(Space::Personal, 0, 10).unwrap();
         assert_eq!(local[0].cache_key, "ck1-v1");
+    }
+
+    /// The real NAS sends no version for any item. A photo it re-dates after
+    /// indexing (an edited copy first lists with its upload time) must still
+    /// reach the mirror.
+    #[tokio::test]
+    async fn a_changed_item_without_a_version_updates_the_row() {
+        let unversioned = |taken| Asset {
+            server_version: None,
+            ..asset_v(1, 1, Some(taken))
+        };
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_assets(&[unversioned(900)]).unwrap();
+        let src = ScriptedSource {
+            pages: vec![AssetPage {
+                assets: vec![unversioned(100)],
+                total: 1,
+            }],
+        };
+        let rec = DeltaReconciler::new(&store, &src, 100);
+        rec.reconcile(Space::Personal).await.unwrap();
+        let local = store.fetch_assets(Space::Personal, 0, 10).unwrap();
+        assert_eq!(local[0].taken_at, Some(100));
+    }
+
+    /// Without a version the item itself is compared, so what comes back from
+    /// the store must equal what the server sent, or every sync would rewrite
+    /// the whole library.
+    #[tokio::test]
+    async fn an_unchanged_item_without_a_version_is_not_rewritten() {
+        let store = Store::open_in_memory().unwrap();
+        let item = Asset {
+            server_version: None,
+            rating: 3,
+            description: "d".into(),
+            camera: "c".into(),
+            aperture: "f/1.8".into(),
+            exposure_time: "1/60".into(),
+            focal_length: "26".into(),
+            iso: "50".into(),
+            lens: "l".into(),
+            duration: "1200".into(),
+            framerate: "29.97".into(),
+            video_codec: "h264".into(),
+            container_type: "mov".into(),
+            latitude: Some(59.913_868_123_4),
+            longitude: Some(10.752_245_4),
+            ..asset_v(1, 1, Some(100))
+        };
+        store.upsert_assets(std::slice::from_ref(&item)).unwrap();
+        let stored = store.fetch_assets(Space::Personal, 0, 10).unwrap();
+        assert!(!is_changed(Some(&stored[0]), &item));
     }
 
     /// An id the reconciler's own full-listing pass never sees is gone

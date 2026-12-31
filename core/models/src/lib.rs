@@ -145,7 +145,7 @@ impl std::fmt::Debug for Session {
     }
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
 pub struct Asset {
     pub id: i64,
     /// The Synology unit id used for thumbnail/download requests. Distinct
