@@ -8,18 +8,18 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid Margin="16,10,16,8" ColumnSpacing="8">
+        <Grid Margin="16,10,16,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="BackButton" x:FieldModifier="private" Click="OnBack" VerticalAlignment="Center" AutomationProperties.Name="Back" AutomationProperties.AutomationId="Back">
+            <Button x:Name="BackButton" x:FieldModifier="private" Margin="0,0,8,0" Click="OnBack" VerticalAlignment="Center" AutomationProperties.Name="Back" AutomationProperties.AutomationId="Back">
                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
             </Button>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock x:Name="TitleText" x:FieldModifier="private" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="Title" />
                 <TextBlock x:Name="Status" x:FieldModifier="private" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="Status" />
             </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Grid.Column="2" Margin="8,0,0,0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <StackPanel x:Name="SelectionTools" x:FieldModifier="private" Orientation="Horizontal" Spacing="8">
                     <Button Content="Save a copy" Click="OnSaveCopy" AutomationProperties.AutomationId="SaveCopy" />
                     <Button Content="Delete" Click="OnDelete" AutomationProperties.AutomationId="Delete" />
@@ -35,31 +35,39 @@
                                 <ComboBox x:Name="RatingBox" x:FieldModifier="private" Header="Rating" HorizontalAlignment="Stretch" SelectionChanged="OnFilterChanged">
                                     <x:String>Any</x:String><x:String>1 star or more</x:String><x:String>2 stars or more</x:String><x:String>3 stars or more</x:String><x:String>4 stars or more</x:String><x:String>5 stars</x:String>
                                 </ComboBox>
-                                <ComboBox x:Name="PersonBox" x:FieldModifier="private" Header="Person" PlaceholderText="Anyone" HorizontalAlignment="Stretch" DisplayMemberPath="Title" SelectionChanged="OnFilterChanged" />
-                                <ComboBox x:Name="PlaceBox" x:FieldModifier="private" Header="Place" PlaceholderText="Anywhere" HorizontalAlignment="Stretch" DisplayMemberPath="Title" SelectionChanged="OnFilterChanged" />
+                                <ComboBox x:Name="PersonBox" x:FieldModifier="private" Header="Person" PlaceholderText="Anyone" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
+                                <ComboBox x:Name="PlaceBox" x:FieldModifier="private" Header="Place" PlaceholderText="Anywhere" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
                                 <TextBlock x:Name="FilterHint" x:FieldModifier="private" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Text="Your NAS cannot combine a person or a place with type or rating." />
-                                <CalendarDatePicker x:Name="FromDate" x:FieldModifier="private" Header="From" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" />
+                                <CalendarDatePicker x:Name="FromDate" x:FieldModifier="private" Header="From" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" AutomationProperties.AutomationId="Filter.From" />
                                 <CalendarDatePicker x:Name="ToDate" x:FieldModifier="private" Header="To" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" />
+                                <StackPanel x:Name="FacetPanel" x:FieldModifier="private" Spacing="4">
+                                    <TextBlock Text="Cameras and places in your library" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="FacetText" x:FieldModifier="private" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}" AutomationProperties.AutomationId="Filter.Facets" />
+                                    <TextBlock Text="For your information only: your NAS cannot limit a search to a camera or a place. You can type the name of one as the search." TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
                                 <Button Content="Clear filters" Click="OnClearFilters" HorizontalAlignment="Right" AutomationProperties.AutomationId="Filter.Clear" />
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>
                 </Button>
-                <Slider x:Name="Zoom" x:FieldModifier="private" Width="120" Minimum="80" Maximum="400" StepFrequency="10" IsThumbToolTipEnabled="False" ValueChanged="OnZoom" VerticalAlignment="Center" AutomationProperties.Name="Thumbnail size" />
+                <Slider x:Name="Zoom" x:FieldModifier="private" Width="120" Minimum="60" Maximum="400" StepFrequency="10" IsThumbToolTipEnabled="False" ValueChanged="OnZoom" VerticalAlignment="Center" AutomationProperties.Name="Thumbnail size" />
                 <Button x:Name="SyncButton" x:FieldModifier="private" Click="OnSync" ToolTipService.ToolTip="Check your NAS for changes" AutomationProperties.Name="Sync" AutomationProperties.AutomationId="Sync">
                     <FontIcon Glyph="&#xE895;" FontSize="14" />
                 </Button>
             </StackPanel>
         </Grid>
         <StackPanel Grid.Row="1">
-            <InfoBar x:Name="Problem" x:FieldModifier="private" Severity="Error" IsClosable="False" Margin="16,0,16,8" />
+            <InfoBar x:Name="Problem" x:FieldModifier="private" Severity="Error" IsClosable="False" Margin="16,0,16,8">
+                <InfoBar.ActionButton><Button Content="Try again" Click="OnRetry" AutomationProperties.AutomationId="Retry" /></InfoBar.ActionButton>
+            </InfoBar>
             <ProgressBar x:Name="Import" x:FieldModifier="private" Maximum="1" Margin="16,0,16,8" AutomationProperties.Name="Import progress" />
         </StackPanel>
         <local:PhotoGrid x:Name="Photos" x:FieldModifier="private" Grid.Row="2" />
         <StackPanel x:Name="Empty" x:FieldModifier="private" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" IsHitTestVisible="False">
             <FontIcon Glyph="&#xE91B;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             <TextBlock x:Name="EmptyText" x:FieldModifier="private" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="EmptyHint" x:FieldModifier="private" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
         </StackPanel>
     </Grid>
 </UserControl>

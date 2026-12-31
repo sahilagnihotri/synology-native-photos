@@ -24,7 +24,9 @@ public sealed class DeleteRequest
 public sealed class DeleteModel(PhotosClient client)
 {
     private IReadOnlyList<Asset> _lastDeleted = [];
-    public bool CanUndo => _lastDeleted.Count > 0;
+    private bool _undoing;
+    /// <summary>True from a delete until its undo or the next delete.</summary>
+    public bool CanUndo => _lastDeleted.Count > 0 && !_undoing;
 
     public async Task<DeleteCheck?> CheckAsync(Space space, IReadOnlyList<Asset> assets)
     {
@@ -78,19 +80,21 @@ public sealed class DeleteModel(PhotosClient client)
     public async Task<string?> UndoAsync()
     {
         var wanted = _lastDeleted;
-        if (wanted.Count == 0) return null;
+        if (wanted.Count == 0 || _undoing) return null;
+        _undoing = true;
         try
         {
             var bin = await RecycleBin.ListAsync(client);
             var paths = Match(wanted, bin);
             if (paths.Count > 0) await client.Remote(c => c.RestoreRecentlyDeleted([.. paths]));
-            _lastDeleted = [];
+            if (ReferenceEquals(_lastDeleted, wanted)) _lastDeleted = []; // not a delete made meanwhile
             var missing = wanted.Count - paths.Count;
             return missing == 0 ? null
                 : $"{(missing == 1 ? "1 item" : $"{missing:N0} items")} could not be matched with certainty. "
                   + "Open Recently Deleted to restore by hand.";
         }
         catch (Exception e) { return e.UserMessage("Could not undo the last delete."); }
+        finally { _undoing = false; }
     }
 
     /// <summary>

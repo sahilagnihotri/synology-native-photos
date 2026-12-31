@@ -11,7 +11,10 @@ public sealed class Services
     public AppPaths Paths { get; }
     public PhotosClient Client { get; }
     public SignInModel SignIn { get; }
+    /// <summary>The user's own photos.</summary>
     public SyncModel Sync { get; }
+    public SyncModel SharedSync { get; }
+    public SyncModel SyncOf(Space space) => space == Space.Shared ? SharedSync : Sync;
     public DeleteModel Delete { get; }
     public RecentlyDeletedModel Trash { get; }
     public ThumbnailService Thumbnails { get; }
@@ -23,10 +26,12 @@ public sealed class Services
         Settings = AppSettings.Load(paths.Settings);
         Client = new PhotosClient(core);
         SignIn = new SignInModel(Client, new AccountSecrets(secrets), Settings);
-        Sync = new SyncModel(Client);
+        var turn = new SemaphoreSlim(1);
+        Sync = new SyncModel(Client, Space.Personal, turn);
+        SharedSync = new SyncModel(Client, Space.Shared, turn);
         Delete = new DeleteModel(Client);
         Trash = new RecentlyDeletedModel(Client);
-        Thumbnails = new ThumbnailService(Client);
+        Thumbnails = new ThumbnailService(Client, () => Settings.ThumbnailMemoryMegabytes * 1024L * 1024);
         Originals = new OriginalsStore(Client, paths.Cache, () => Settings.OriginalsLimitMegabytes * 1024L * 1024);
         Originals.RemoveOpened();
     }

@@ -13,6 +13,7 @@ public sealed class AppSettings
     public double ThumbnailSize { get; set; } = 160;
     public string Theme { get; set; } = "Default";
     public int OriginalsLimitMegabytes { get; set; } = 2048;
+    public int ThumbnailMemoryMegabytes { get; set; } = 256;
 
     private string? _path;
 

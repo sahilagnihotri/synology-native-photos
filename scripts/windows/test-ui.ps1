@@ -90,7 +90,8 @@ try {
     (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog CloseButton
     Assert-Text '1 of 1 selected'
-    Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton; Assert-Text 'Nothing here'
+    Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton; Assert-Text 'No recently deleted photos'
+    Invoke-Control Trash.Refresh; Assert-Text 'Nothing here'
     Invoke-Control Nav.Library; Assert-Text '19,999 items'
 
     Write-Step 'Viewer and editor'
@@ -101,6 +102,10 @@ try {
     Assert-Off Nav.Library
     if (@(Find-Photos)[0].Current.IsEnabled) { throw 'The grid behind the viewer still takes input.' }
     Invoke-Control Viewer.Info; Assert-Text 'Demo Camera'
+    $zoom = Get-Pattern (Find-Id Viewer.Zoom) ([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $zoom.SetValue(4)
+    $scroll = Wait-For 'the enlarged photo' { $all = @((Find-Id Viewer).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, 'ScrollViewer'))) | ForEach-Object { Get-Pattern $_ ([System.Windows.Automation.ScrollPattern]::Pattern) } | Where-Object { $_ -and $_.Current.HorizontallyScrollable -and $_.Current.HorizontalViewSize -lt 30 }; if ($all) { @($all)[0] } }
+    if ([Math]::Abs($scroll.Current.HorizontalScrollPercent - 50) -gt 2) { throw "The zoom left the middle: $($scroll.Current.HorizontalScrollPercent)" }; $script:checks++
     Invoke-Control Viewer.Delete; Assert-Text "Delete ""$second""?*"
     Close-Dialog CloseButton
     Assert-Text $second
@@ -122,11 +127,24 @@ try {
     Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
     Assert-Text '20,000 items'
 
+    Write-Step 'Shared space'
+    Invoke-Control Nav.Shared; Assert-Text '500 items'
+    if (@(Find-Photos)[0].Current.Name -notlike '*SHARED_*') { throw 'The Shared page shows other photos.' }; $script:checks++
+    Select-Photo 0; Invoke-Control Delete
+    Assert-Text '*this delete is permanent and cannot be undone*'; Close-Dialog CloseButton
+    Invoke-Control Nav.Map; Assert-Text 'Map of Shared'
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'
+
     Write-Step 'Search, collections, map'
+    Invoke-Control Nav.Albums; [void](Find-Id Tiles)
     $box = (Find-Id Search).FindFirst($below, [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, 'TextBox'))
-    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990')
-    Invoke-Control Search
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990') # results come without Enter
     [void](Wait-For 'the search result' { (Find-Text '3 items') -and @(Find-Photos).Count -eq 3 -and @(Find-Photos)[0].Current.Name -like '*IMG_9990*' }); $script:checks++
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('no such photo')
+    Assert-Text 'No photos found for "no such photo".'
+    Invoke-Control Filter; Assert-Text '*Cameras: Demo Camera*'
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('')
+    Assert-Text 'Album 1' # the page from before the search
     foreach ($page in @('Albums', 'Album 1'), @('People', 'Person 1'), @('Places', 'Oslo'), @('Tags', 'family')) {
         Invoke-Control "Nav.$($page[0])"
         $tile = Wait-For "tile $($page[1])" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$($page[1])*" } | Select-Object -First 1 }
@@ -140,6 +158,7 @@ try {
 
     Write-Step 'Settings and sign out'
     Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'
+    Assert-Text 'Now * file*'; Invoke-Control Cache.Clear; Assert-Text 'No originals are kept on this PC right now.'
     Invoke-Control SignOut; Assert-Text 'Sign in to your NAS'
     if ((Get-Pattern (Find-Id Username) ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value -ne 'demo') { throw 'The username is not kept after sign out.' }
     $log = Join-Path $data 'last-error.txt'

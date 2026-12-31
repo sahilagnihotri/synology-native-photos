@@ -13,6 +13,7 @@ internal sealed partial class TilesPage : UserControl
     private readonly GridView _tiles = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, Padding = new Thickness(12, 0, 12, 12) };
     private readonly ProgressRing _busy = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _message = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly Button _retry = new() { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly CancellationTokenSource _gone = new();
 
     public TilesPage(Services services, TileKind kind, Action<Tile> open)
@@ -23,11 +24,13 @@ internal sealed partial class TilesPage : UserControl
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(_tiles, 1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(_busy, 1);
-        Microsoft.UI.Xaml.Controls.Grid.SetRow(_message, 1);
+        var note = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 480, Children = { _message, _retry } };
+        Microsoft.UI.Xaml.Controls.Grid.SetRow(note, 1);
+        _retry.Click += (_, _) => _ = LoadAsync(kind);
         Content = new Microsoft.UI.Xaml.Controls.Grid
         {
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition() },
-            Children = { title, _tiles, _busy, _message },
+            Children = { title, _tiles, _busy, note },
         };
         _tiles.ItemClick += (_, e) =>
         {
@@ -40,17 +43,30 @@ internal sealed partial class TilesPage : UserControl
 
     private async Task LoadAsync(TileKind kind)
     {
+        _busy.IsActive = true;
+        _retry.Visibility = Visibility.Collapsed;
+        _message.Text = "";
         try
         {
             var tiles = await Tile.LoadAsync(_services.Client, kind);
             if (_gone.IsCancellationRequested) return;
             foreach (var tile in tiles) _tiles.Items.Add(View(tile, kind));
-            _message.Text = tiles.Count == 0 ? $"No {kind.ToString().ToLowerInvariant()}"
-                : "";
+            _message.Text = tiles.Count > 0 ? "" : kind switch
+            {
+                TileKind.People => "No people. Your NAS has not found any faces in your photos yet.",
+                TileKind.Places => "No places. Your NAS has not found any locations in your photos yet.",
+                TileKind.Subjects => "No subjects. Your NAS has not found any in your photos yet.",
+                TileKind.Tags => "No tags. Tags that you make in Synology Photos appear here.",
+                _ => "No albums. Albums that you make in Synology Photos appear here.",
+            };
             if (kind == TileKind.Subjects && tiles.Count > 0)
                 ToolTipService.SetToolTip(_tiles, "Your NAS lists subjects but offers no way to show their photos.");
         }
-        catch (Exception e) { _message.Text = e.UserMessage($"Could not load {kind.ToString().ToLowerInvariant()}."); }
+        catch (Exception e)
+        {
+            _message.Text = e.UserMessage($"Could not load {kind.ToString().ToLowerInvariant()}.");
+            _retry.Visibility = Visibility.Visible;
+        }
         finally { _busy.IsActive = false; }
     }
 

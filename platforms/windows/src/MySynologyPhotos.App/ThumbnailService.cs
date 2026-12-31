@@ -6,9 +6,9 @@ namespace MySynologyPhotos.Desktop;
 /// Pictures for the grids. The core keeps the files on disk; this keeps the
 /// most recent ones decoded and limits how many load at once. UI thread only.
 /// </summary>
-public sealed class ThumbnailService(PhotosClient client)
+public sealed class ThumbnailService(PhotosClient client, Func<long> limitBytes)
 {
-    private const int Kept = 800;
+    private long _bytes;
     private readonly SemaphoreSlim _slots = new(8);
     private readonly Dictionary<string, LinkedListNode<(string Key, BitmapImage Image)>> _cache = [];
     private readonly LinkedList<(string Key, BitmapImage Image)> _order = [];
@@ -33,7 +33,7 @@ public sealed class ThumbnailService(PhotosClient client)
         LoadAsync($"recycled:{item.deletedAt}/{item.fileSize}/{item.recyclePath}", () => client.Remote(c => c.RecycleThumbnail(item.recyclePath, "medium")), cancel);
 
     /// <summary>The account signed out. Pictures still on their way are not kept.</summary>
-    public void Clear() { _account++; _cache.Clear(); _order.Clear(); }
+    public void Clear() { _account++; _cache.Clear(); _order.Clear(); _bytes = 0; }
     private int _account;
 
     private async Task<BitmapImage?> LoadAsync(string key, Func<Task<byte[]>> fetch, CancellationToken cancel)
@@ -76,10 +76,18 @@ public sealed class ThumbnailService(PhotosClient client)
     {
         if (_cache.ContainsKey(key)) return;
         _cache[key] = _order.AddFirst((key, image));
-        if (_cache.Count <= Kept) return;
-        _cache.Remove(_order.Last!.Value.Key);
-        _order.RemoveLast();
+        _bytes += Size(image);
+        while (_bytes > limitBytes() && _order.Count > 1)
+        {
+            var (oldKey, oldImage) = _order.Last!.Value;
+            _bytes -= Size(oldImage);
+            _cache.Remove(oldKey);
+            _order.RemoveLast();
+        }
     }
+
+    /// <summary>Four bytes per pixel once decoded.</summary>
+    private static long Size(BitmapImage image) => 4L * image.PixelWidth * image.PixelHeight;
 
     private static string Key(Space space, long unitId, string cacheKey) => $"{space}/{unitId}/{cacheKey}";
 }

@@ -94,6 +94,8 @@ public sealed class GridLayout
     }
 
     public double HeaderTop(int section) => _top[section];
+    /// <summary>The day at a height, for the heading that stays in view.</summary>
+    public int SectionAt(double y) => Find(_top, y);
 
     /// <summary>The photo at a point, or -1 between photos.</summary>
     public int IndexAt(double x, double y)

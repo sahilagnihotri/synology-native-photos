@@ -1,12 +1,16 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using MySynologyPhotos.Auth;
 using MySynologyPhotos.Library;
 using Windows.Graphics;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace MySynologyPhotos.Desktop;
 
@@ -19,7 +23,13 @@ public sealed partial class MainWindow : Window
     private readonly PhotoActions _actions;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(12) };
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private bool _reloadWaiting;
+    /// <summary>The space the user looked at last. The map shows the same one.</summary>
+    private Space _space = Space.Personal;
+    /// <summary>Opens the view again that a search covers.</summary>
+    private Action _behindSearch = () => { };
+    private bool _searching;
 
     public MainWindow(Services services)
     {
@@ -45,8 +55,13 @@ public sealed partial class MainWindow : Window
 
         services.SignIn.PropertyChanged += OnSignInChanged;
         services.Client.SessionLost += () => DispatcherQueue.TryEnqueue(services.SignIn.SessionLost);
-        services.Sync.Completed += () => { if (IsIdle) Reload(); else _reloadWaiting = true; };
-        services.Trash.Restored += () => _ = services.Sync.SyncAsync(Space.Personal);
+        foreach (var sync in new[] { services.Sync, services.SharedSync })
+            sync.Completed += () =>
+            {
+                if (_source.Query.Home != sync.Space && !_source.IsWaiting) return;
+                if (IsIdle) Reload(); else _reloadWaiting = true;
+            };
+        services.Trash.Restored += () => _ = services.Sync.SyncAsync();
         _actions.LibraryChanged += deleted =>
         {
             if (_source.Query is PhotoQuery.Fixed list && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
@@ -54,6 +69,8 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += OnClosing;
         _timer.Tick += (_, _) => AutoSync(SyncModel.AutomaticInterval);
+        _searchTimer.Tick += (_, _) => { if (Overlay.Visibility == Visibility.Collapsed && !_actions.IsBusy) Search(SearchBox.Text); };
+        Root.KeyDown += OnShortcut;
         _toastTimer.Tick += (_, _) => { Toast.IsOpen = false; _toastTimer.Stop(); };
         Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) AutoSync(SyncModel.MinimumInterval); };
         ShowStage();
@@ -134,11 +151,15 @@ public sealed partial class MainWindow : Window
             Nav.SelectedItem = Nav.MenuItems[0];
             Navigate("Library");
             _timer.Start();
-            _ = _services.Sync.SyncAsync(Space.Personal);
+            _ = _services.Sync.SyncAsync();
             return;
         }
         // Nothing of the old account stays on screen or in memory.
         _timer.Stop();
+        _searchTimer.Stop();
+        _services.Sync.Forget();
+        _services.SharedSync.Forget();
+        (_space, _searching, _reloadWaiting) = (Space.Personal, false, false);
         _dialog?.Hide(); // counts as Cancel
         var lost = Viewer?.Editor is { IsChanged: true } editor ? editor : null;
         CloseViewer();
@@ -163,7 +184,9 @@ public sealed partial class MainWindow : Window
 
     private void AutoSync(TimeSpan interval)
     {
-        if (_services.SignIn.Stage == SignInStage.SignedIn && IsIdle) _ = _services.Sync.SyncIfDueAsync(Space.Personal, interval);
+        if (_services.SignIn.Stage != SignInStage.SignedIn || !IsIdle) return;
+        _ = _services.Sync.SyncIfDueAsync(interval);
+        if (_space == Space.Shared) _ = _services.SharedSync.SyncIfDueAsync(interval);
     }
 
     private void Reload()
@@ -185,7 +208,7 @@ public sealed partial class MainWindow : Window
     /// <summary>A click on the open item goes back to its start, for example from an album to all albums.</summary>
     private void OnInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs e)
     {
-        if (!e.IsSettingsInvoked && e.InvokedItemContainer?.Tag is string tag && tag != _current) Navigate(tag);
+        if ((e.IsSettingsInvoked ? "Settings" : e.InvokedItemContainer?.Tag as string) is { } tag && tag != _current) Navigate(tag);
     }
 
     private string _current = "";
@@ -194,11 +217,22 @@ public sealed partial class MainWindow : Window
     {
         if (tag == _current && PageHost.Children.Count > 0) return;
         _current = tag;
-        SearchBox.Text = "";
+        LeaveSearch(() => Navigate(tag));
         switch (tag)
         {
-            case "Library": ShowPhotos("Library", new PhotoQuery.Library(Space.Personal)); break;
-            case "Map": ShowPage(new MapPage(_services, (title, assets) => OpenFrom("Map", title, new PhotoQuery.Fixed(Space.Personal, assets)))); break;
+            case "Library":
+                _space = Space.Personal;
+                ShowPhotos("Library", new PhotoQuery.Library(_space));
+                break;
+            case "Shared":
+                _space = Space.Shared;
+                ShowPhotos("Shared", new PhotoQuery.Library(_space));
+                _ = _services.SharedSync.SyncIfDueAsync(SyncModel.MinimumInterval);
+                break;
+            case "Map":
+                var space = _space;
+                ShowPage(new MapPage(_services, space, (title, assets) => OpenFrom("Map", title, new PhotoQuery.Fixed(space, assets))));
+                break;
             case "Trash": ShowPage(new RecentlyDeletedPage(_services, this)); break;
             case "Settings": ShowPage(new SettingsPage(_services, this)); break;
             default:
@@ -211,6 +245,7 @@ public sealed partial class MainWindow : Window
     private void OpenFrom(string tag, string title, PhotoQuery query)
     {
         _current = ""; // so that a click on the item goes back
+        LeaveSearch(() => OpenFrom(tag, title, query));
         ShowPhotos(title, query, () => Navigate(tag));
     }
 
@@ -227,14 +262,49 @@ public sealed partial class MainWindow : Window
         PageHost.Children.Add(page);
     }
 
-    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs e)
+    // Search. Results follow the typing after a short pause, and an empty box brings back the view from before.
+
+    private void OnSearch(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs e) => Search(e.QueryText);
+
+    private void OnSearchText(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
     {
-        var text = e.QueryText.Trim();
-        if (text.Length == 0) { _current = ""; Nav.SelectedItem = Nav.MenuItems[0]; Navigate("Library"); return; }
+        _searchTimer.Stop();
+        if (e.Reason != AutoSuggestionBoxTextChangeReason.ProgrammaticChange) _searchTimer.Start();
+    }
+
+    private void Search(string text)
+    {
+        _searchTimer.Stop();
+        if (_services.SignIn.Stage != SignInStage.SignedIn) return;
+        text = text.Trim();
+        if (text.Length == 0) { if (_searching) _behindSearch(); return; }
+        if (_searching && _source.Query is PhotoQuery.Search { Keyword: var shown } && shown == text) return;
+        _searching = true;
         _current = "";
-        Nav.SelectedItem = null;
         ShowPhotos($"Results for \"{text}\"", new PhotoQuery.Search(text, new SearchFilters(null, null)));
-        SearchBox.Text = text;
+    }
+
+    private void LeaveSearch(Action view)
+    {
+        _searchTimer.Stop();
+        _searching = false;
+        _behindSearch = view;
+        SearchBox.Text = "";
+    }
+
+    private void OnShortcut(object sender, KeyRoutedEventArgs e)
+    {
+        if (_services.SignIn.Stage != SignInStage.SignedIn || Overlay.Visibility == Visibility.Visible || e.OriginalSource is TextBox) return;
+        if (!InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)) return;
+        e.Handled = true;
+        switch (e.Key)
+        {
+            case VirtualKey.Z when _actions.CanUndo: _actions.Undo(); break;
+            case VirtualKey.B: Nav.IsPaneOpen = !Nav.IsPaneOpen; break;
+            case VirtualKey.Add or (VirtualKey)187 when _library.IsLoaded: _library.ZoomBy(PhotoGrid.ZoomStep); break; // 187 and 189: the + and - keys above the letters
+            case VirtualKey.Subtract or (VirtualKey)189 when _library.IsLoaded: _library.ZoomBy(1 / PhotoGrid.ZoomStep); break;
+            default: e.Handled = false; break;
+        }
     }
 
     // Viewer and messages

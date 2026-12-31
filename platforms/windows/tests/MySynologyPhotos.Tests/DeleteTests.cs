@@ -74,6 +74,24 @@ public class DeleteTests
     }
 
     [Fact]
+    public async Task Undo_runs_once_and_leaves_a_newer_delete_alone()
+    {
+        var (first, second) = (Make.Asset(1, "a.jpg"), Make.Asset(2, "b.jpg"));
+        var bin = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null).On("FetchRecentlyDeleted", _ => bin.Task);
+        async Task Delete(Asset asset) => Assert.Null(await _model.ConfirmAsync(((DeleteCheck.Ask)(await _model.CheckAsync(Space.Personal, [asset]))!).Request));
+        await Delete(first);
+        var undo = _model.UndoAsync();
+        Assert.False(_model.CanUndo);
+        Assert.Null(await _model.UndoAsync()); // a second click does nothing
+        await Delete(second);
+        bin.SetResult([Make.Recycled("a.jpg"), Make.Recycled("b.jpg")]);
+        Assert.Null(await undo);
+        Assert.Equal(["/home/#recycle/Photos/a/a.jpg"], (string[])_fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]!);
+        Assert.True(_model.CanUndo); // the second delete
+    }
+
+    [Fact]
     public async Task Undo_never_guesses_between_equal_files()
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);

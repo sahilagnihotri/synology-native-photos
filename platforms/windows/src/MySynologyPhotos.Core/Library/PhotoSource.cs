@@ -33,6 +33,14 @@ public sealed record FilterQuery(
 {
     public bool IsActive => this != new FilterQuery();
 
+    /// <summary>What the filter does, for the title. The same words as the Mac app.</summary>
+    public string Summary => string.Join(", ", new[]
+    {
+        PersonId is null ? null : "Person", PlaceId is null ? null : "Place",
+        Kind switch { MediaKind.Photo => "Photos", MediaKind.Video => "Videos", _ => null },
+        From is null && To is null ? null : "Date", MinRating is { } stars ? $"{stars}+ stars" : null,
+    }.OfType<string>());
+
     /// <summary>
     /// People and places exist only on the NAS, and its filter knows only those
     /// and dates. Kind and rating cannot be combined with them.
@@ -70,6 +78,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     /// <summary>False until the first answer, so the view can tell "empty" from "not known yet".</summary>
     public bool IsReady { get; private set; }
     public string? Error { get; private set; }
+    /// <summary>A sync held the index for longer than a read waits. Not an error: load again when the sync ends.</summary>
+    public bool IsWaiting { get; private set; }
 
     /// <summary>A new generation started. Places selected before it are void.</summary>
     public event Action? Restarted;
@@ -106,6 +116,7 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
         _loading.Clear();
         _failed.Clear();
         Error = null;
+        IsWaiting = false;
         Restarted?.Invoke();
         if (Query.GrowsWhilePaging) { await LoadPageAsync(0); return; }
         try
@@ -132,7 +143,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
         catch (Exception e)
         {
             if (generation != _generation) return;
-            Error = e.UserMessage("Could not load your library.");
+            if (PhotosClient.IsBusy(e)) IsWaiting = true;
+            else Error = e.UserMessage("Could not load your library.");
         }
         LayoutChanged?.Invoke();
     }
@@ -160,13 +172,14 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
             var (query, offset) = (Query, page * pageSize);
             Asset[]? rows = null;
             string? error = null;
+            var busy = false;
             try { rows = await FetchAsync(query, (uint)offset, (uint)pageSize); }
-            catch (Exception e) { error = e.UserMessage("Could not load these photos."); }
+            catch (Exception e) { (busy, error) = (PhotosClient.IsBusy(e), e.UserMessage("Could not load these photos.")); }
             if (generation != _generation) return;
             _loading.Remove(page);
             if (rows is null)
             {
-                Error = error;
+                if (busy) IsWaiting = true; else Error = error;
                 _failed.Add(page);
                 LayoutChanged?.Invoke();
                 return;

@@ -8,6 +8,8 @@ public sealed record Tile(
     bool IsSmart = false, bool IsShared = false)
 {
     public string Title => Name.Length > 0 ? Name : "Unnamed";
+    /// <summary>For a list without pictures, where several "Unnamed" could not be told apart.</summary>
+    public string Label => Name.Length > 0 ? Name : $"Unnamed, {Caption}";
     public string Caption => ItemCount == 1 ? "1 item" : $"{ItemCount:N0} items";
 
     private const uint PageSize = 500;

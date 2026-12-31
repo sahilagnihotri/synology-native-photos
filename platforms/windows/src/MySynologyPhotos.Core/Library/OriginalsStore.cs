@@ -57,6 +57,66 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
         throw new OperationCanceledException("Signed out.");
     }
 
+    /// <summary>
+    /// Copies for a drag to another program, in one folder and with their real
+    /// names. Never the files of the cache: the other program may move them.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CopyToDragAsync(Space space, IReadOnlyList<Asset> assets)
+    {
+        int account;
+        lock (_running) account = _account;
+        var folder = Directory.CreateDirectory(Path.Combine(_opened, Guid.NewGuid().ToString("N"))).FullName;
+        var copies = new List<string>(assets.Count);
+        try
+        {
+            foreach (var asset in assets)
+            {
+                var source = await GetAsync(space, asset).ConfigureAwait(false);
+                copies.Add(await Task.Run(() => CopyAsNew(source, folder, CopyName(asset))).ConfigureAwait(false));
+                lock (_running) if (account != _account) throw new OperationCanceledException("Signed out.");
+            }
+            return copies;
+        }
+        catch { LocalFiles.TryDeleteFolder(folder); throw; }
+    }
+
+    /// <summary>Never replaces a file that is already there: the second one becomes "name (2)".</summary>
+    public static string CopyAsNew(string source, string folder, string name)
+    {
+        for (var n = 1; ; n++)
+        {
+            var target = Path.Combine(folder, n == 1 ? name : $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+            if (File.Exists(target)) continue;
+            File.Copy(source, target);
+            return target;
+        }
+    }
+
+    /// <summary>What the downloaded originals take on this PC.</summary>
+    public (long Bytes, int Files) Usage()
+    {
+        try
+        {
+            var files = new DirectoryInfo(_folder).GetFiles();
+            return (files.Sum(f => f.Length), files.Length);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (0, 0); }
+    }
+
+    /// <summary>Removes the downloaded originals. False when some had to stay, because they are in use.</summary>
+    public bool Clear()
+    {
+        lock (_running)
+        {
+            if (_running.Count > 0) return false; // its file has no final name yet
+            if (!Directory.Exists(_folder)) return true;
+            var gone = true;
+            try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) gone &= LocalFiles.TryDelete(file.FullName); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            return gone;
+        }
+    }
+
     public void RemoveOpened()
     {
         if (!Directory.Exists(_opened)) return;

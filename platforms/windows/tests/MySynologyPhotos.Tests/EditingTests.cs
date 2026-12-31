@@ -210,6 +210,43 @@ public sealed class OriginalsStoreTests : IDisposable
     public void Only_media_extensions(string name, MediaKind kind, string container, string expected) =>
         Assert.Equal(expected, OriginalsStore.Extension(Make.Asset(1, name, kind: kind) with { containerType = container }));
 
+    [Fact]
+    public async Task A_drag_gets_copies_with_their_names_and_never_the_cache()
+    {
+        var paths = await _store.CopyToDragAsync(Space.Personal, [Make.Asset(1, "IMG_1.jpg"), Make.Asset(2, "IMG_1.jpg")]);
+        Assert.Equal(["IMG_1.jpg", "IMG_1 (2).jpg"], paths.Select(Path.GetFileName));
+        Assert.All(paths, p => Assert.False(File.GetAttributes(p).HasFlag(FileAttributes.ReadOnly)));
+        foreach (var path in paths) File.Delete(path); // as if the other program moved them
+        Assert.Equal((200, 2), _store.Usage());
+    }
+
+    [Fact]
+    public async Task A_drag_that_fails_leaves_no_copies()
+    {
+        _fake.On("DownloadOriginal", a => (long)a[1]! == 1002 ? throw new CoreException.Network("gone") : Original());
+        await Assert.ThrowsAsync<CoreException.Network>(() => _store.CopyToDragAsync(Space.Personal, [Make.Asset(1), Make.Asset(2)]));
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_cache, "opened")));
+
+        string Original() { var path = Path.Combine(_cache, "originals", "syno-orig-1"); File.WriteAllBytes(path, new byte[100]); return path; }
+    }
+
+    [Fact]
+    public async Task The_cache_can_be_emptied_but_not_under_a_download()
+    {
+        var download = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await _store.GetAsync(Space.Personal, Make.Asset(1));
+        _fake.On("DownloadOriginal", _ => download.Task);
+        var loading = _store.GetAsync(Space.Personal, Make.Asset(2));
+        Assert.False(_store.Clear());
+        Assert.Equal((100, 1), _store.Usage());
+        var part = Path.Combine(_cache, "originals", "syno-orig-2");
+        File.WriteAllBytes(part, new byte[100]);
+        download.SetResult(part);
+        await loading;
+        for (var i = 0; i < 200 && !_store.Clear(); i++) await Task.Delay(5); // the store forgets a finished download a moment later
+        Assert.Equal((0, 0), _store.Usage());
+    }
+
     [Theory]
     [InlineData("..\\..\\x.jpg", "x.jpg"), InlineData("a:b?.png", "a_b_.png"), InlineData("run.exe", "run.jpg"), InlineData("...", "photo.jpg")]
     public void Names_for_copies_are_plain_file_names(string name, string expected) =>

@@ -31,9 +31,9 @@ internal sealed class DemoCore : IPhotosCore
 {
     private readonly string _cache;
     private readonly Lock _lock = new();
-    private readonly List<Asset> _assets = [];
+    private readonly List<Asset> _assets = [], _shared = [];
     private readonly List<(Asset Asset, RecycleItem Item)> _bin = [];
-    private bool _imported;
+    private readonly HashSet<Space> _imported = [];
 
     private static readonly (string Name, double Lat, double Lon)[] Places =
         [("Oslo", 59.91, 10.75), ("Bergen", 60.39, 5.32), ("Lisbon", 38.72, -9.14), ("Kyoto", 35.01, 135.77), ("Mumbai", 19.08, 72.88), ("New York", 40.71, -74.0)];
@@ -53,11 +53,13 @@ internal sealed class DemoCore : IPhotosCore
                 video ? "83000" : "", video ? "30" : "", video ? "h264" : "", video ? "mov" : "",
                 place.Name is null ? null : place.Lat + random.NextDouble() * .3, place.Name is null ? null : place.Lon + random.NextDouble() * .3));
         }
+        _shared.AddRange(_assets.Where(a => a.id % 40 == 0).Select(a => a with { id = a.id + 500_000, unitId = a.unitId + 500_000, filename = "SHARED_" + a.filename, space = Space.Shared }));
     }
 
     private static Asset[] Page(IEnumerable<Asset> all, uint offset, uint limit) => [.. all.Skip((int)offset).Take((int)limit)];
     private T Locked<T>(Func<T> read) { lock (_lock) return read(); }
-    private IEnumerable<Asset> Visible => _imported ? _assets : [];
+    private IEnumerable<Asset> In(Space space) => !_imported.Contains(space) ? [] : space == Space.Shared ? _shared : _assets;
+    private IEnumerable<Asset> Visible => In(Space.Personal);
 
     // Session
     public Task<CertInfo> FetchCertificate(string host) => Task.FromResult(new CertInfo([1, 2, 3], string.Concat(Enumerable.Range(16, 32).Select(i => i.ToString("x2"))), "CN=demo-nas"));
@@ -72,27 +74,28 @@ internal sealed class DemoCore : IPhotosCore
     public Task<ApiCapability[]> ProbeCapabilities() => Task.FromResult<ApiCapability[]>([]);
 
     // Library
-    public ulong AssetCount(Space space) => Locked(() => (ulong)Visible.Count());
-    public Asset[] FetchAssets(Space space, uint offset, uint limit) => Locked(() => Page(Visible, offset, limit));
-    public DayCount[] DateHistogram(Space space) => Locked(() => Visible.GroupBy(a => a.takenAt!.Value / 86400 * 86400).Select(g => new DayCount(g.Key, (uint)g.Count())).ToArray());
-    public Asset[] LocatedAssets(Space space) => Locked(() => Visible.Where(a => a.latitude is not null).ToArray());
-    public CrawlProgress CrawlProgress(Space space) => new(space, 0, 0, _imported);
+    public ulong AssetCount(Space space) => Locked(() => (ulong)In(space).Count());
+    public Asset[] FetchAssets(Space space, uint offset, uint limit) => Locked(() => Page(In(space), offset, limit));
+    public DayCount[] DateHistogram(Space space) => Locked(() => In(space).GroupBy(a => a.takenAt!.Value / 86400 * 86400).Select(g => new DayCount(g.Key, (uint)g.Count())).ToArray());
+    public Asset[] LocatedAssets(Space space) => Locked(() => In(space).Where(a => a.latitude is not null).ToArray());
+    public CrawlProgress CrawlProgress(Space space) => new(space, 0, 0, _imported.Contains(space));
     public async Task<CrawlProgress> CrawlSpace(Space space, FfiCrawlObserver observer)
     {
-        for (uint i = 1; i <= 8; i++) { await Task.Delay(150); observer.OnProgress(new(space, i * 2500, 20_000, false)); }
-        _imported = true;
-        return new(space, 20_000, 20_000, true);
+        var total = (uint)(space == Space.Shared ? _shared : _assets).Count;
+        for (uint i = 1; i <= 8; i++) { await Task.Delay(150); observer.OnProgress(new(space, i * total / 8, total, false)); }
+        lock (_lock) _imported.Add(space);
+        return new(space, total, total, true);
     }
     public async Task<CrawlProgress> ReconcileDelta(Space space) { await Task.Delay(500); var n = AssetCount(space); return new(space, n, n, true); }
 
-    private IEnumerable<Asset> Filter(MediaKind? kind, long? after, long? before, byte? rating) => Visible.Where(a =>
+    private IEnumerable<Asset> Filter(Space space, MediaKind? kind, long? after, long? before, byte? rating) => In(space).Where(a =>
         (kind is null || a.mediaKind == kind) && (after is null || a.takenAt >= after) && (before is null || a.takenAt <= before) && (rating is null || a.rating >= rating));
     public Asset[] FilterAssets(Space space, MediaKind? mediaKind, long? takenAfter, long? takenBefore, byte? minRating, uint offset, uint limit) =>
-        Locked(() => Page(Filter(mediaKind, takenAfter, takenBefore, minRating), offset, limit));
+        Locked(() => Page(Filter(space, mediaKind, takenAfter, takenBefore, minRating), offset, limit));
     public ulong FilterCount(Space space, MediaKind? mediaKind, long? takenAfter, long? takenBefore, byte? minRating) =>
-        Locked(() => (ulong)Filter(mediaKind, takenAfter, takenBefore, minRating).Count());
+        Locked(() => (ulong)Filter(space, mediaKind, takenAfter, takenBefore, minRating).Count());
     public Task<Asset[]> FilterItemsRemote(Space space, long? startTime, long? endTime, long? personId, long? geocodingId, uint offset, uint limit) =>
-        Task.FromResult(Locked(() => Page(Filter(null, startTime, endTime, null).Where(a => a.id % 9 == (personId ?? geocodingId) % 9), offset, limit)));
+        Task.FromResult(Locked(() => Page(Filter(space, null, startTime, endTime, null).Where(a => a.id % 9 == (personId ?? geocodingId) % 9), offset, limit)));
     public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => Task.FromResult(Locked(() => Page(Visible.Where(a => collection switch
     {
         DiscoveryCollection.Favorites => a.rating == 5, DiscoveryCollection.Album c => a.id % 40 == c.id, DiscoveryCollection.Person c => a.id % 60 == c.id,
@@ -100,7 +103,7 @@ internal sealed class DemoCore : IPhotosCore
     }), offset, limit)));
     public Task<Asset[]> SearchAssets(string keyword, uint offset, uint limit) => SearchAssetsFiltered(keyword, new(null, null), offset, limit);
     public Task<Asset[]> SearchAssetsFiltered(string keyword, SearchFilters filters, uint offset, uint limit) =>
-        Task.FromResult(Locked(() => Page(Visible.Where(a => a.filename.Contains(keyword, StringComparison.OrdinalIgnoreCase)), offset, limit)));
+        Task.FromResult(Locked(() => Page(Filter(Space.Personal, null, filters.startTime, filters.endTime, null).Where(a => a.filename.Contains(keyword, StringComparison.OrdinalIgnoreCase)), offset, limit)));
 
     // Collections
     private static Task<T[]> Once<T>(uint offset, IEnumerable<T> items) => Task.FromResult<T[]>(offset == 0 ? [.. items] : []);
@@ -110,7 +113,7 @@ internal sealed class DemoCore : IPhotosCore
     public Task<Place[]> FetchPlaces(uint offset, uint limit) => Once(offset, Places.Select((p, i) => new Place(i + 1, p.Name, "", "", "", 400)));
     public Task<Subject[]> FetchSubjects(uint offset, uint limit) => Once(offset, new[] { new Subject(1, "Beach", 12), new Subject(2, "Dog", 40) });
     public Task<Tag[]> FetchTags(uint offset, uint limit) => Once(offset, new[] { new Tag(1, "family", 285), new Tag(2, "travel", 285) });
-    public Task<SearchFacets> FetchSearchFacets() => Task.FromResult(new SearchFacets([], [], [], []));
+    public Task<SearchFacets> FetchSearchFacets() => Task.FromResult(new SearchFacets([new(1, "Demo Camera")], [], [.. Places.Select((p, i) => new Facet(i, p.Name))], []));
 
     // Pictures: a colour and a hill per photo, as an uncompressed bitmap
     private static byte[] Picture(long seed, int w, int h)
@@ -151,8 +154,9 @@ internal sealed class DemoCore : IPhotosCore
     public Task DeleteAssets(Space space, long[] assetIds)
     {
         lock (_lock)
-            foreach (var asset in _assets.Where(a => assetIds.Contains(a.id)).ToArray())
+            foreach (var asset in In(space).Where(a => assetIds.Contains(a.id)).ToArray())
             {
+                if (space == Space.Shared) { _shared.Remove(asset); continue; } // its recycle bin is another one
                 _assets.Remove(asset);
                 _bin.Add((asset, new($"/home/#recycle/Photos/{asset.id}/{asset.filename}", asset.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), asset.fileSize!.Value, asset.mediaKind)));
             }

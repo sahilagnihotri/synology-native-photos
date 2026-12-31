@@ -262,13 +262,101 @@ public class PhotoSourceTests
         _fake.On("CrawlProgress", _ => new CrawlProgress(Space.Personal, 0, 0, complete))
              .On("CrawlSpace", _ => { complete = true; return new CrawlProgress(Space.Personal, 25, 25, true); })
              .On("ReconcileDelta", _ => new CrawlProgress(Space.Personal, 26, 26, true));
-        var sync = new SyncModel(_client);
-        await sync.SyncAsync(Space.Personal);
+        var sync = new SyncModel(_client, Space.Personal);
+        await sync.SyncAsync();
         Assert.Equal("25 items", sync.Status);
-        await sync.SyncIfDueAsync(Space.Personal, SyncModel.MinimumInterval);
+        await sync.SyncIfDueAsync(SyncModel.MinimumInterval);
         Assert.Equal(0, _fake.Count("ReconcileDelta"));
-        await sync.SyncAsync(Space.Personal);
+        await sync.SyncAsync();
         Assert.Equal((1, 1), (_fake.Count("CrawlSpace"), _fake.Count("ReconcileDelta")));
+    });
+
+    private static TaskCompletionSource<T> Later<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    [Fact]
+    public void A_shared_space_that_is_off_is_explained() => UiThread.Run(async () =>
+    {
+        _fake.On("CrawlProgress", a => new CrawlProgress((Space)a[0]!, 0, 0, false))
+             .On("CrawlSpace", _ => throw new CoreException.UnexpectedResponse("unhandled synology error code 801"));
+        var (own, shared) = (new SyncModel(_client, Space.Personal), new SyncModel(_client, Space.Shared));
+        await own.SyncAsync();
+        await shared.SyncAsync();
+        Assert.StartsWith("Shared Space is turned off", shared.Error);
+        Assert.StartsWith("Unexpected response", own.Error);
+    });
+
+    [Fact]
+    public void The_two_spaces_never_sync_at_the_same_time() => UiThread.Run(async () =>
+    {
+        var first = Later<CrawlProgress>();
+        _fake.On("CrawlProgress", a => new CrawlProgress((Space)a[0]!, 0, 0, true))
+             .On("ReconcileDelta", a => (Space)a[0]! == Space.Personal ? first.Task : Task.FromResult(new CrawlProgress(Space.Shared, 7, 7, true)));
+        var turn = new SemaphoreSlim(1);
+        var (own, shared) = (new SyncModel(_client, Space.Personal, turn), new SyncModel(_client, Space.Shared, turn));
+        var running = own.SyncAsync();
+        while (_fake.Count("ReconcileDelta") == 0) await Task.Delay(1);
+        var waiting = shared.SyncAsync();
+        await Task.Delay(50);
+        Assert.Equal((1, "Waiting for the other library..."), (_fake.Count("ReconcileDelta"), shared.Status));
+        first.SetResult(new CrawlProgress(Space.Personal, 5, 5, true));
+        await Task.WhenAll(running, waiting);
+        Assert.Equal(("5 items", "7 items"), (own.Status, shared.Status));
+    });
+
+    [Fact]
+    public void A_sync_of_the_account_that_signed_out_reports_nothing() => UiThread.Run(async () =>
+    {
+        var old = Later<CrawlProgress>();
+        _fake.On("CrawlProgress", _ => new CrawlProgress(Space.Personal, 0, 0, true)).On("ReconcileDelta", _ => old.Task);
+        var sync = new SyncModel(_client, Space.Personal);
+        var completed = 0;
+        sync.Completed += () => completed++;
+        var running = sync.SyncAsync();
+        while (_fake.Count("ReconcileDelta") == 0) await Task.Delay(1);
+        sync.Forget();
+        Assert.False(sync.IsRunning);
+        old.SetException(new CoreException.Network("gone"));
+        await running;
+        Assert.Equal((0, "", null), (completed, sync.Status, sync.Error));
+        _fake.On("ReconcileDelta", _ => new CrawlProgress(Space.Personal, 3, 3, true));
+        await sync.SyncIfDueAsync(SyncModel.AutomaticInterval); // due at once for the next account
+        Assert.Equal((1, "3 items"), (completed, sync.Status));
+    });
+
+    [Fact]
+    public void An_index_that_a_sync_holds_is_waited_for_and_is_not_an_error() => UiThread.Run(async () =>
+    {
+        var held = true;
+        Exception Busy() => new CoreException.Storage("store is busy");
+        _fake.On("AssetCount", _ => held ? throw Busy() : 3ul).On("DateHistogram", _ => Array.Empty<DayCount>())
+             .On("FetchAssets", _ => held ? throw Busy() : new[] { Make.Asset(1), Make.Asset(2), Make.Asset(3) });
+        var source = new PhotoSource(_client);
+        await source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.Equal((true, null, false), (source.IsWaiting, source.Error, source.IsReady));
+        held = false;
+        await source.ReloadAsync();
+        Assert.Equal((false, 3), (source.IsWaiting, source.Count));
+        held = true;
+        await source.EnsureAsync(0, 2);
+        Assert.Equal((true, null), (source.IsWaiting, source.Error));
+    });
+
+    [Fact]
+    public void A_filter_says_what_it_does()
+    {
+        Assert.Equal("Videos, Date, 3+ stars", new FilterQuery(MediaKind.Video, new DateOnly(2026, 1, 1), null, 3).Summary);
+        Assert.Equal("Person, Place", new FilterQuery(PersonId: 1, PlaceId: 2).Summary);
+        Assert.Equal("", new FilterQuery().Summary);
+    }
+
+    [Fact]
+    public void A_search_keeps_its_dates() => UiThread.Run(async () =>
+    {
+        _fake.On("SearchAssetsFiltered", _ => new[] { Make.Asset(1) });
+        var filter = new FilterQuery(From: new DateOnly(2026, 5, 1), To: new DateOnly(2026, 5, 2));
+        await new PhotoSource(_client).ShowAsync(new PhotoQuery.Search("sea", filter.ToSearchFilters()));
+        var sent = (SearchFilters)_fake.Calls.Single(c => c.Name == "SearchAssetsFiltered").Args[1]!;
+        Assert.Equal(2 * 86400 - 1, sent.endTime - sent.startTime);
     });
 
     [Fact]

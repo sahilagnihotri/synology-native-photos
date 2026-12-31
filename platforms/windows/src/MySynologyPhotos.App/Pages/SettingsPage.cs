@@ -2,7 +2,7 @@ using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using MySynologyPhotos.Library;
 
 namespace MySynologyPhotos.Desktop;
 
@@ -28,17 +28,49 @@ internal sealed partial class SettingsPage : UserControl
             window.ApplyTheme();
         };
 
-        var limit = new NumberBox
+        NumberBox Megabytes(string header, int minimum, int maximum, int step, int value, Action<int> set)
         {
-            Header = "Space for downloaded originals (MB)", Width = 260, Minimum = 100, Maximum = 200_000, SmallChange = 100,
-            Value = settings.OriginalsLimitMegabytes, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            var box = new NumberBox
+            {
+                Header = header, Width = 260, Minimum = minimum, Maximum = maximum, SmallChange = step, Value = value,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            box.ValueChanged += (_, e) =>
+            {
+                if (double.IsNaN(e.NewValue)) { box.Value = e.OldValue; return; }
+                set((int)e.NewValue);
+                settings.Save();
+            };
+            return box;
+        }
+        var limit = Megabytes("Space for downloaded originals (MB)", 100, 200_000, 100, settings.OriginalsLimitMegabytes, mb => settings.OriginalsLimitMegabytes = mb);
+        var memory = Megabytes("Memory for thumbnails (MB)", 64, 8192, 64, settings.ThumbnailMemoryMegabytes, mb => settings.ThumbnailMemoryMegabytes = mb);
+
+        var usage = Note("Counting...");
+        AutomationProperties.SetAutomationId(usage, "Cache.Usage");
+        async Task Count()
+        {
+            var (bytes, files) = await Task.Run(services.Originals.Usage);
+            usage.Text = files == 0 ? "No originals are kept on this PC right now."
+                : $"Now {AssetInfo.FileSize((ulong)bytes) ?? "0 bytes"} in {(files == 1 ? "1 file" : $"{files:N0} files")}.";
+        }
+        var clear = new Button { Content = "Clear cache" };
+        AutomationProperties.SetAutomationId(clear, "Cache.Clear");
+        clear.Click += async (_, _) =>
+        {
+            clear.IsEnabled = false;
+            var gone = await Task.Run(services.Originals.Clear);
+            await Count();
+            if (!gone) usage.Text += " Some are in use and stayed.";
+            clear.IsEnabled = true;
         };
-        limit.ValueChanged += (_, e) =>
+        _ = Count();
+
+        // The versions the core asks for: documentation/synology-api-versions.md is the source of this list.
+        var versions = new Expander
         {
-            if (double.IsNaN(e.NewValue)) { limit.Value = settings.OriginalsLimitMegabytes; return; }
-            settings.OriginalsLimitMegabytes = (int)e.NewValue;
-            settings.Save();
+            Header = "Synology API versions", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            Content = Note("SYNO.API.Auth 3\nSYNO.API.Info 1\nSYNO.Foto.Browse.Item 1\nSYNO.Foto.Thumbnail 2\nSYNO.Foto.Download 2\nSYNO.Foto.Search.Search 1\nSYNO.Foto.Search.Filter 1"),
         };
 
         var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -55,8 +87,8 @@ internal sealed partial class SettingsPage : UserControl
                     new TextBlock { Text = "Settings", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] },
                     Head("Account"), Note($"{settings.Username} on {settings.Host}"), signOut,
                     Head("Appearance"), theme,
-                    Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Signing out removes them all."),
-                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"),
+                    Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Signing out removes them all."), usage, clear, memory,
+                    Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), versions,
                 },
             },
         };

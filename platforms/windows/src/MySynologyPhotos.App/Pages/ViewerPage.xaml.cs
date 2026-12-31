@@ -24,6 +24,7 @@ public sealed partial class ViewerPage : UserControl
     private int _index, _version;
     private Asset _asset;
     private bool _stopped, _editLoading;
+    private Windows.Foundation.Point? _pan;
 
     /// <summary>The open editor. The viewer below it takes no input.</summary>
     internal EditorPage? Editor { get; private set; }
@@ -44,6 +45,7 @@ public sealed partial class ViewerPage : UserControl
         Scroller.SizeChanged += (_, _) => FitPicture();
         Loaded += (_, _) => { Focus(FocusState.Programmatic); _ = ShowAsync(); };
         KeyDown += OnKey;
+        Under.ContextRequested += OnMenu;
     }
 
     /// <summary>Stops playback and ignores what is still loading.</summary>
@@ -67,6 +69,7 @@ public sealed partial class ViewerPage : UserControl
         NameText.Text = asset.filename;
         DateText.Text = AssetInfo.Date(asset.takenAt ?? asset.addedAt);
         Notice.IsOpen = false;
+        Zoom.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
         EditButton.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
         Player.Visibility = Visibility.Collapsed;
         (Player.MediaPlayer.Source as MediaSource)?.Dispose();
@@ -124,15 +127,16 @@ public sealed partial class ViewerPage : UserControl
         }
         catch (Exception e)
         {
-            if (version == _version) Tell(e.UserMessage("Could not load the original."), InfoBarSeverity.Warning);
+            if (version == _version) Tell(e.UserMessage("Could not load the original."), InfoBarSeverity.Warning, retry: true);
         }
         finally { if (version == _version) Busy.IsActive = false; }
     }
 
     private void FitPicture() => (Stage.Width, Stage.Height) = (Math.Max(0, Scroller.ActualWidth), Math.Max(0, Scroller.ActualHeight));
 
-    private void Tell(string message, InfoBarSeverity severity)
+    private void Tell(string message, InfoBarSeverity severity, bool retry = false)
     {
+        RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
         (Notice.Message, Notice.Severity, Notice.IsOpen) = (message, severity, true);
         Busy.IsActive = false;
     }
@@ -172,9 +176,11 @@ public sealed partial class ViewerPage : UserControl
         if (!IsFree) return;
         switch (e.Key)
         {
-            case VirtualKey.Left when Scroller.ZoomFactor <= 1.01: Go(-1); break;
-            case VirtualKey.Right when Scroller.ZoomFactor <= 1.01: Go(1); break;
-            case VirtualKey.Escape: Close(); break;
+            case VirtualKey.Left: Go(-1); break;
+            case VirtualKey.Right: Go(1); break;
+            case VirtualKey.Escape or VirtualKey.Space: Close(); break;
+            case VirtualKey.Add or (VirtualKey)187: ZoomTo(Scroller.ZoomFactor * 1.25); break; // 187 and 189: the + and - keys above the letters
+            case VirtualKey.Subtract or (VirtualKey)189: ZoomTo(Scroller.ZoomFactor / 1.25); break;
             case VirtualKey.Delete: Delete(); break;
             case VirtualKey.I: InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e); break;
             default: e.Handled = false; break;
@@ -188,6 +194,63 @@ public sealed partial class ViewerPage : UserControl
         Scroller.ChangeView(p.X * 3 - Scroller.ViewportWidth / 2, p.Y * 3 - Scroller.ViewportHeight / 2, 3);
     }
 
+    /// <summary>Zooms around the middle of the window.</summary>
+    private void ZoomTo(double factor)
+    {
+        if (Zoom.Visibility == Visibility.Collapsed) return;
+        var (old, next) = (Scroller.ZoomFactor, Math.Clamp(factor, 1, 8));
+        double Offset(double offset, double size) => (offset + size / 2) / old * next - size / 2;
+        Scroller.ChangeView(Offset(Scroller.HorizontalOffset, Scroller.ViewportWidth), Offset(Scroller.VerticalOffset, Scroller.ViewportHeight), (float)next, true);
+    }
+
+    private void OnZoom(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (Scroller is not null && Math.Abs(e.NewValue - Scroller.ZoomFactor) > .06) ZoomTo(e.NewValue); // else the slider only follows the picture
+    }
+
+    private void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => Zoom.Value = Scroller.ZoomFactor;
+
+    // A mouse drags the enlarged photo. Touch does that by itself.
+
+    private void OnPanStart(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(Scroller);
+        if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse || !point.Properties.IsLeftButtonPressed || Scroller.ZoomFactor <= 1.01) return;
+        if (Stage.CapturePointer(e.Pointer)) _pan = point.Position;
+    }
+
+    private void OnPan(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pan is not { } from) return;
+        var to = e.GetCurrentPoint(Scroller).Position;
+        Scroller.ChangeView(Scroller.HorizontalOffset + from.X - to.X, Scroller.VerticalOffset + from.Y - to.Y, null, true);
+        _pan = to;
+    }
+
+    private void OnPanEnd(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pan is null) return;
+        _pan = null;
+        Stage.ReleasePointerCapture(e.Pointer);
+    }
+
+    private void OnMenu(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (!IsFree) return;
+        e.Handled = true;
+        var menu = new MenuFlyout();
+        void Add(string text, Action run) { var item = new MenuFlyoutItem { Text = text }; item.Click += (_, _) => run(); menu.Items.Add(item); }
+        Add("Back", Close);
+        Add(InfoButton.IsChecked == true ? "Hide info" : "Show info", () => { InfoButton.IsChecked = InfoButton.IsChecked != true; OnInfo(this, e: new RoutedEventArgs()); });
+        Add("Save a copy", () => OnSaveCopy(this, new RoutedEventArgs()));
+        Add("Open in default app", () => OnOpenExternal(this, new RoutedEventArgs()));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Delete", Delete);
+        if (e.TryGetPosition(Under, out var point)) menu.ShowAt(Under, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+        else menu.ShowAt(NameText);
+    }
+
+    private void OnRetry(object sender, RoutedEventArgs e) { if (IsFree) _ = ShowAsync(); }
     private void OnInfo(object sender, RoutedEventArgs e) => InfoPanel.Visibility = InfoButton.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     private void OnClose(object sender, RoutedEventArgs e) => Close();
     private void OnPrevious(object sender, RoutedEventArgs e) => Go(-1);

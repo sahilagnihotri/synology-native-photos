@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 using MySynologyPhotos.Library;
 using MySynologyPhotos.Trash;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 
 namespace MySynologyPhotos.Desktop;
 
@@ -40,18 +42,22 @@ public sealed class PhotoActions(MainWindow window, Services services)
         }
         finally { IsBusy = false; }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", InfoBarSeverity.Success,
-            services.Delete.CanUndo ? "Undo" : null, Undo);
+            CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(assets.Select(a => a.id).ToHashSet());
         return true;
     }
 
-    private async void Undo()
+    /// <summary>The last delete can come back, also after its message is gone.</summary>
+    public bool CanUndo => services.Delete.CanUndo && !IsBusy;
+
+    public async void Undo()
     {
+        if (!CanUndo) return;
         window.ShowToast("Restoring...");
         var problem = await services.Delete.UndoAsync();
         window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again.",
             problem is null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
-        await services.Sync.SyncAsync(Space.Personal);
+        await services.Sync.SyncAsync();
     }
 
     public async Task SaveCopiesAsync(Space space, IReadOnlyList<Asset> assets)
@@ -78,30 +84,58 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 window.ShowToast(assets.Count == 1 ? "Saving..." : $"Saving {i + 1} of {assets.Count}...");
                 var source = await services.Originals.GetAsync(space, assets[i]);
                 if (single is not null) await Task.Run(() => File.Copy(source, single, overwrite: true)); // the picker asked about replacing
-                else await Task.Run(() => CopyAsNew(source, folder!, OriginalsStore.CopyName(assets[i])));
+                else await Task.Run(() => OriginalsStore.CopyAsNew(source, folder!, OriginalsStore.CopyName(assets[i])));
             }
             window.ShowToast(assets.Count == 1 ? $"Saved to {single}" : $"{assets.Count:N0} items saved to {folder}", InfoBarSeverity.Success);
         }
         catch (Exception e) { window.ShowToast(e.UserMessage($"Could not save the file. {e.Message}"), InfoBarSeverity.Error); }
     }
 
-    /// <summary>Never replaces a file that is already there.</summary>
-    private static void CopyAsNew(string source, string folder, string name)
+    /// <summary>More would keep the other program waiting for a very long time.</summary>
+    private const int DragLimit = 100;
+
+    /// <summary>Offers the originals to another program. They are downloaded when it takes them.</summary>
+    public bool Offer(DataPackage data, Space space, IReadOnlyList<Asset> assets)
     {
-        for (var n = 1; ; n++)
+        if (assets.Count > DragLimit)
         {
-            var target = Path.Combine(folder, n == 1 ? name : $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
-            if (File.Exists(target)) continue;
-            File.Copy(source, target);
-            return;
+            window.ShowToast($"You can drag up to {DragLimit} items at a time. Use \"Save a copy\" for more.", InfoBarSeverity.Warning);
+            return false;
         }
+        data.RequestedOperation = DataPackageOperation.Copy;
+        Task<IStorageItem[]>? files = null; // some programs ask more than once
+        data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
+        {
+            var deferral = request.GetDeferral();
+            try
+            {
+                Say(assets.Count == 1 ? "Loading the original..." : $"Loading {assets.Count} originals...", InfoBarSeverity.Informational);
+                request.SetData(await (files ??= Files()));
+                Say(assets.Count == 1 ? "1 original handed over" : $"{assets.Count} originals handed over", InfoBarSeverity.Success);
+            }
+            catch (Exception e)
+            {
+                files = null;
+                Say(e.UserMessage("Could not load the originals."), InfoBarSeverity.Error);
+            }
+            finally { deferral.Complete(); }
+        });
+        return true;
+
+        async Task<IStorageItem[]> Files()
+        {
+            var items = new List<IStorageItem>();
+            foreach (var path in await services.Originals.CopyToDragAsync(space, assets)) items.Add(await StorageFile.GetFileFromPathAsync(path));
+            return [.. items];
+        }
+        void Say(string text, InfoBarSeverity severity) => window.DispatcherQueue.TryEnqueue(() => window.ShowToast(text, severity));
     }
 
     /// <summary>The edited copy is on the NAS.</summary>
     public async Task CopySavedAsync()
     {
         window.ShowToast("Saved as a new photo in the Edited folder. The original is unchanged.", InfoBarSeverity.Success);
-        await services.Sync.SyncAsync(Space.Personal);
+        await services.Sync.SyncAsync();
     }
 
     public async Task<bool> AskAsync(string title, string message, string action) =>

@@ -13,7 +13,10 @@ public sealed partial class LibraryPage : UserControl
     private readonly PhotoActions _actions;
     private Action? _back;
     private int _facets;
-    private bool _isLibrary, _settingUp, _facetsLoaded;
+    private bool _settingUp, _facetsLoaded, _searchFacetsLoaded;
+    private string _title = "";
+    /// <summary>What the page was opened with. The filter narrows it down.</summary>
+    private PhotoQuery _query = new PhotoQuery.Library(Space.Personal);
 
     public event Action<int>? Opened;
     public Selection Selection => Photos.Selection;
@@ -30,13 +33,19 @@ public sealed partial class LibraryPage : UserControl
 
         Photos.Opened += i => Opened?.Invoke(i);
         Photos.DeleteRequested += Delete;
-        Photos.MenuRequested += (element, point) =>
+        Photos.DragRequested = async data => await SelectedAsync() is { Count: > 0 } assets && _actions.Offer(data, _source.Query.Home, assets);
+        Photos.MenuRequested += (element, point, onPhotos) =>
         {
             var menu = new MenuFlyout();
             void Add(string text, Action run) { var item = new MenuFlyoutItem { Text = text }; item.Click += (_, _) => run(); menu.Items.Add(item); }
-            if (Selection.Count == 1) Add("Open", () => Opened?.Invoke(Selection.Focus));
-            Add("Save a copy", SaveCopy);
-            Add("Delete", Delete);
+            if (onPhotos)
+            {
+                if (Selection.Count == 1) Add("Open", () => Opened?.Invoke(Selection.Focus));
+                Add("Save a copy", SaveCopy);
+                Add("Delete", Delete);
+            }
+            if (_actions.CanUndo) Add("Undo delete", _actions.Undo);
+            if (menu.Items.Count == 0) return;
             menu.ShowAt(element, new FlyoutShowOptions { Position = point });
         };
         Photos.CellSizeChanged += () =>
@@ -48,6 +57,7 @@ public sealed partial class LibraryPage : UserControl
         Selection.Changed += Update;
         source.LayoutChanged += Update;
         services.Sync.PropertyChanged += (_, _) => Update();
+        services.SharedSync.PropertyChanged += (_, _) => Update();
         ((Flyout)FilterButton.Flyout).Opened += (_, _) => _ = LoadFacetsAsync();
         services.SignIn.PropertyChanged += (_, _) => { if (services.SignIn.Stage != Auth.SignInStage.SignedIn) Forget(); };
         Update();
@@ -55,22 +65,39 @@ public sealed partial class LibraryPage : UserControl
 
     public void Show(string title, PhotoQuery query, Action? back)
     {
-        TitleText.Text = title;
-        _back = back;
-        _isLibrary = query is PhotoQuery.Library;
-        ResetFilters();
-        BackButton.Visibility = back is null ? Visibility.Collapsed : Visibility.Visible;
-        FilterButton.Visibility = _isLibrary ? Visibility.Visible : Visibility.Collapsed;
+        // The dates stay while the user types on.
+        if (!(query is PhotoQuery.Search && _query is PhotoQuery.Search)) ResetFilters();
+        (_title, _back, _query) = (title, back, query);
+        BackButton.Visibility = Show(back is not null);
+        var (library, search) = (query is PhotoQuery.Library, query is PhotoQuery.Search);
+        FilterButton.Visibility = Show(library || search);
+        KindBox.Visibility = RatingBox.Visibility = Show(library);
+        // The NAS knows people and places for personal photos only.
+        PersonBox.Visibility = PlaceBox.Visibility = FilterHint.Visibility = Show(query is PhotoQuery.Library { Space: Space.Personal });
+        FacetPanel.Visibility = Show(search);
         Photos.ScrollToTop();
-        _ = _source.ShowAsync(query);
+        _ = _source.ShowAsync(Narrowed());
         Update();
     }
+
+    private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private PhotoQuery Narrowed() => (_query, CurrentFilter()) switch
+    {
+        (PhotoQuery.Library q, { IsActive: true } filter) => new PhotoQuery.Filtered(q.Space, filter),
+        (PhotoQuery.Search q, var filter) => new PhotoQuery.Search(q.Keyword, filter.ToSearchFilters()),
+        var (query, _) => query,
+    };
+
+    public void ZoomBy(double factor) => Photos.CellSize *= factor;
 
     /// <summary>The names of the people and places of the old account.</summary>
     private void Forget()
     {
         _facets++;
-        _facetsLoaded = false;
+        _facetsLoaded = _searchFacetsLoaded = false;
+        FacetText.Text = "";
+        _query = new PhotoQuery.Library(Space.Personal);
         _settingUp = true;
         PersonBox.ItemsSource = PlaceBox.ItemsSource = null;
         _settingUp = false;
@@ -85,7 +112,10 @@ public sealed partial class LibraryPage : UserControl
 
     private void Update()
     {
-        var sync = _services.Sync;
+        var sync = _services.SyncOf(_query.Home);
+        var filter = CurrentFilter();
+        var isLibrary = _query is PhotoQuery.Library;
+        TitleText.Text = isLibrary && filter.IsActive ? $"{_title}, filtered: {filter.Summary}" : _title;
         var selected = Selection.Count;
         SelectionTools.Visibility = selected > 0 ? Visibility.Visible : Visibility.Collapsed;
         var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
@@ -95,15 +125,28 @@ public sealed partial class LibraryPage : UserControl
         SyncButton.IsEnabled = !sync.IsRunning;
         Import.Visibility = sync.IsRunning && sync.Progress is not null ? Visibility.Visible : Visibility.Collapsed;
         Import.Value = sync.Progress ?? 0;
-        var error = _source.Error ?? (_isLibrary ? sync.Error : null);
+        var error = _source.Error ?? (isLibrary ? sync.Error : null);
         Problem.Message = error ?? "";
         Problem.IsOpen = error is not null;
         Empty.Visibility = _source.IsReady && _source.Count == 0 && error is null ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = sync.IsRunning && _isLibrary ? "Importing your library..." : CurrentFilter().IsActive ? "No photos match the filter" : "No photos";
-        FilterButton.Content = CurrentFilter().IsActive ? "Filter (on)" : "Filter";
+        (EmptyText.Text, EmptyHint.Text) = _query switch
+        {
+            PhotoQuery.Library when filter.IsActive => ("No matches", $"No photos match: {filter.Summary}."),
+            PhotoQuery.Library when sync.IsRunning => ("Importing your library...", ""),
+            PhotoQuery.Library { Space: Space.Shared } => ("No photos", "Photos in the Shared Space of Synology Photos appear here."),
+            PhotoQuery.Library => ("No photos", "Photos that you add to Synology Photos on your NAS appear here."),
+            PhotoQuery.Search q => ("No results", $"No photos found for \"{q.Keyword}\"{(filter.IsActive ? " between these dates" : "")}."),
+            _ => ("No photos", ""),
+        };
+        FilterButton.Content = filter.IsActive ? "Filter (on)" : "Filter";
     }
 
-    private async void OnSync(object sender, RoutedEventArgs e) => await _services.Sync.SyncAsync(Space.Personal);
+    private async void OnSync(object sender, RoutedEventArgs e) => await _services.SyncOf(_query.Home).SyncAsync();
+    private async void OnRetry(object sender, RoutedEventArgs e)
+    {
+        if (_source.Error is not null) await _source.ReloadAsync();
+        else await _services.SyncOf(_query.Home).SyncAsync();
+    }
     private void OnBack(object sender, RoutedEventArgs e) => _back?.Invoke();
     private void OnClear(object sender, RoutedEventArgs e) => Selection.Clear();
     private void OnDelete(object sender, RoutedEventArgs e) => Delete();
@@ -154,7 +197,7 @@ public sealed partial class LibraryPage : UserControl
         }
         KindBox.IsEnabled = RatingBox.IsEnabled = !filter.UsesServer;
         Photos.ScrollToTop();
-        _ = _source.ShowAsync(filter.IsActive ? new PhotoQuery.Filtered(Space.Personal, filter) : new PhotoQuery.Library(Space.Personal));
+        _ = _source.ShowAsync(Narrowed());
         Update();
     }
 
@@ -170,7 +213,8 @@ public sealed partial class LibraryPage : UserControl
 
     private async Task LoadFacetsAsync()
     {
-        if (_facetsLoaded) return;
+        if (_query is PhotoQuery.Search) { await LoadSearchFacetsAsync(); return; }
+        if (_facetsLoaded || _query is not PhotoQuery.Library { Space: Space.Personal }) return;
         _facetsLoaded = true;
         var account = _facets;
         try
@@ -178,10 +222,35 @@ public sealed partial class LibraryPage : UserControl
             var (people, places) = (Tile.LoadAsync(_services.Client, TileKind.People), Tile.LoadAsync(_services.Client, TileKind.Places));
             await Task.WhenAll(people, places);
             if (account != _facets) return;
-            PersonBox.ItemsSource = (await people).Where(p => p.Name.Length > 0).OrderBy(p => p.Name).ToList();
-            PlaceBox.ItemsSource = (await places).OrderBy(p => p.Name).ToList();
+            PersonBox.ItemsSource = (await people).OrderBy(p => p.Name.Length == 0).ThenBy(p => p.Name).ToList();
+            PlaceBox.ItemsSource = (await places).OrderBy(p => p.Name.Length == 0).ThenBy(p => p.Name).ToList();
+            PersonBox.PlaceholderText = (await people).Count > 0 ? "Anyone" : "Your NAS found no people yet";
+            PlaceBox.PlaceholderText = (await places).Count > 0 ? "Anywhere" : "Your NAS found no places yet";
         }
         catch (Exception) { if (account == _facets) _facetsLoaded = false; } // tried again the next time it opens
+    }
+
+    private async Task LoadSearchFacetsAsync()
+    {
+        if (_searchFacetsLoaded) return;
+        _searchFacetsLoaded = true;
+        var account = _facets;
+        FacetText.Text = "Loading...";
+        string text;
+        try
+        {
+            var facets = await _services.Client.Remote(c => c.FetchSearchFacets());
+            text = string.Join("\n", new[] { ("Cameras", facets.cameras), ("Places", facets.geocodings) }
+                .Where(f => f.Item2.Length > 0).Select(f => $"{f.Item1}: {string.Join(", ", f.Item2.Select(x => x.name))}"));
+            if (text.Length == 0) text = "Your NAS has no camera or place details yet.";
+        }
+        catch (Exception e)
+        {
+            if (account != _facets) return;
+            _searchFacetsLoaded = false; // tried again the next time it opens
+            text = e.UserMessage("Could not load the cameras and places.");
+        }
+        if (account == _facets) FacetText.Text = text;
     }
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();

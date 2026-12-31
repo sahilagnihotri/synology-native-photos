@@ -12,9 +12,10 @@
             <Button Click="OnClose" AutomationProperties.Name="Close" AutomationProperties.AutomationId="Viewer.Close" ToolTipService.ToolTip="Close (Esc)"><FontIcon Glyph="&#xE72B;" FontSize="14" /></Button>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock x:Name="NameText" x:FieldModifier="private" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="Viewer.Name" />
-                <TextBlock x:Name="DateText" x:FieldModifier="private" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="DateText" x:FieldModifier="private" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Slider x:Name="Zoom" x:FieldModifier="private" Width="140" Minimum="1" Maximum="8" StepFrequency="0.1" IsThumbToolTipEnabled="False" VerticalAlignment="Center" ValueChanged="OnZoom" ToolTipService.ToolTip="Zoom (Ctrl and the mouse wheel)" AutomationProperties.Name="Zoom" AutomationProperties.AutomationId="Viewer.Zoom" />
                 <Button x:Name="EditButton" x:FieldModifier="private" Content="Edit" Click="OnEdit" AutomationProperties.AutomationId="Viewer.Edit" />
                 <Button Content="Save a copy" Click="OnSaveCopy" />
                 <Button Content="Open in default app" Click="OnOpenExternal" />
@@ -23,8 +24,8 @@
             </StackPanel>
         </Grid>
         <ScrollViewer x:Name="Scroller" x:FieldModifier="private" Grid.Row="1" ZoomMode="Enabled" MinZoomFactor="1" MaxZoomFactor="8" IsTabStop="False"
-                      HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" DoubleTapped="OnDoubleTapped">
-            <Grid x:Name="Stage" x:FieldModifier="private">
+                      HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" DoubleTapped="OnDoubleTapped" ViewChanged="OnViewChanged">
+            <Grid x:Name="Stage" x:FieldModifier="private" Background="Transparent" PointerPressed="OnPanStart" PointerMoved="OnPan" PointerReleased="OnPanEnd" PointerCaptureLost="OnPanEnd">
                 <Image x:Name="Picture" x:FieldModifier="private" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AutomationId="Viewer.Picture" />
             </Grid>
         </ScrollViewer>
@@ -32,7 +33,9 @@
         <Button x:Name="PreviousButton" x:FieldModifier="private" Grid.Row="1" HorizontalAlignment="Left" Margin="16" Click="OnPrevious" AutomationProperties.Name="Previous"><FontIcon Glyph="&#xE76B;" /></Button>
         <Button x:Name="NextButton" x:FieldModifier="private" Grid.Row="1" HorizontalAlignment="Right" Margin="16" Click="OnNext" AutomationProperties.Name="Next" AutomationProperties.AutomationId="Viewer.Next"><FontIcon Glyph="&#xE76C;" /></Button>
         <ProgressRing x:Name="Busy" x:FieldModifier="private" Grid.Row="1" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24" />
-        <InfoBar x:Name="Notice" x:FieldModifier="private" Grid.Row="1" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="600" AutomationProperties.AutomationId="Viewer.Notice" />
+        <InfoBar x:Name="Notice" x:FieldModifier="private" Grid.Row="1" VerticalAlignment="Top" HorizontalAlignment="Center" MaxWidth="600" AutomationProperties.AutomationId="Viewer.Notice">
+            <InfoBar.ActionButton><Button x:Name="RetryButton" x:FieldModifier="private" Content="Try again" Click="OnRetry" /></InfoBar.ActionButton>
+        </InfoBar>
         <ScrollViewer x:Name="InfoPanel" x:FieldModifier="private" Grid.Row="1" Grid.Column="1" Width="300" Visibility="Collapsed" Padding="20,8"
                       BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
             <StackPanel x:Name="InfoRows" x:FieldModifier="private" Spacing="12" />

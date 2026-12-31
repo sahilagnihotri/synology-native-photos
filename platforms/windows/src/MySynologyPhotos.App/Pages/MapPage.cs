@@ -36,7 +36,7 @@ internal sealed partial class MapPage : UserControl
     private double _moved;
     private int _current = -1;
 
-    public MapPage(Services services, Action<string, IReadOnlyList<Asset>> open)
+    public MapPage(Services services, Space space, Action<string, IReadOnlyList<Asset>> open)
     {
         _open = open;
         AutomationProperties.SetAutomationId(this, "Map");
@@ -57,7 +57,7 @@ internal sealed partial class MapPage : UserControl
         var head = new StackPanel
         {
             Margin = new Thickness(16, 10, 16, 8),
-            Children = { new TextBlock { Text = "Map", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] }, _status },
+            Children = { new TextBlock { Text = space == Space.Shared ? "Map of Shared" : "Map", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] }, _status },
         };
         Microsoft.UI.Xaml.Controls.Grid.SetRow(_canvas, 1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(zoom, 1);
@@ -83,16 +83,16 @@ internal sealed partial class MapPage : UserControl
         ActualThemeChanged += (_, _) => _canvas.Invalidate();
         // Win2D holds graphics memory until it is told to let go.
         Unloaded += (_, _) => { _canvas.RemoveFromVisualTree(); _land?.Dispose(); _lakes?.Dispose(); _borders?.Dispose(); };
-        _ = LoadAsync(services);
+        _ = LoadAsync(services, space);
     }
 
-    private async Task LoadAsync(Services services)
+    private async Task LoadAsync(Services services, Space space)
     {
         try
         {
             _world ??= await Task.Run(() => World.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "world.bin")));
             if (_canvas.ReadyToDraw) CreateShapes();
-            _photos = await Task.Run(async () => MapModel.Locate(await services.Client.Local(c => c.LocatedAssets(Space.Personal))));
+            _photos = await Task.Run(async () => MapModel.Locate(await services.Client.Local(c => c.LocatedAssets(space))));
             _status.Text = _photos.Count == 0 ? "No photos with a location" : $"{_photos.Count:N0} photos with a location";
             _scale = 0;
             ShowAll();

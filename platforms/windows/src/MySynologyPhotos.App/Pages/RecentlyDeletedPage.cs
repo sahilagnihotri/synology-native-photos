@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using MySynologyPhotos.Library;
 
@@ -15,7 +16,8 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private readonly TextBlock _status = new() { Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] };
     private readonly ProgressBar _busy = new() { IsIndeterminate = true };
     private readonly InfoBar _problem = new() { Severity = InfoBarSeverity.Error, IsClosable = false, Margin = new Thickness(16, 0, 16, 8) };
-    private readonly Button _restore = new() { Content = "Restore" }, _delete = new() { Content = "Delete permanently" };
+    private readonly Button _restore = new() { Content = "Restore" }, _delete = new() { Content = "Delete permanently" }, _refresh = new() { Content = "Refresh" };
+    private readonly StackPanel _empty;
     private readonly CancellationTokenSource _gone = new();
 
     public RecentlyDeletedPage(Services services, MainWindow window)
@@ -24,8 +26,24 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         AutomationProperties.SetAutomationId(_items, "Trash.Items");
         AutomationProperties.SetAutomationId(_restore, "Trash.Restore");
         AutomationProperties.SetAutomationId(_delete, "Trash.Delete");
+        AutomationProperties.SetAutomationId(_refresh, "Trash.Refresh");
+        _empty = new StackPanel
+        {
+            Spacing = 8, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE74D", FontSize = 48, Style = (Style)Application.Current.Resources["PlaceholderIconStyle"] },
+                new TextBlock { Text = "No recently deleted photos", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock
+                {
+                    Text = "Photos that you delete go to the recycle bin of your NAS and appear here until you restore them or delete them permanently.",
+                    TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Style = (Style)Application.Current.Resources["SecondaryTextStyle"],
+                },
+            },
+        };
+        Microsoft.UI.Xaml.Controls.Grid.SetRow(_empty, 2);
         var title = new TextBlock { Text = "Recently Deleted", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _restore, _delete } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _restore, _delete, _refresh } };
         Microsoft.UI.Xaml.Controls.Grid.SetColumn(buttons, 1);
         var head = new Microsoft.UI.Xaml.Controls.Grid
         {
@@ -38,11 +56,13 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         Content = new Microsoft.UI.Xaml.Controls.Grid
         {
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition() },
-            Children = { head, bars, _items },
+            Children = { head, bars, _items, _empty },
         };
         _items.SelectionChanged += (_, _) => Update();
         _restore.Click += async (_, _) => await services.Trash.RestoreAsync(Selected);
-        _delete.Click += OnDelete;
+        _delete.Click += (_, _) => Delete();
+        _refresh.Click += async (_, _) => await services.Trash.LoadAsync();
+        _items.ContextRequested += OnMenu;
         services.Trash.PropertyChanged += OnChanged;
         Unloaded += (_, _) => { services.Trash.PropertyChanged -= OnChanged; _gone.Cancel(); };
         Update();
@@ -67,6 +87,8 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         var selected = _items.SelectedItems.Count;
         _busy.Visibility = trash.IsBusy ? Visibility.Visible : Visibility.Collapsed;
         _restore.IsEnabled = _delete.IsEnabled = selected > 0 && !trash.IsBusy;
+        _refresh.IsEnabled = !trash.IsBusy;
+        _empty.Visibility = trash.Items.Count == 0 && !trash.IsBusy && trash.Error is null ? Visibility.Visible : Visibility.Collapsed;
         _problem.Message = trash.Error ?? "";
         _problem.IsOpen = trash.Error is not null;
         _status.Text = selected > 0 ? $"{selected:N0} of {trash.Items.Count:N0} selected"
@@ -76,7 +98,22 @@ internal sealed partial class RecentlyDeletedPage : UserControl
             : trash.Items.Count == 1 ? "1 item in your Synology recycle bin" : $"{trash.Items.Count:N0} items in your Synology recycle bin";
     }
 
-    private async void OnDelete(object sender, RoutedEventArgs e)
+    private void OnMenu(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (_services.Trash.IsBusy) return;
+        FrameworkElement? panel = null;
+        for (var at = e.OriginalSource as DependencyObject; at is not null && panel is null; at = VisualTreeHelper.GetParent(at))
+            panel = at as FrameworkElement is { Tag: RecycleItem } hit ? hit : (at as GridViewItem)?.Content as FrameworkElement;
+        if (panel is null) return;
+        e.Handled = true;
+        if (!_items.SelectedItems.Contains(panel)) { _items.SelectedItems.Clear(); _items.SelectedItems.Add(panel); }
+        var (restore, delete) = (new MenuFlyoutItem { Text = "Restore" }, new MenuFlyoutItem { Text = "Delete permanently" });
+        restore.Click += async (_, _) => await _services.Trash.RestoreAsync(Selected);
+        delete.Click += (_, _) => Delete();
+        new MenuFlyout { Items = { restore, delete } }.ShowAt(panel);
+    }
+
+    private async void Delete()
     {
         if (_services.Trash.RequestEmpty(Selected) is not { } request) return;
         var dialog = new ContentDialog
@@ -91,12 +128,20 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private FrameworkElement View(RecycleItem item)
     {
         var picture = new Image { Stretch = Stretch.UniformToFill };
+        var video = item.mediaKind == MediaKind.Video;
+        var icon = new FontIcon { Glyph = video ? "\uE714" : "\uE91B", FontSize = 32, Style = (Style)Application.Current.Resources["PlaceholderIconStyle"] };
+        var badge = new Border
+        {
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(150, 0, 0, 0)), CornerRadius = new CornerRadius(3), Padding = new Thickness(5, 1, 5, 2), Margin = new Thickness(6),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Visibility = video ? Visibility.Visible : Visibility.Collapsed,
+            Child = new TextBlock { Text = "\u25B6", FontSize = 11, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+        };
         var panel = new StackPanel
         {
             Tag = item, Width = 160, Margin = new Thickness(6), Spacing = 2,
             Children =
             {
-                new Border { Width = 160, Height = 160, CornerRadius = new CornerRadius(4), Style = (Style)Application.Current.Resources["PlaceholderStyle"], Child = picture },
+                new Border { Width = 160, Height = 160, CornerRadius = new CornerRadius(4), Style = (Style)Application.Current.Resources["PlaceholderStyle"], Child = new Microsoft.UI.Xaml.Controls.Grid { Children = { icon, picture, badge } } },
                 new TextBlock { Text = item.filename, TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock
                 {
@@ -105,7 +150,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
                 },
             },
         };
-        AutomationProperties.SetName(panel, item.filename);
+        AutomationProperties.SetName(panel, video ? $"Video {item.filename}" : item.filename);
         panel.Loaded += async (_, _) => picture.Source ??= await _services.Thumbnails.LoadRecycledAsync(item, _gone.Token);
         return panel;
     }

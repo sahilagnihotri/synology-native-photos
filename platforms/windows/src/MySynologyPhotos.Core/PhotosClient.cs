@@ -46,8 +46,8 @@ public sealed class PhotosClient(IPhotosCore core)
         }
     }
 
-    internal static bool IsBusy(CoreException.Storage e) =>
-        e.message.Contains("busy", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsBusy(Exception error) =>
+        error is CoreException.Storage e && e.message.Contains("busy", StringComparison.OrdinalIgnoreCase);
 }
 
 public static class CoreErrors
