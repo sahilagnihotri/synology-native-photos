@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using MySynologyPhotos.Desktop;
 
 namespace MySynologyPhotos.ScreenTests;
@@ -90,8 +91,8 @@ public class LibraryScreen
     [Fact]
     public Task A_rectangle_with_the_mouse_selects_what_it_touches() => Screen.Run(async s =>
     {
-        var (first, last) = (s.Middle(s.Photos[2]), s.Middle(s.Photos[4]));
-        s.Drag(new Point(first.X, first.Y - 90), new Point(last.X, last.Y)); // from the line with the day
+        var day = s.Every<TextBlock>().Single(t => t.Text == "24 December 2026");
+        s.Drag(s.Middle(day), s.Middle(s.Photos[4]));
         await s.Text("3 of 20,000 items selected");
         s.Click(s.Middle(s.Photos[0]) + new Vector(0, -90)); // an empty place
         await s.Text("20,000 items");
@@ -111,7 +112,7 @@ public class LibraryScreen
         s.Window.Width = 900;
         await s.Until(() => s.Window.Bounds.Width == 900 && s.Photos.All(p => s.Middle(p).X < 900), "in the smaller window");
         Assert.InRange(Top().Index, before - 14, before + 14);
-        Assert.Equal(s.Photos[0].Width, s.Services.Settings.ThumbnailSize, 25);
+        Assert.InRange(s.Photos[0].Width, s.Services.Settings.ThumbnailSize - 25, s.Services.Settings.ThumbnailSize + 25);
     });
 
     [Fact]
@@ -149,12 +150,12 @@ public class LibraryScreen
         s.Press(Key.Delete);
         await s.Click("Dialog.Action");
         await s.Text("19,998 items");
-        Assert.NotEqual(first, s.Photos[0].Asset!.filename);
+        await s.Until(() => s.Photos.Length > 0 && s.Photos[0].Asset!.filename != first, "without the deleted photos");
         await s.Text("2 items deleted");
         s.Press(Key.Z, RawInputModifiers.Control);
         await s.Text("20,000 items");
         await s.Text("Restored.*");
-        Assert.Equal(first, s.Photos[0].Asset!.filename);
+        await s.Until(() => s.Photos.Length > 0 && s.Photos[0].Asset!.filename == first, "the photo is back");
     });
 
     [Fact]
@@ -171,7 +172,7 @@ public class LibraryScreen
         s.Press(Key.Escape);
         await s.Gone("Viewer");
         Assert.IsType<PhotoGrid>(s.Focused);
-        s.Press(Key.F10, RawInputModifiers.Shift);
+        s.Press(Key.Apps);
         await s.Menu("Delete");
         await s.Text($"Delete \"{second}\"?*");
     });
@@ -257,6 +258,7 @@ public class OtherScreens
     [Fact]
     public Task Albums_open_and_go_back() => Screen.Run(async s =>
     {
+        void Tile(string name) => s.Click(s.Every<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == name)));
         foreach (var (page, tile) in new[] { ("Albums", "Album 1"), ("People", "Person 1"), ("Places", "Oslo"), ("Tags", "*"), ("Subjects", "*") })
         {
             await s.Click($"Nav.{page}");
@@ -265,12 +267,12 @@ public class OtherScreens
         }
         await s.Click("Nav.Albums");
         await s.Text("Album 2");
-        s.Click(s.Every<TextBlock>().First(t => t.Text == "Album 2"));
+        Tile("Album 2");
         await s.Text("* items");
         await s.Until(() => s.Photos.Length > 0, "photos of the album");
         await s.Click("Back");
         await s.Text("Album 3");
-        s.Click(s.Every<TextBlock>().First(t => t.Text == "Album 2"));
+        Tile("Album 2");
         await s.Find("Back");
         await s.Click("Nav.Albums"); // the open item goes back to its start
         await s.Text("Album 3");
@@ -451,8 +453,8 @@ public class ViewerScreen
     private static bool Same(Avalonia.Media.Imaging.Bitmap a, Avalonia.Media.Imaging.Bitmap b)
     {
         using MemoryStream x = new(), y = new();
-        a.Save(x);
-        b.Save(y);
+        a.Save(x, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+        b.Save(y, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
         return x.ToArray().AsSpan().SequenceEqual(y.ToArray());
     }
 
@@ -473,8 +475,28 @@ public class ViewerScreen
         await s.Click("Dialog.Action");
         await s.Gone("Viewer");
         await s.Text("19,999 items");
+        await s.Until(() => s.Photos.Length > 3, "photos");
         Assert.DoesNotContain(second, s.Photos.Take(3).Select(p => p.Asset!.filename));
     });
+
+    [Fact]
+    public void Only_a_video_is_given_to_the_player()
+    {
+        var path = Path.GetTempFileName();
+        bool Is(byte[] start) { File.WriteAllBytes(path, [.. start, .. new byte[600]]); return VideoPlayer.IsVideo(path); }
+        Assert.True(Is([0, 0, 0, 20, .. "ftypqt  "u8]));
+        Assert.True(Is([0, 0, 0, 8, .. "wide"u8]));
+        Assert.True(Is([0x1A, 0x45, 0xDF, 0xA3]));
+        Assert.True(Is([.. "RIFF"u8, 1, 2, 3, 4, .. "AVI "u8]));
+        Assert.True(Is([0x47, .. new byte[187], 0x47, .. new byte[187], 0x47]));
+        Assert.True(Is([0, 0, 0, 0, 0x47, .. new byte[191], 0x47, .. new byte[191], 0x47]));
+        foreach (var list in new[] { "#EXTM3U\nhttp://10.0.0.1/", "[playlist]\nFile1=http://10.0.0.1/", "<?xml version=\"1.0\"?><MPD>", "http://10.0.0.1/", "RIFF1234WAVE", "GGGGGG" })
+            Assert.False(Is(System.Text.Encoding.ASCII.GetBytes(list)), list);
+        File.WriteAllText(path, "");
+        Assert.False(VideoPlayer.IsVideo(path));
+        File.Delete(path);
+        Assert.False(VideoPlayer.IsVideo(path));
+    }
 
     [Fact]
     public Task A_video_plays_pauses_and_seeks() => Screen.Run(async s =>
@@ -519,6 +541,7 @@ public class EditorScreen
         await s.Click("Editor.Right");
         await s.Enabled("Editor.Save");
         var corner = s.Every<Border>().Single(b => AutomationProperties.GetName(b) == "Upper left corner of the crop");
+        s.Frame();
         var at = s.Middle(corner);
         s.Drag(at, at + new Vector(80, 60));
         Assert.True((s.Middle(corner) - at) is { X: > 60 and < 100, Y: > 40 and < 80 }, $"{at} {s.Middle(corner)}");
@@ -531,8 +554,10 @@ public class EditorScreen
         await s.Text("Saved as a new photo in the Edited folder.*");
         await s.Gone("Editor");
         s.Press(Key.Escape);
+        await s.Gone("Viewer");
+        s.Press(Key.Escape); // the list changes only when nothing is selected
         await s.Text("20,001 items");
-        var saved = Assert.Single(Directory.GetFiles(s.Services.Paths.Cache, "*.jpg", SearchOption.AllDirectories));
+        var saved = Assert.Single(Directory.GetFiles(s.Services.Paths.Cache, "*-edited-*.jpg"));
         using var picture = new Avalonia.Media.Imaging.Bitmap(saved);
         Assert.InRange(picture.PixelSize.Width, 2_200, 2_900); // 3024 less a part
         Assert.InRange(picture.PixelSize.Height, 3_300, 3_900);

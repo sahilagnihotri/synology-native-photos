@@ -9,7 +9,7 @@ using Avalonia.VisualTree;
 using MySynologyPhotos.Desktop;
 using MySynologyPhotos.Desktop.Demo;
 
-[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelizationMode.None)]
+[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
 
 namespace MySynologyPhotos.ScreenTests;
 
@@ -38,7 +38,7 @@ internal sealed class Screen
         screen.Window.Show();
         try
         {
-            if (signIn && !away) await screen.SignIn();
+            if (signIn && !away) await screen.SignIn(fullBin ? "17,000 items" : "20,000 items");
             await test(screen);
         }
         finally
@@ -51,7 +51,7 @@ internal sealed class Screen
         return true;
     }, CancellationToken.None);
 
-    public async Task SignIn()
+    public async Task SignIn(string count = "20,000 items")
     {
         await Enter("Host", "https://demo-nas");
         await Enter("Username", "demo");
@@ -60,7 +60,9 @@ internal sealed class Screen
         await Click("ApproveCertificate");
         await Enter("Otp", "123456");
         Press(Key.Enter);
-        await Text("*,??? items");
+        await Text(count);
+        await Until(() => Photos.Length > 10 && !Services.Sync.IsRunning, "photos");
+        Frame();
     }
 
     // Looking
@@ -87,7 +89,7 @@ internal sealed class Screen
     /// <summary>Waits for a text. A star stands for any text.</summary>
     public Task Text(string pattern)
     {
-        var regex = new Regex("^" + Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?\\?\\?", "...") + "$", RegexOptions.Singleline);
+        var regex = new Regex("^" + Regex.Escape(pattern).Replace("\\*", ".*") + "$", RegexOptions.Singleline);
         return Until(() => Texts.Any(regex.IsMatch), $"\"{pattern}\"");
     }
     public Control? Focused => Window.FocusManager?.GetFocusedElement() as Control;
@@ -101,14 +103,24 @@ internal sealed class Screen
     public async Task Click(string id)
     {
         await Enabled(id);
-        Window.UpdateLayout();
         Click(await Find(id));
+    }
+
+    /// <summary>What lies where is known only after the next frame.</summary>
+    public void Frame()
+    {
+        for (var i = 0; i < 2; i++) // one hands the changes over, the next one draws them
+        {
+            Dispatcher.UIThread.RunJobs();
+            Window.UpdateLayout();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        }
     }
 
     public void Click(Control c, RawInputModifiers keys = 0, MouseButton button = MouseButton.Left)
     {
         c.BringIntoView();
-        Window.UpdateLayout();
+        Frame();
         var at = Middle(c);
         var top = Window.InputHitTest(at) as Visual;
         Assert.True(top is not null && (c == top || c.IsVisualAncestorOf(top)), $"{AutomationProperties.GetAutomationId(c) ?? c.GetType().Name} is covered by {top}");
@@ -152,6 +164,6 @@ internal sealed class Screen
         if (Environment.GetEnvironmentVariable("SCREENS") is not { } folder) return;
         Directory.CreateDirectory(folder);
         using var frame = Window.CaptureRenderedFrame();
-        frame?.Save(Path.Combine(folder, name + ".png"));
+        frame?.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
     }
 }

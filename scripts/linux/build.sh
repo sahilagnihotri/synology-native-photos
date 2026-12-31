@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the core and the Linux app. Runs on Linux; elsewhere: scripts/linux/docker.sh scripts/linux/build.sh
-#   debug    build/linux/dotnet/bin/MySynologyPhotos.Linux/debug
+#   debug    build/linux/dotnet/bin/MySynologyPhotos.Linux/debug_linux-x64
 #   release  build/linux/app, complete with .NET
 # Usage: scripts/linux/build.sh [debug|release|core-debug|core-release]
 set -euo pipefail

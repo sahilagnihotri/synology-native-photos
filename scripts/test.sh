@@ -8,6 +8,7 @@
 #   scripts/test.sh core             # Rust core tests only (any platform)
 #   scripts/test.sh macos            # macOS app unit tests only
 #   scripts/test.sh windows          # Windows app tests (needs Windows)
+#   scripts/test.sh linux            # Linux app tests (on another system in a container, needs Docker)
 #   scripts/test.sh app              # old name for macos, kept as an alias for now
 #   ADHOC_SIGN=1 scripts/test.sh macos      # signed ad hoc (no keychain access)
 #   scripts/test.sh --include-integration   # also run #[ignore]'d real NAS tests
@@ -22,7 +23,7 @@ WHAT="all"
 CORE_ARGS=()
 for arg in "$@"; do
   case "$arg" in
-    core|macos|windows|all) WHAT="$arg" ;;
+    core|macos|windows|linux|all) WHAT="$arg" ;;
     app) warn "'app' is the old name for 'macos'; use 'macos'."; WHAT="macos" ;;
     --include-integration) CORE_ARGS+=(--include-integration) ;;
     *) err "unknown argument: $arg (see the usage at the top of this script)"; exit 2 ;;
@@ -48,10 +49,16 @@ run_windows() {
   pwsh -NoProfile -File "$SCRIPT_DIR/windows/test-app.ps1"
 }
 
+run_linux() {
+  step "Linux app tests"
+  if [ "$(uname -s)" = Linux ]; then "$SCRIPT_DIR/linux/test.sh"; else "$SCRIPT_DIR/linux/docker.sh" scripts/linux/test.sh; fi
+}
+
 case "$WHAT" in
   core)    run_core ;;
   macos)   run_macos ;;
   windows) run_windows ;;
+  linux)   run_linux ;;
   all)     run_core; echo; run_macos; echo; run_windows ;;
 esac
 
