@@ -1,0 +1,54 @@
+using System.Text.Json;
+
+namespace MySynologyPhotos;
+
+/// <summary>Preferences that are not secret, in one JSON file.</summary>
+public sealed class AppSettings
+{
+    public string Host { get; set; } = "";
+    public string Username { get; set; } = "";
+    public bool RememberMe { get; set; } = true;
+    public double ThumbnailSize { get; set; } = 160;
+    public string Theme { get; set; } = "Default";
+    public int OriginalsLimitMegabytes { get; set; } = 2048;
+
+    private string? _path;
+
+    public static AppSettings Load(string path)
+    {
+        AppSettings? settings = null;
+        try { settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        settings ??= new AppSettings();
+        settings._path = path;
+        return settings;
+    }
+
+    /// <summary>Best effort: losing a preference must never stop the app.</summary>
+    public void Save()
+    {
+        if (_path is null) return;
+        try
+        {
+            var temp = _path + ".new";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this));
+            File.Move(temp, _path, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+public sealed record AppPaths(string Database, string Cache, string Settings)
+{
+    public static AppPaths Under(string root) =>
+        new(Path.Combine(root, "db"), Path.Combine(root, "cache"), Path.Combine(root, "settings.json"));
+
+    public static AppPaths Standard() => Under(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MySynologyPhotos"));
+
+    public void Create()
+    {
+        Directory.CreateDirectory(Database);
+        Directory.CreateDirectory(Cache);
+    }
+}

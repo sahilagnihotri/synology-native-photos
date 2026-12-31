@@ -8,7 +8,8 @@ Stages:
   core     fmt      cargo fmt --all --check
            clippy   cargo clippy --workspace --all-targets -- -D warnings
            test     cargo test --workspace
-  windows  app      Windows app tests (there is no Windows app yet, so SKIP)
+  windows  bindings build-core.ps1 -CheckBindings (the tracked C# bindings match the core)
+           app      test-app.ps1 (Windows app tests, Debug and Release)
 
 The bash script tests under scripts/tests are not run here; ci.sh runs them.
 
@@ -76,13 +77,9 @@ function Invoke-Core {
 }
 
 function Invoke-WindowsApp {
-    # Anything beyond the placeholder README means the app has started.
-    $appFiles = Get-ChildItem (Join-Path $Repo 'platforms\windows') -Exclude 'README.md' -ErrorAction SilentlyContinue
-    if ($appFiles) {
-        Add-Result 'app' 'FAIL' '(a Windows app exists but this stage is not wired up yet)'
-    } else {
-        Add-Result 'app' 'SKIP' '(no Windows app yet)'
-    }
+    $scripts = Join-Path $Repo 'scripts\windows'
+    Invoke-Stage 'bindings' @('pwsh', '-NoProfile', '-File', "$scripts\build-core.ps1", '-CheckBindings')
+    Invoke-Stage 'app' @('pwsh', '-NoProfile', '-File', "$scripts\test-app.ps1")
 }
 
 switch ($What) {

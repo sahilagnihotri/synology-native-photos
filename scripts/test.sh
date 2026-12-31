@@ -7,7 +7,7 @@
 #   scripts/test.sh                  # everything that applies on this host
 #   scripts/test.sh core             # Rust core tests only (any platform)
 #   scripts/test.sh macos            # macOS app unit tests only
-#   scripts/test.sh windows          # Windows app tests (no app yet, so a no-op)
+#   scripts/test.sh windows          # Windows app tests (needs Windows)
 #   scripts/test.sh app              # old name for macos, kept as an alias for now
 #   ADHOC_SIGN=1 scripts/test.sh macos      # signed ad hoc (no keychain access)
 #   scripts/test.sh --include-integration   # also run #[ignore]'d real NAS tests
@@ -40,8 +40,12 @@ run_macos() {
 }
 
 run_windows() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *) warn "Windows app tests need Windows; skipping."; return 0 ;;
+  esac
   step "Windows app tests"
-  warn "there is no Windows app yet (platforms/windows); nothing to test."
+  pwsh -NoProfile -File "$SCRIPT_DIR/windows/test-app.ps1"
 }
 
 case "$WHAT" in

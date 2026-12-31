@@ -1,0 +1,64 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace MySynologyPhotos.Trash;
+
+/// <summary>
+/// The recycle bin. The only place with a permanent delete, which works only on
+/// the exact paths the user was asked about.
+/// </summary>
+public sealed partial class RecentlyDeletedModel(PhotosClient client) : ObservableObject
+{
+    public sealed class EmptyRequest
+    {
+        internal EmptyRequest(string[] paths) => Paths = paths;
+        internal string[] Paths { get; }
+        internal bool Used { get; set; }
+        public string Message => Paths.Length == 1
+            ? "This permanently deletes 1 item. This cannot be undone."
+            : $"This permanently deletes {Paths.Length:N0} items. This cannot be undone.";
+    }
+
+    [ObservableProperty] public partial IReadOnlyList<RecycleItem> Items { get; private set; } = [];
+    [ObservableProperty] public partial bool IsBusy { get; private set; }
+    [ObservableProperty] public partial string? Error { get; private set; }
+    public bool IsTruncated => Items.Count >= RecycleBin.Maximum;
+
+    /// <summary>Files came back to the library.</summary>
+    public event Action? Restored;
+
+    public Task LoadAsync() => Run(() => Task.CompletedTask, "Could not load Recently Deleted.");
+
+    public async Task RestoreAsync(IEnumerable<RecycleItem> items)
+    {
+        string[] paths = [.. items.Select(i => i.recyclePath)];
+        if (paths.Length == 0 || IsBusy) return;
+        await Run(() => client.Remote(c => c.RestoreRecentlyDeleted(paths)), "Could not restore the selected items.");
+        // Also after an error: the core stops at the first failure, and the ones before it came back.
+        Restored?.Invoke();
+    }
+
+    public EmptyRequest? RequestEmpty(IEnumerable<RecycleItem> items)
+    {
+        string[] paths = [.. items.Select(i => i.recyclePath)];
+        return paths.Length == 0 ? null : new EmptyRequest(paths);
+    }
+
+    public async Task ConfirmEmptyAsync(EmptyRequest request)
+    {
+        if (request.Used || IsBusy) return;
+        request.Used = true;
+        await Run(() => client.Remote(c => c.EmptyRecentlyDeleted(request.Paths)), "Could not permanently delete the selected items.");
+    }
+
+    /// <summary>Runs an action, then lists the bin again whatever happened, because an action can end halfway.</summary>
+    private async Task Run(Func<Task> action, string fallback)
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        string? error = null;
+        try { await action(); } catch (Exception e) { error = e.UserMessage(fallback); }
+        try { Items = await RecycleBin.ListAsync(client); } catch (Exception e) { error ??= e.UserMessage(fallback); }
+        Error = error;
+        IsBusy = false;
+    }
+}

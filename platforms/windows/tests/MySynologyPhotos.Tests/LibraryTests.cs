@@ -1,0 +1,308 @@
+using MySynologyPhotos.Editing;
+using MySynologyPhotos.Library;
+using MySynologyPhotos.Map;
+
+namespace MySynologyPhotos.Tests;
+
+public class GridLayoutTests
+{
+    private static readonly DayCount[] Days = [new(172800, 5), new(86400, 1), new(long.MinValue, 7)];
+    private static GridLayout Layout(double width = 12 * 2 + 3 * 100 + 2 * 4) => new(Days, 13, width, 100);
+
+    [Fact]
+    public void Cells_are_placed_in_rows_under_their_day()
+    {
+        var l = Layout();
+        Assert.Equal((3, 100.0), (l.Columns, l.CellSize));
+        Assert.Equal(new CellRect(12, 44, 100), l.RectOf(0));
+        Assert.Equal(new CellRect(116, 148, 100), l.RectOf(4));
+        Assert.Equal(new CellRect(12, 252 + 44, 100), l.RectOf(5));
+        Assert.Equal(252 + 148 + 44 + 3 * 104 + 12, l.Height);
+    }
+
+    [Fact]
+    public void Visible_matches_a_plain_search_for_every_band()
+    {
+        foreach (var l in new[] { Layout(), new GridLayout([], 13, 332, 100), new GridLayout(Days, 13, 900, 60) })
+            for (double top = 0; top < l.Height; top += 7)
+                foreach (var height in new[] { 1.0, 90, 400 })
+                {
+                    var (first, last) = l.Visible(top, top + height);
+                    var expected = Enumerable.Range(0, 13).Where(i => l.RectOf(i) is var r && r.Y < top + height && r.Y + r.Size > top);
+                    Assert.All(expected, i => Assert.InRange(i, first, last));
+                    Assert.True(last - first < 13 && first >= 0);
+                }
+        Assert.Equal((0, 2), Layout().Visible(44, 100)); // and not more than needed
+    }
+
+    [Fact]
+    public void A_point_finds_its_photo_and_gaps_find_none()
+    {
+        var l = Layout();
+        for (var i = 0; i < 13; i++)
+        {
+            var r = l.RectOf(i);
+            Assert.Equal(i, l.IndexAt(r.X + 50, r.Y + 50));
+            Assert.Equal(-1, l.IndexAt(r.X + 102, r.Y + 50));
+        }
+        Assert.Equal(-1, l.IndexAt(50, 20));                 // header
+        Assert.Equal(-1, l.IndexAt(12 + 2 * 104 + 50, 198)); // empty end of a row
+        Assert.Equal(-1, l.IndexAt(50, l.Height + 500));
+    }
+
+    [Fact]
+    public void Arrow_keys_cross_days()
+    {
+        var l = Layout();
+        Assert.Equal(5, l.Move(3, GridMove.Down, 300)); // day 2 has one photo
+        Assert.Equal(5, l.Move(4, GridMove.Down, 300));
+        Assert.Equal(3, l.Move(5, GridMove.Up, 300));
+        Assert.Equal(6, l.Move(5, GridMove.Down, 300));
+        Assert.Equal(12, l.Move(12, GridMove.Down, 300));
+        Assert.Equal(12, l.Move(12, GridMove.Right, 300));
+        Assert.Equal(0, l.Move(-1, GridMove.Right, 300));
+        Assert.Equal(12, l.Move(0, GridMove.PageDown, 1e6));
+    }
+
+    [Fact]
+    public void Days_that_do_not_add_up_are_not_used() => Assert.Empty(new GridLayout(Days, 12, 500, 100).Days);
+
+    [Fact]
+    public void Titles() => Assert.Equal(("3 January 1970", "Unknown Date"), (GridLayout.DayTitle(172800), GridLayout.DayTitle(long.MinValue)));
+}
+
+public class PhotoSourceTests
+{
+    private readonly FakeCore _fake;
+    private readonly PhotoSource _source;
+    private readonly PhotosClient _client;
+    private int _total = 25;
+
+    public PhotoSourceTests()
+    {
+        (var core, _fake) = FakeCore.Create();
+        _client = Make.Client(core);
+        _source = new(_client, 10);
+        Asset[] Page(object? offset, object? limit) =>
+            [.. Enumerable.Range(0, _total).Skip((int)(uint)offset!).Take((int)(uint)limit!).Select(i => Make.Asset(i))];
+        _fake.On("AssetCount", _ => (ulong)_total).On("DateHistogram", _ => new[] { new DayCount(0, (uint)_total) })
+             .On("FetchAssets", a => Page(a[1], a[2])).On("FetchAssetsFor", a => Page(a[1], a[2]))
+             .On("SearchAssetsFiltered", a => Page(a[2], a[3]));
+    }
+
+    private static readonly PhotoQuery Favorites = new PhotoQuery.Collection(new DiscoveryCollection.Favorites());
+
+    [Fact]
+    public void Pages_load_once_and_only_where_needed() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.Equal(25, _source.Count);
+        await Task.WhenAll(_source.EnsureAsync(12, 14), _source.EnsureAsync(12, 14));
+        await _source.EnsureAsync(10, 19);
+        Assert.Equal(1, _fake.Count("FetchAssets"));
+        Assert.Equal(12, _source[12]!.id);
+        Assert.Null(_source[0]);
+    });
+
+    [Fact]
+    public void A_list_without_a_total_grows_to_its_real_end() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        Assert.Equal(11, _source.Count);
+        await _source.EnsureAsync(10, 10);
+        await _source.EnsureAsync(20, 20);
+        Assert.Equal(25, _source.Count);
+        _total = 20;
+        await _source.ShowAsync(Favorites);
+        await _source.EnsureAsync(10, 10);
+        await _source.EnsureAsync(20, 20);
+        Assert.Equal(20, _source.Count);
+    });
+
+    [Fact]
+    public void A_late_page_of_an_old_list_is_dropped() => UiThread.Run(async () =>
+    {
+        using var gate = new ManualResetEventSlim();
+        _fake.On("SearchAssetsFiltered", _ => { gate.Wait(5000); return new[] { Make.Asset(999) }; });
+        var slow = _source.ShowAsync(new PhotoQuery.Search("cat", new SearchFilters(null, null)));
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        await _source.EnsureAsync(0, 0);
+        gate.Set();
+        await slow;
+        Assert.Equal((0L, 25), (_source[0]!.id, _source.Count));
+    });
+
+    [Fact]
+    public void A_failed_page_is_reported_and_not_asked_for_in_a_loop() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        _fake.On("FetchAssets", _ => throw new CoreException.Network("down"));
+        for (var i = 0; i < 3; i++) await _source.EnsureAsync(0, 5);
+        Assert.Contains("down", _source.Error);
+        Assert.Equal(1, _fake.Count("FetchAssets"));
+        await _source.ReloadAsync();
+        await _source.EnsureAsync(0, 5);
+        Assert.Equal(2, _fake.Count("FetchAssets"));
+    });
+
+    [Fact]
+    public void A_reload_keeps_showing_photos_only_while_the_places_still_fit() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        await _source.EnsureAsync(0, 5);
+        await _source.ReloadAsync();
+        Assert.NotNull(_source[3]);
+        await _source.EnsureAsync(0, 5);
+        _total = 24;
+        await _source.ReloadAsync();
+        Assert.Null(_source[3]);
+    });
+
+    [Fact]
+    public void A_selection_resolves_to_all_its_photos_or_to_nothing() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.Equal([2L, 24L], (await _source.ResolveAsync([24, 2]))!.Select(a => a.id));
+        Assert.Null(await _source.ResolveAsync([2, 30]));
+        _fake.On("FetchAssets", _ => throw new CoreException.Network("down"));
+        await _source.ReloadAsync();
+        Assert.Null(await _source.ResolveAsync([2]));
+    });
+
+    [Fact]
+    public void A_selection_does_not_resolve_when_the_list_changes_meanwhile() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        using var gate = new ManualResetEventSlim();
+        _fake.On("FetchAssets", _ => { gate.Wait(5000); return new[] { Make.Asset(2) }; });
+        var selected = _source.ResolveAsync([0]);
+        await _source.ShowAsync(Favorites); // other photos now sit in the same places
+        Assert.NotNull(_source[0]);
+        gate.Set();
+        Assert.Null(await selected);
+    });
+
+    [Fact]
+    public void A_busy_index_is_tried_again_and_another_error_is_not() => UiThread.Run(async () =>
+    {
+        var calls = 0;
+        _fake.On("AssetCount", _ => ++calls < 3 ? throw new CoreException.Storage("store busy") : 7UL);
+        Assert.Equal(7UL, await _client.Local(c => c.AssetCount(Space.Personal)));
+        calls = 0;
+        _fake.On("AssetCount", _ => { calls++; throw new CoreException.Storage("disk full"); });
+        await Assert.ThrowsAsync<CoreException.Storage>(() => _client.Local(c => c.AssetCount(Space.Personal)));
+        Assert.Equal(1, calls);
+    });
+
+    [Fact]
+    public void First_a_full_import_then_only_changes() => UiThread.Run(async () =>
+    {
+        var complete = false;
+        _fake.On("CrawlProgress", _ => new CrawlProgress(Space.Personal, 0, 0, complete))
+             .On("CrawlSpace", _ => { complete = true; return new CrawlProgress(Space.Personal, 25, 25, true); })
+             .On("ReconcileDelta", _ => new CrawlProgress(Space.Personal, 26, 26, true));
+        var sync = new SyncModel(_client);
+        await sync.SyncAsync(Space.Personal);
+        Assert.Equal("25 items", sync.Status);
+        await sync.SyncIfDueAsync(Space.Personal, SyncModel.MinimumInterval);
+        Assert.Equal(0, _fake.Count("ReconcileDelta"));
+        await sync.SyncAsync(Space.Personal);
+        Assert.Equal((1, 1), (_fake.Count("CrawlSpace"), _fake.Count("ReconcileDelta")));
+    });
+
+    [Fact]
+    public void Tiles_page_to_the_end_and_leave_out_hidden_people() => UiThread.Run(async () =>
+    {
+        _fake.On("FetchPeople", a => Enumerable.Range((int)(uint)a[0]!, (uint)a[0]! == 0 ? 500 : 2)
+            .Select(i => new Person(i, i == 1 ? "" : $"P{i}", 1, null, i != 0)).ToArray());
+        var tiles = await Tile.LoadAsync(_client, TileKind.People);
+        Assert.Equal(501, tiles.Count);
+        Assert.Equal(("Unnamed", "1 item"), (tiles[0].Title, tiles[0].Caption));
+    });
+}
+
+public class SmallRulesTests
+{
+    [Fact]
+    public void Selection_follows_click_control_and_shift()
+    {
+        var s = new Selection();
+        s.Only(5); s.ExtendTo(8);
+        Assert.Equal([5, 6, 7, 8], s.Items.Order());
+        s.ExtendTo(3);
+        Assert.Equal([3, 4, 5], s.Items.Order());
+        s.Toggle(4); s.Toggle(9);
+        Assert.Equal([3, 5, 9], s.Items.Order());
+        Assert.Equal(9, s.Focus);
+        s.Reset();
+        Assert.Equal((0, -1), (s.Count, s.Focus));
+    }
+
+    [Fact]
+    public void Filter_days_cover_the_whole_last_day()
+    {
+        var f = new FilterQuery(From: new(2025, 3, 1), To: new(2025, 3, 1));
+        Assert.Equal(86399, f.TakenBefore - f.TakenAfter);
+        Assert.True(f.IsActive);
+        Assert.False(f.UsesServer);
+        Assert.True(new FilterQuery(PlaceId: 1).UsesServer);
+        Assert.False(new FilterQuery().IsActive);
+    }
+
+    [Theory]
+    [InlineData("83000", "1:23"), InlineData("3723000", "1:02:03"), InlineData("0", null), InlineData("abc", "abc"), InlineData("NaN", null)]
+    public void Durations(string raw, string? expected) => Assert.Equal(expected, AssetInfo.Duration(raw));
+
+    [Fact]
+    public void Info_leaves_out_what_is_unknown()
+    {
+        var rows = AssetInfo.Rows(Make.Asset(1, size: 3 << 20));
+        Assert.Contains(("Size", "3 MB"), rows);
+        Assert.DoesNotContain(rows, r => r.Label is "Camera" or "Rating" or "Location" or "Duration");
+        Assert.Equal("★★★☆☆", AssetInfo.Stars(3));
+    }
+
+    [Fact]
+    public void A_crop_stays_inside_the_picture()
+    {
+        Assert.Equal((0u, 0u, 4000u, 3000u), Crop.Full.Pixels(4000, 3000));
+        Assert.Equal((1000u, 750u, 2000u, 1500u), new Crop(.25, .25, .75, .75).Pixels(4000, 3000));
+        Assert.Equal((0u, 0u, 1u, 1u), new Crop(.5, .5, .52, .52).Pixels(1, 1));
+        var moved = new Crop(.2, .2, .6, .6).Drag(5, -5, true, true, true, true);
+        Assert.Equal((.6, 0.0, 1.0, .4), (Math.Round(moved.Left, 9), moved.Top, moved.Right, Math.Round(moved.Bottom, 9)));
+        Assert.Equal(.6 - Crop.Smallest, new Crop(.2, .2, .6, .6).Drag(5, 0, true, false, false, false).Left);
+    }
+
+    [Theory]
+    [InlineData("IMG_1.HEIC", "IMG_1-edited-20260102-030405.jpg"), InlineData("../../evil.jpg", "evil-edited-20260102-030405.jpg")]
+    [InlineData(@"a\b.png", "b-edited-20260102-030405.jpg"), InlineData(".jpg", "photo-edited-20260102-030405.jpg")]
+    public void An_edited_copy_never_has_the_original_name(string original, string expected) =>
+        Assert.Equal(expected, EditedCopy.FileName(original, new(2026, 1, 2, 3, 4, 5)));
+
+    [Fact]
+    public void Map_leaves_out_bad_positions_and_groups_neighbours()
+    {
+        var photos = MapModel.Locate([Make.Asset(1, latitude: 59.9, longitude: 10.7), Make.Asset(2, latitude: 59.91, longitude: 10.71),
+            Make.Asset(3, latitude: -33, longitude: 151), Make.Asset(4, latitude: 0, longitude: 0), Make.Asset(5),
+            Make.Asset(6, latitude: double.NaN, longitude: 3), Make.Asset(7, latitude: 95, longitude: 3)]);
+        Assert.Equal([1L, 2, 3], photos.Select(p => p.Asset.id));
+        Assert.Equal(2, MapModel.Group(photos, 1000).Count);
+        Assert.Equal(3, MapModel.Group(photos, 1e8).Count);
+        Assert.Equal((0.5, 0.5), Projection.Project(0, 0));
+    }
+
+    [Fact]
+    public void Settings_survive_a_damaged_file()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"msp-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, "{ not json");
+            var s = AppSettings.Load(path);
+            s.Host = "https://nas";
+            s.Save();
+            Assert.Equal("https://nas", AppSettings.Load(path).Host);
+        }
+        finally { File.Delete(path); }
+    }
+}

@@ -1,0 +1,218 @@
+using MySynologyPhotos.Auth;
+
+namespace MySynologyPhotos.Tests;
+
+public class SignInTests
+{
+    private static readonly byte[] Der = [1, 2, 3], OtherDer = [9, 9];
+    private readonly MemorySecrets _store = new();
+    private readonly AppSettings _settings = new();
+    private readonly IPhotosCore _core;
+    private readonly FakeCore _fake;
+    private readonly AccountSecrets _secrets;
+
+    public SignInTests()
+    {
+        (_core, _fake) = FakeCore.Create();
+        _secrets = new(_store);
+        _fake.On("FetchCertificate", _ => new CertInfo(Der, "aa", "nas"))
+             .On("Login", _ => new Session("sid", "token", "me", "device"));
+    }
+
+    private SignInModel Model() => new(Make.Client(_core), _secrets, _settings) { Host = "nas:5001", Username = "me", Password = "pw" };
+
+    [Fact]
+    public async Task Nothing_is_sent_before_the_certificate_is_approved()
+    {
+        var m = Model();
+        await m.SubmitAsync();
+        Assert.Equal(SignInStage.NeedsCertificate, m.Stage);
+        Assert.Equal(0, _fake.Count("Login"));
+
+        await m.ApproveCertificateAsync();
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+        var connection = (Connection)_fake.Calls.Single(c => c.Name == "Login").Args[0]!;
+        Assert.Equal(Der, connection.pinnedCertDer);
+        Assert.False(connection.allowUntrustedTls);
+        Assert.True(connection.verifyTls);
+        Assert.Equal("https://nas:5001", connection.host);
+        Assert.Equal("", m.Password);
+    }
+
+    [Fact]
+    public async Task Rejecting_the_certificate_sends_nothing_and_stores_nothing()
+    {
+        var m = Model();
+        await m.SubmitAsync();
+        m.RejectCertificate();
+        await m.ApproveCertificateAsync();
+        Assert.Equal(0, _fake.Count("Login"));
+        Assert.Empty(_store.Items);
+    }
+
+    [Fact]
+    public async Task An_approval_does_not_carry_over_to_an_edited_address()
+    {
+        var m = Model();
+        await m.SubmitAsync();
+        m.Host = "other:5001";
+        await m.ApproveCertificateAsync();
+        Assert.Equal(0, _fake.Count("Login"));
+        Assert.Empty(_store.Items);
+    }
+
+    [Theory]
+    [InlineData("http://nas:5001"), InlineData("HTTP://nas"), InlineData("ftp://nas"), InlineData(""), InlineData("https://")]
+    [InlineData("https://user:pw@nas"), InlineData("nas/path"), InlineData("nas:99999")]
+    public async Task An_address_that_is_not_plain_https_is_refused(string host)
+    {
+        var m = Model();
+        m.Host = host;
+        await m.SubmitAsync();
+        Assert.Equal(SignInStage.Ready, m.Stage);
+        Assert.NotNull(m.Message);
+        Assert.Empty(_fake.Calls);
+    }
+
+    [Theory]
+    [InlineData("nas"), InlineData("HTTPS://nas:5001/"), InlineData(" 192.168.1.10:5001 "), InlineData("[::1]:5001")]
+    public void Usual_addresses_are_accepted(string host)
+    {
+        Assert.Null(SignInModel.HostProblem(host));
+        Assert.StartsWith("https://", SignInModel.CleanHost(host));
+    }
+
+    [Fact]
+    public async Task The_code_is_asked_for_and_then_sent()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("Login", a => a[3] is null ? throw new CoreException.OtpRequired() : new Session("sid", null, "me", "device"));
+        var m = Model();
+        await m.SubmitAsync();
+        Assert.True(m.ShowOtp);
+        m.OtpCode = " 123456 ";
+        await m.SubmitAsync();
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+        Assert.Equal("123456", _fake.Calls.Last().Args[3]);
+        Assert.Equal("device", _secrets.LoadDeviceToken("https://nas:5001", "me"));
+    }
+
+    [Fact]
+    public async Task A_trusted_device_token_is_reused()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _secrets.SaveDeviceToken("https://nas:5001", "me", "trusted");
+        await Model().SubmitAsync();
+        Assert.Equal("trusted", _fake.Calls.Single(c => c.Name == "Login").Args[4]);
+    }
+
+    [Fact]
+    public async Task A_replaced_certificate_is_shown_as_changed_and_not_trusted()
+    {
+        _secrets.SaveCertificate("https://nas:5001", OtherDer);
+        _fake.On("Login", _ => throw new CoreException.Network("tls"));
+        var m = Model();
+        await m.SubmitAsync();
+        Assert.Equal(SignInStage.NeedsCertificate, m.Stage);
+        Assert.True(m.CertificateChanged);
+        Assert.Equal(OtherDer, _secrets.LoadCertificate("https://nas:5001"));
+    }
+
+    [Fact]
+    public async Task A_network_problem_with_the_same_certificate_is_just_that()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("Login", _ => throw new CoreException.Network("down"));
+        var m = Model();
+        await m.SubmitAsync();
+        Assert.Equal(SignInStage.Ready, m.Stage);
+        Assert.Contains("down", m.Message);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task The_session_is_kept_only_when_asked(bool remember)
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        var m = Model();
+        m.RememberMe = remember;
+        await m.SubmitAsync();
+        Assert.Equal(remember, _secrets.LoadSession("https://nas:5001", "me") is not null);
+    }
+
+    [Theory, InlineData(SessionState.Valid, true), InlineData(SessionState.Expired, false)]
+    public async Task A_remembered_session_continues_while_the_NAS_accepts_it(SessionState state, bool expected)
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        await Model().SubmitAsync();
+        _fake.On("RestoreSession", _ => state);
+        var m = Model();
+        Assert.Equal(expected, await m.RestoreAsync());
+        Assert.Equal(expected ? SignInStage.SignedIn : SignInStage.Ready, m.Stage);
+        Assert.Equal(Der, ((Connection)_fake.Calls.Last().Args[0]!).pinnedCertDer);
+    }
+
+    [Fact]
+    public async Task An_unreachable_NAS_keeps_the_remembered_session()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        await Model().SubmitAsync();
+        _fake.On("RestoreSession", _ => throw new CoreException.Network("down"));
+        Assert.False(await Model().RestoreAsync());
+        Assert.NotNull(_secrets.LoadSession("https://nas:5001", "me"));
+    }
+
+    [Fact]
+    public async Task Sign_out_forgets_the_session_even_when_the_NAS_is_unreachable()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        var m = Model();
+        await m.SubmitAsync();
+        m.Host = "edited";
+        _fake.On("SignOut", _ => throw new CoreException.Network("down"));
+        await m.SignOutAsync();
+        Assert.Equal(SignInStage.Ready, m.Stage);
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
+    }
+
+    [Fact]
+    public async Task A_refused_session_in_use_raises_SessionLost_but_a_failed_sign_in_does_not()
+    {
+        var client = Make.Client(_core);
+        var lost = 0;
+        client.SessionLost += () => lost++;
+        _fake.On("Login", _ => throw new CoreException.Auth("bad")).On("FetchPeople", _ => throw new CoreException.Auth("expired"));
+        await Assert.ThrowsAsync<CoreException.Auth>(() => client.Account(c => c.Login(null!, "", "", null, null)));
+        Assert.Equal(0, lost);
+        await Assert.ThrowsAsync<CoreException.Auth>(() => client.Remote(c => c.FetchPeople(0, 1)));
+        Assert.Equal(1, lost);
+    }
+
+    /// <summary>The real Credential Manager, under a name of its own that is removed again.</summary>
+    [Fact]
+    public void Credential_manager_keeps_small_and_large_values()
+    {
+        // Windows mixes up entries when two processes write at once, so runs of this test take turns.
+        using var turn = new Mutex(false, @"Local\MySynologyPhotos.Tests.Credentials");
+        try { Assert.True(turn.WaitOne(TimeSpan.FromSeconds(60))); } catch (AbandonedMutexException) { }
+        var store = new CredentialManagerStore($"MySynologyPhotos.Tests.{Guid.NewGuid():N}");
+        try
+        {
+            foreach (var size in new[] { 0, 10, 2556, 2557, 2560, 9000 })
+            {
+                var value = new byte[size];
+                Random.Shared.NextBytes(value);
+                store.Write("x", value);
+                Assert.Equal(value, store.Read("x"));
+            }
+            store.Write("x", [1]);
+            Assert.Equal([1], store.Read("x")!);
+        }
+        finally
+        {
+            store.Delete("x");
+            var left = store.Read("x");
+            turn.ReleaseMutex();
+            Assert.Null(left);
+        }
+    }
+}

@@ -1,0 +1,122 @@
+using MySynologyPhotos.Trash;
+
+namespace MySynologyPhotos.Tests;
+
+public class DeleteTests
+{
+    private readonly FakeCore _fake;
+    private readonly DeleteModel _model;
+    private readonly PhotosClient _client;
+
+    public DeleteTests()
+    {
+        (var core, _fake) = FakeCore.Create();
+        _client = Make.Client(core);
+        _model = new(_client);
+        _fake.On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null).On("RecycleBinStatus", _ => RecycleBinStatus.Enabled);
+    }
+
+    private async Task<DeleteCheck.Ask> Ask(params Asset[] assets) =>
+        Assert.IsType<DeleteCheck.Ask>(await _model.CheckAsync(Space.Personal, assets));
+
+    [Fact]
+    public async Task Asking_deletes_nothing_and_confirming_deletes_exactly_those()
+    {
+        var ask = await Ask(Make.Asset(1), Make.Asset(2));
+        Assert.Contains("can be restored", ask.Message);
+        Assert.Equal(0, _fake.Count("DeleteAssets"));
+        Assert.Null(await _model.ConfirmAsync(ask.Request));
+        await _model.ConfirmAsync(ask.Request); // a second click
+        Assert.Equal(new long[] { 1, 2 }, _fake.Calls.Single(c => c.Name == "DeleteAssets").Args[1]);
+    }
+
+    [Fact]
+    public async Task A_recycle_bin_that_is_off_refuses()
+    {
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Disabled);
+        Assert.IsType<DeleteCheck.Refuse>(await _model.CheckAsync(Space.Personal, [Make.Asset(1)]));
+        Assert.Equal(0, _fake.Count("DeleteAssets"));
+    }
+
+    [Fact]
+    public async Task A_failed_check_refuses()
+    {
+        _fake.On("RecycleBinStatus", _ => throw new CoreException.Network("down"));
+        Assert.IsType<DeleteCheck.Refuse>(await _model.CheckAsync(Space.Personal, [Make.Asset(1)]));
+    }
+
+    [Fact]
+    public async Task An_unknown_recycle_bin_warns()
+    {
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Unknown);
+        var ask = await Ask(Make.Asset(1));
+        Assert.Contains("permanent and cannot be undone", ask.Message);
+        Assert.DoesNotContain("can be restored", ask.Message);
+    }
+
+    [Fact]
+    public async Task Undo_restores_the_exact_file()
+    {
+        await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
+        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 6, "old"), Make.Recycled("A.jpg", 5, "new") });
+        Assert.Null(await _model.UndoAsync());
+        Assert.Equal(new[] { "/home/#recycle/Photos/new/A.jpg" }, _fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]);
+        Assert.False(_model.CanUndo);
+    }
+
+    [Fact]
+    public async Task Undo_never_guesses_between_equal_files()
+    {
+        await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
+        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 5, "x"), Make.Recycled("A.jpg", 5, "y") });
+        Assert.Contains("Recently Deleted", await _model.UndoAsync());
+        Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
+    }
+
+    [Fact]
+    public void Undo_skips_unknown_sizes_and_twins_among_the_deleted()
+    {
+        Assert.Empty(DeleteModel.Match([Make.Asset(1, "A.jpg", null)], [Make.Recycled("A.jpg", 0)]));
+        Assert.Empty(DeleteModel.Match([Make.Asset(1, "A.jpg", 5), Make.Asset(2, "A.jpg", 5)], [Make.Recycled("A.jpg", 5)]));
+    }
+
+    [Fact]
+    public async Task A_failed_delete_leaves_nothing_to_undo()
+    {
+        _fake.On("DeleteAssets", _ => throw new CoreException.Network("down"));
+        Assert.NotNull(await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request));
+        Assert.False(_model.CanUndo);
+    }
+
+    [Fact]
+    public async Task Permanent_delete_takes_only_the_paths_that_were_asked_about()
+    {
+        var items = new List<RecycleItem> { Make.Recycled("a"), Make.Recycled("b") };
+        _fake.On("FetchRecentlyDeleted", _ => items.ToArray()).On("EmptyRecentlyDeleted", _ => null);
+        var trash = new RecentlyDeletedModel(_client);
+        await trash.LoadAsync();
+        var request = trash.RequestEmpty([trash.Items[0]])!;
+        Assert.Contains("1 item", request.Message);
+        Assert.Equal(0, _fake.Count("EmptyRecentlyDeleted"));
+        await trash.ConfirmEmptyAsync(request);
+        await trash.ConfirmEmptyAsync(request);
+        Assert.Equal(new[] { items[0].recyclePath }, _fake.Calls.Single(c => c.Name == "EmptyRecentlyDeleted").Args[0]);
+        Assert.Null(trash.RequestEmpty([]));
+    }
+
+    [Fact]
+    public async Task A_restore_that_stops_halfway_shows_the_error_and_the_new_list()
+    {
+        var items = new List<RecycleItem> { Make.Recycled("a"), Make.Recycled("b") };
+        _fake.On("FetchRecentlyDeleted", _ => items.ToArray())
+             .On("RestoreRecentlyDeleted", _ => { items.RemoveAt(0); throw new CoreException.Network("cut"); });
+        var trash = new RecentlyDeletedModel(_client);
+        await trash.LoadAsync();
+        var restored = 0;
+        trash.Restored += () => restored++;
+        await trash.RestoreAsync(trash.Items);
+        Assert.Contains("cut", trash.Error);
+        Assert.Single(trash.Items);
+        Assert.Equal(1, restored);
+    }
+}
