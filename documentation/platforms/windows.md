@@ -2,7 +2,9 @@
 
 A WinUI 3 app in C# with the features of the Mac app: library and Shared Space,
 viewer, video, delete with undo and Recently Deleted, albums, people, places,
-subjects, tags, favorites, search, filters, map and the editor. Design and decisions:
+subjects, tags, favorites, search, filters, map and the editor. Unlike the Mac app
+it can also make and delete albums, and change what is in them and in Favorites
+(not in shared or smart albums). Design and decisions:
 `documentation/plans/done/2026-12-31-windows-app.md`.
 
 Different from the Mac app on purpose:

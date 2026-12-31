@@ -235,7 +235,10 @@ purpose, so a change in one is easy to find in the other.
 `platforms/linux/package` has these files: `control.in` (name and description),
 `depends` and `recommends` (packages the app needs or can use, with the reason),
 `mysynologyphotos.desktop` (menu entry), `metainfo.xml.in` (software center),
-`copyright`, `lintian-overrides`, and `licenses`.
+`mysynologyphotos.svg` (the icon, drawn in every size from here),
+`mysynologyphotos.1.in` (man page), `copyright`, `lintian-overrides`, and
+`licenses`. For Fedora: `mysynologyphotos.spec.in`, `rpm-requires` and
+`rpm-recommends`.
 
 ## 4. How the main flows run
 
@@ -610,6 +613,28 @@ Files in Core and the shared files count for both systems.
 4. Call it through `PhotosClient.Remote` or `PhotosClient.Local`.
 5. Test it with `FakeCore`, then run the tests of both systems.
 6. The Mac app has its own bindings. See [architecture.md](../architecture.md).
+
+### Surprises of the two UI systems
+
+Measured while building the screens. They cost time once.
+
+- **Linux, text boxes:** a dialog that takes the `KeyDown` of a text box stops
+  the text, because on X11 Avalonia writes the letter only when nobody took the
+  key. The headless tests do not show it, so a test looks at
+  `KeyEventArgs.Handled`.
+- **Linux, forms in a dialog:** make them a `Decorator`, not a `UserControl`. The
+  content of a `UserControl` is in the window only after the next layout, so it
+  cannot have the focus at once.
+- **Linux, Shift+F10:** Avalonia knows only the menu key on X11. `MainWindow`
+  handles Shift+F10 itself.
+- **Both, dialogs from a menu:** focus the control the menu was about first.
+  Otherwise the dialog gives the keyboard back to a menu item that is gone.
+- **Windows, menus in tests:** UI Automation opens a context menu with
+  `IUIAutomationElement3.ShowContextMenu`, without mouse or keyboard. .NET has no
+  method for it, so `test-ui.ps1` calls the COM function itself.
+- **Linux, breaking code on purpose in the container:** `docker.sh` copies files
+  with their old dates. After you undo a change inside the volume, `touch` the
+  file, or the next build keeps the broken program.
 
 ## 8. Rules that are easy to break
 
