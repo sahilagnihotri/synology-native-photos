@@ -215,6 +215,12 @@ timeline date-section headers + date scrubber, and Quick Filter (file type / dat
   with a fixed offset) as a follow-up.
 - [ ] Date scrubber drag-to-jump: read-only indicator shipped; add drag-to-jump
   (the prefix-sum geometry `GridDateSections`/`dayStart(forAbsolute:)` is in place).
+- [ ] FAV-1 (Mac bug): Favorites in the sidebar shows ALL photos. The NAS
+  ignores `favorite=true` on `Browse.Item` (same 183 items as with a made-up
+  param), `list_with_filter` answers "favorite is not supported", and
+  `SYNO.Foto.Favorite` v1..2 answers 103 to every read method tried (measured
+  2026-12-31). Windows no longer offers Favorites. Take it out of the Mac
+  sidebar too, or find the call that DSM's own web page uses.
 - [ ] Favorites in the Quick Filter: NOT feasible on this NAS (no server read
   filter and no local `favorite` column). People + Geolocation landed (see
   `Fixed.md`). Revisit only if a future DSM exposes a favorite filter.

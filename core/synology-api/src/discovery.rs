@@ -30,10 +30,9 @@
 //! - `SYNO.Foto.Browse.Concept` v1 list returns `{display_threshold, id,
 //!   item_count, name, sort_index, visibility}`.
 //! - There is no dedicated Favorite list API (`SYNO.Foto.Favorite.Item`
-//!   returns error 102, no such API); favorited items are fetched by
-//!   filtering `Browse.Item` with `favorite=true` instead, so this module
-//!   has no `list_favorites` of its own -- `browse::list_items_filtered`
-//!   with `CollectionFilter::Favorites` covers it.
+//!   returns error 102, no such API), and filtering `Browse.Item` with
+//!   `favorite=true` returns the whole library because DSM ignores it. So
+//!   favorites cannot be listed; see `browse::CollectionFilter`.
 
 use crate::envelope::decode_envelope;
 use crate::transport::Transport;

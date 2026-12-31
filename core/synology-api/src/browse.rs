@@ -65,10 +65,12 @@ use serde::Deserialize;
 /// silently ignored, which is how an accepted-but-empty filter is told
 /// apart from an unrecognized param that DSM just ignores).
 ///
-/// `Favorites` has no id of its own: it sends `favorite=true`, which
-/// genuinely filters `Browse.Item` to the caller's favorited items
-/// (verified against the real NAS; there is no separate Favorite list API
-/// to call instead).
+/// `Favorites` does NOT work on the real NAS (measured 2026-12-31). It sends
+/// `favorite=true`, which DSM ignores like any unknown param: the answer is
+/// the whole library, the same as with a made-up param name. The
+/// `list_with_filter` method refuses it ("favorite is not supported"), and
+/// every read method tried on `SYNO.Foto.Favorite` v1..2 answers error 103.
+/// Callers must not offer it as a filter. DEFER(FAV-1)
 ///
 /// `Album` sends `album_id=<id>`. VERIFIED against the real NAS: unlike
 /// `condition_album_id`/`normal_album_id` (both tried first and found to be

@@ -43,7 +43,7 @@ noted in the table.
 | SYNO.Foto.Browse.Concept | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:384` via `discovery_call_context`; `discovery.rs:259` |
 | SYNO.Foto.Browse.GeneralTag | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:391` via `discovery_call_context`; `discovery.rs:228` |
 | SYNO.Foto.Browse.Album | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:355` via `discovery_call_context`; `list_albums` in `core/synology-api/src/browse.rs` |
-| SYNO.Foto.Favorite | advertised, but not used | not sent | No dedicated Favorite list API is called. `SYNO.Foto.Favorite.Item` returns error 102 on this NAS, so favorites are fetched by filtering `Browse.Item` with `favorite=true` (`CollectionFilter::Favorites`, `core/synology-api/src/browse.rs:103`) |
+| SYNO.Foto.Favorite | advertised, but not used | not sent | No dedicated Favorite list API is called. `SYNO.Foto.Favorite.Item` returns error 102 on this NAS, and `favorite=true` on `Browse.Item` is ignored by the NAS (measured 2026-12-31), so favorites cannot be listed. See FAV-1 in `TODO.md` |
 | SYNO.Core.RecycleBin | 1..1 (config/status only; does NOT list files) | not sent yet | No shipped code path sends it; the delete feature that will use it is in progress and out of scope for this doc |
 
 ## Gotchas
