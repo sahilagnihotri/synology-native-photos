@@ -23,7 +23,9 @@
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- The parts the app uses, not all of Microsoft.WindowsAppSDK: that adds 70 MB of AI libraries. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <ProjectReference Include="..\MySynologyPhotos.Core\MySynologyPhotos.Core.csproj" />

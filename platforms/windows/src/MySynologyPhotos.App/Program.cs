@@ -11,8 +11,9 @@ public static class Program
     /// credentials. A second start brings the first window to the front.
     /// </summary>
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
+        if (args is ["forget"]) return Forget();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         var key = "main";
 #if DEBUG
@@ -23,7 +24,7 @@ public static class Program
         {
             var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
             Task.Run(() => instance.RedirectActivationToAsync(activation).AsTask()).Wait(TimeSpan.FromSeconds(10));
-            return;
+            return 0;
         }
         Application.Start(_ =>
         {
@@ -31,5 +32,16 @@ public static class Program
             var app = new App(args);
             instance.Activated += (_, _) => app.BringToFront();
         });
+        return 0;
+    }
+
+    /// <summary>The uninstaller calls this when the user also wants the sign in and the local copies gone.</summary>
+    private static int Forget()
+    {
+        var code = 0;
+        // The sign in first: it matters most, also when a file is still in use.
+        try { new Auth.CredentialManagerStore().DeleteAll(); } catch (Exception) { code = 1; }
+        try { AppPaths.Standard().Remove(); } catch (Exception) { code = 1; }
+        return code;
     }
 }

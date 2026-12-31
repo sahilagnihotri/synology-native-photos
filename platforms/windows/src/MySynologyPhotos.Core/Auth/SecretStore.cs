@@ -84,6 +84,35 @@ public sealed class CredentialManagerStore(string prefix = "MySynologyPhotos") :
         throw new IOException("Windows Credential Manager did not remove the value.");
     }
 
+    /// <summary>Removes every entry of this app, for the uninstaller.</summary>
+    public void DeleteAll()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var targets = Targets();
+            if (targets.Count == 0) return;
+            foreach (var target in targets) CredDelete(target, Generic, 0);
+            Thread.Sleep(20);
+        }
+        if (Targets().Count > 0) throw new IOException("Windows Credential Manager did not remove everything.");
+    }
+
+    private List<string> Targets()
+    {
+        if (!CredEnumerate($"{prefix}/*", 0, out var count, out var list))
+        {
+            var error = Marshal.GetLastWin32Error();
+            return error == NotFound ? [] : throw new Win32Exception(error);
+        }
+        try
+        {
+            return [.. Enumerable.Range(0, (int)count)
+                .Select(i => Marshal.PtrToStructure<Credential>(Marshal.ReadIntPtr(list, i * IntPtr.Size)))
+                .Where(c => c.Type == Generic).Select(c => c.TargetName)];
+        }
+        finally { CredFree(list); }
+    }
+
     private void DeleteOnce(string name)
     {
         for (var i = 0; i < 512; i++)
@@ -160,6 +189,8 @@ public sealed class CredentialManagerStore(string prefix = "MySynologyPhotos") :
     private static extern bool CredWrite(ref Credential credential, uint flags);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CredDeleteW")]
     private static extern bool CredDelete(string target, uint type, uint flags);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CredEnumerateW")]
+    private static extern bool CredEnumerate(string filter, uint flags, out uint count, out IntPtr list);
     [DllImport("advapi32.dll")]
     private static extern void CredFree(IntPtr buffer);
 }

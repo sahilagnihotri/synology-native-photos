@@ -49,6 +49,16 @@ public sealed record AppPaths(string Database, string Cache, string Settings)
     public static AppPaths Standard() => Under(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MySynologyPhotos"));
 
+    /// <summary>Removes what the app made and nothing else, for the uninstaller. The photos are on the NAS.</summary>
+    public void Remove()
+    {
+        foreach (var folder in new[] { Database, Cache }) if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var root = Path.GetDirectoryName(Settings)!;
+        if (!Directory.Exists(root)) return;
+        foreach (var file in new[] { Settings, Settings + ".new", Path.Combine(root, "last-error.txt") }) File.Delete(file);
+        if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+    }
+
     public void Create()
     {
         Directory.CreateDirectory(Database);

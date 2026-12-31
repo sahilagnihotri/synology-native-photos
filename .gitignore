@@ -27,6 +27,8 @@ DerivedData/
 syno_session*
 *.pem
 *.p12
+*.pfx
+*.snk
 .env
 .env.*
 *.mobileprovision

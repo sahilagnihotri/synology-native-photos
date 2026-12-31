@@ -218,12 +218,34 @@ public class SignInTests
 
     /// <summary>The real Credential Manager, under a name of its own that is removed again.</summary>
     [Fact]
+    public void Uninstall_removes_only_the_files_of_the_app()
+    {
+        var root = Directory.CreateTempSubdirectory("msp-tests-").FullName;
+        try
+        {
+            var paths = AppPaths.Under(root);
+            paths.Create();
+            File.WriteAllText(Path.Combine(paths.Cache, "a"), "");
+            File.WriteAllText(paths.Settings, "{}");
+            File.WriteAllText(Path.Combine(root, "mine.txt"), "");
+            paths.Remove();
+            Assert.Equal(["mine.txt"], Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName));
+            File.Delete(Path.Combine(root, "mine.txt"));
+            paths.Remove();
+            Assert.False(Directory.Exists(root));
+            paths.Remove(); // nothing there is fine
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Credential_manager_keeps_small_and_large_values()
     {
         // Windows mixes up entries when two processes write at once, so runs of this test take turns.
         using var turn = new Mutex(false, @"Local\MySynologyPhotos.Tests.Credentials");
         try { Assert.True(turn.WaitOne(TimeSpan.FromSeconds(60))); } catch (AbandonedMutexException) { }
-        var store = new CredentialManagerStore($"MySynologyPhotos.Tests.{Guid.NewGuid():N}");
+        var name = $"MySynologyPhotos.Tests.{Guid.NewGuid():N}";
+        var (store, other) = (new CredentialManagerStore(name), new CredentialManagerStore(name + "2"));
         try
         {
             foreach (var size in new[] { 0, 10, 2556, 2557, 2560, 9000 })
@@ -235,9 +257,17 @@ public class SignInTests
             }
             store.Write("x", [1]);
             Assert.Equal([1], store.Read("x")!);
+
+            store.Write("y", new byte[6000]);
+            other.Write("x", [2]);
+            store.DeleteAll();
+            Assert.Null(store.Read("x"));
+            Assert.Null(store.Read("y"));
+            Assert.Equal([2], other.Read("x")!);
         }
         finally
         {
+            other.DeleteAll();
             store.Delete("x");
             var left = store.Read("x");
             turn.ReleaseMutex();

@@ -41,9 +41,13 @@ Write-Step "Building photoscore.dll ($Configuration)"
 $targetDir = Join-Path $BuildDir 'cargo'
 $cargoArgs = @('build', '--locked', '-p', 'photoscore', '--lib', '--target', $RustTarget, '--target-dir', $targetDir)
 if ($Configuration -eq 'release') { $cargoArgs += '--release' }
-$oldFlags = $env:RUSTFLAGS
-$env:RUSTFLAGS = '-C target-feature=+crt-static'
-try { Push-Location $RepoRoot; Invoke-Native cargo @cargoArgs } finally { Pop-Location; $env:RUSTFLAGS = $oldFlags }
+# Error messages carry source paths, and those contain the Windows user name.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+$flags = '-C', 'target-feature=+crt-static', "--remap-path-prefix=$RepoRoot=src", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$rustupHome=rustup"
+$oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f # unlike RUSTFLAGS this allows blanks in a path
+try { Push-Location $RepoRoot; Invoke-Native cargo @cargoArgs } finally { Pop-Location; $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags }
 
 $built = Join-Path $targetDir "$RustTarget\$Configuration\photoscore.dll"
 $outDir = Join-Path $BuildDir "core\$Configuration"

@@ -15,7 +15,14 @@ if ($Configuration -eq 'Debug') { Invoke-Native dotnet build $project -c Debug -
 # An empty folder first, so no file of an older version ends up in the installer.
 $out = Join-Path $BuildDir 'app'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-Invoke-Native dotnet publish $project -c Release -o $out -v quiet -nologo -p:PublishReadyToRun=true
+Invoke-Native dotnet publish $project -c Release -o $out -v quiet -nologo -p:PublishReadyToRun=true -p:DebugType=none
 if (-not (Test-Path "$out\MySynologyPhotos.exe")) { throw 'The build made no MySynologyPhotos.exe.' }
 if (-not (Test-Path "$out\photoscore.dll")) { throw 'photoscore.dll is missing from the app.' }
+# The installer may be shared, so it must not tell who built it.
+foreach ($file in Get-ChildItem $out -Recurse -File -Include 'MySynologyPhotos*', 'photoscore*') {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file.FullName))
+    foreach ($form in "\Users\$env:USERNAME", ("\Users\$env:USERNAME" -replace '(.)', "`$1`0")) {
+        if ($text.IndexOf($form, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$($file.Name) contains the path of your user folder." }
+    }
+}
 Write-Step "App in $out"
