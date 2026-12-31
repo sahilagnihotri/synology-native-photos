@@ -16,9 +16,26 @@ Intel or AMD:
 
     sudo apt install ./mysynologyphotos_<version>_amd64.deb
 
+On Fedora 44 or later, 64 bit Intel or AMD:
+
+    sudo dnf install ./mysynologyphotos-<version>-1.x86_64.rpm
+
 It is then in the menu as MySynology Photos. Install a newer file the same way
-to update. The package is not signed; `sha256sum -c` with the `.sha256` file
-next to it shows whether a copy is complete. The command is `mysynologyphotos`.
+to update. The packages are not signed; `sha256sum -c` with the `.sha256` file
+next to each shows whether a copy is complete. The command is `mysynologyphotos`.
+
+### HEIC photos and HEVC videos on Fedora
+
+Fedora leaves the HEVC decoder out because of patents. Without it the app shows
+the preview from the NAS for the HEIC photos of an iPhone instead of the
+original, and does not play videos recorded in HEVC. JPEG, AVIF, and videos in
+H.264, AV1 and VP9 work. The decoder is in RPM Fusion, a repository of others:
+
+    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+    sudo dnf install libheif-freeworld libavcodec-freeworld
+
+On a system that has RPM Fusion already, the second command is enough. The app
+asks for both when it is installed, but `dnf` does not always bring them.
 
 ### What it keeps on the PC
 
@@ -30,7 +47,8 @@ next to it shows whether a copy is complete. The command is `mysynologyphotos`.
   readable for the user only.
 
 Removing the package leaves both, because they belong to the user. To remove
-them too, run this before `sudo apt remove mysynologyphotos`:
+them too, run this before `sudo apt remove mysynologyphotos`, or on Fedora
+`sudo dnf remove mysynologyphotos`:
 
     mysynologyphotos forget
 
@@ -50,7 +68,7 @@ Docker is needed:
 
 | Command | What it does |
 |---|---|
-| `scripts/linux/docker.sh scripts/linux/package.sh` | the package, in `build/linux/out` |
+| `scripts/linux/docker.sh scripts/linux/package.sh` | the packages for Debian, Ubuntu and Fedora, in `build/linux/out` |
 | `scripts/linux/docker.sh scripts/linux/build.sh release` | the app alone |
 
 On a Linux PC with the tools of `scripts/linux/Dockerfile` the scripts also run
@@ -58,6 +76,10 @@ without `docker.sh`. The container is Ubuntu 22.04, because a program built
 there also runs on newer systems.
 
 The version is `<Version>` in `MySynologyPhotos.Linux.csproj`.
+
+Both packages hold the same files. What differs is in `platforms/linux/package`:
+`control.in`, `depends` and `recommends` for Debian and Ubuntu,
+`mysynologyphotos.spec.in`, `rpm-requires` and `rpm-recommends` for Fedora.
 
 ## Test
 
@@ -68,7 +90,7 @@ The version is `<Version>` in `MySynologyPhotos.Linux.csproj`.
 | `... test.sh pieces` | keyring, pictures and HEIC, the editor, one app at a time, in Debug and Release |
 | `... test.sh screens` | every screen on the made up library, with mouse and keys, without a display |
 | `... test.sh window` | the real program in a window: focus, menus, the save window, a second start |
-| `scripts/linux/test-package.sh` | installs, starts, updates and removes the package on Ubuntu 22.04 and 24.04, Debian 12 and 13 |
+| `scripts/linux/test-package.sh` | installs, starts, updates and removes the packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 44 and 45 |
 
 `SCREENS=<folder>` makes the screen tests save pictures. A Debug build started
 with the argument `demo` shows the made up library: any password signs in, the

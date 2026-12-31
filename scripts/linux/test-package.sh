@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Tests the Debian package of the Linux app on clean systems, each in a container
-# of its own, all at the same time: install, libraries, start, install over the
-# running app, remove. One more container checks the package with lintian,
-# appstreamcli and desktop-file-validate.
-# Runs on the host and needs only Docker. Without a package it builds one.
+# Tests the packages of the Linux app on clean systems, the .deb on Debian and
+# Ubuntu, the .rpm on Fedora. Each system is a container of its own, all at the
+# same time: install, libraries, start, install over the running app, remove. One
+# more container checks the .deb with lintian, appstreamcli and desktop-file-validate.
+# Runs on the host and needs only Docker. Without packages it builds them.
 # Logs: build/linux/out/test-package/<system>.log
-# Usage: scripts/linux/test-package.sh [--no-window] [--only <system>] [<package.deb>]
+# Usage: scripts/linux/test-package.sh [--no-window] [--only <system>] [<package.deb or .rpm>]
 #   --no-window   do not start the app
-#   --only        ubuntu:22.04, ubuntu:24.04, debian:12, debian:13 or lint
+#   --only        ubuntu:22.04, ubuntu:24.04, debian:12, debian:13, fedora:44, fedora:45 or lint
+# With a package named, only the systems that it is for.
 set -euo pipefail
 
 NAME=mysynologyphotos
@@ -27,6 +28,42 @@ nothing() { local output; output="$("$@")"; [ -z "$output" ] || { printf '%s\n' 
 # ---- in the container -------------------------------------------------------
 
 apt() { apt-get -qq -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0 "$@"; }
+# What differs between the systems. Packages are installed without the
+# recommended ones, so that a missing dependency shows.
+if command -v dnf >/dev/null; then
+  SUFFIX=rpm LIBS=/usr/lib64 TOOLS="xorg-x11-server-Xvfb xdotool xprop procps-ng desktop-file-utils"
+  prepare() {
+    # The image leaves out documentation. A real system does not.
+    sed -i '/^tsflags=nodocs/d' /etc/dnf/dnf.conf
+    dnf -q -y install --setopt=install_weak_deps=False util-linux findutils diffutils
+  }
+  install_only() { dnf -q -y install --setopt=install_weak_deps=False "$@"; }
+  install_again() { dnf -q -y reinstall "$@"; }
+  remove() { dnf -q -y remove "$@"; }
+  is_installed() { rpm -q "$NAME"; }
+  verify() { rpm -V "$NAME"; }
+  files_of() { rpm -ql "$NAME"; }
+  # --assumeno shows the plan and then ends as if it failed.
+  plan() { dnf -y install --assumeno "$1" 2>&1 || true; }
+  package_records() { nothing rpm -qa "*$NAME*"; }
+else
+  SUFFIX=deb LIBS=/usr/lib/x86_64-linux-gnu TOOLS="xvfb xdotool x11-utils procps desktop-file-utils"
+  prepare() {
+    # Docker images leave out /usr/share/doc. A real system does not.
+    rm -f /etc/dpkg/dpkg.cfg.d/excludes /etc/dpkg/dpkg.cfg.d/docker
+    # The container is thrown away, so dpkg need not wait for the disk.
+    echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/unsafe-io
+    apt update
+  }
+  install_only() { apt install --no-install-recommends "$@"; }
+  install_again() { apt install --reinstall --no-install-recommends "$@"; }
+  remove() { apt remove "$@"; }
+  is_installed() { dpkg -s "$NAME"; }
+  verify() { dpkg --verify "$NAME"; }
+  files_of() { dpkg -L "$NAME"; }
+  plan() { apt-get install -s "$1"; }
+  package_records() { nothing find /var/lib/dpkg/info -name "*$NAME*"; }
+fi
 programs() { find "$LIB" -name '*.so*' -type f; echo "$LIB/MySynologyPhotos"; [ ! -f "$LIB/createdump" ] || echo "$LIB/createdump"; }
 missing_libraries() {
   local file
@@ -43,10 +80,14 @@ missing_names() {
 }
 # HEIC needs the HEVC decoder: inside libheif, or beside it in newer versions.
 heic_decoder() {
-  local libs=/usr/lib/x86_64-linux-gnu
-  { ldd "$libs/libheif.so.1"; find "$libs/libheif" -name '*.so*' 2>/dev/null || true; } | grep libde265
+  { ldd "$LIBS/libheif.so.1"; find "$LIBS/libheif" -name '*.so*' 2>/dev/null || true; } | grep libde265
 }
-video_decoder() { ls /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libavcodec_plugin.so; }
+rpm_fusion() {
+  local release; release="$(rpm -E %fedora)"
+  install_only "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$release.noarch.rpm" &&
+    install_only libheif-freeworld libavcodec-freeworld
+}
+video_decoder() { ls "$LIBS/vlc/plugins/codec/libavcodec_plugin.so"; }
 wrong_modes() {
   find "$LIB" "/usr/share/doc/$NAME" ! -type l \( ! -user root -o ! -group root -o -perm /022 \) -printf '%m %u:%g %p\n'
   find "$LIB" -type d ! -perm 755 -printf '%m %p\n'
@@ -55,7 +96,8 @@ wrong_modes() {
 }
 license_texts() {
   local doc="/usr/share/doc/$NAME" word
-  [ -s "$doc/copyright" ] && gzip -t "$doc/changelog.gz" && [ -s "$doc/RustStandardLibrary.html" ] || return 1
+  [ -s "$doc/copyright" ] && [ -s "$doc/RustStandardLibrary.html" ] || return 1
+  [ "$SUFFIX" = rpm ] || gzip -t "$doc/changelog.gz" || return 1
   for word in 'Avalonia ' 'LibVLCSharp ' 'You may replace LibVLCSharp.dll' 'GNU LESSER GENERAL PUBLIC LICENSE' \
       'SkiaSharp.NativeAssets.Linux ' 'Microsoft.NETCore.App.Runtime.linux-x64 ' 'Inter, the font' 'SIL OPEN FONT LICENSE' 'rusqlite '; do
     grep -q "$word" "$doc/THIRD-PARTY-NOTICES" || { echo "Not in THIRD-PARTY-NOTICES: $word"; return 1; }
@@ -98,31 +140,30 @@ private_data() {
 }
 home_state() { (cd /home/tester && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); }
 
+in_plan() { local plan; plan="$(plan "$1")"; grep -E "^(Inst)? *$2 " <<<"$plan" || { printf '%s\n' "$plan"; return 1; }; }
+
 inside_system() {
-  local deb="$1" with_window="$2" before files
-  export DEBIAN_FRONTEND=noninteractive
-  # Docker images leave out /usr/share/doc. A real system does not.
-  rm -f /etc/dpkg/dpkg.cfg.d/excludes /etc/dpkg/dpkg.cfg.d/docker
-  apt update >/dev/null
+  local package="$1" with_window="$2" before files
+  prepare >/dev/null
   useradd -m tester
   mkdir -p "$DATA/kept"; echo mine > "$DATA/kept/file"; chown -R tester: /home/tester/.local
   chmod 700 "$DATA" "$DATA/kept"; chmod 600 "$DATA/kept/file"
 
-  # Without the recommended packages, so that a missing dependency shows.
-  check "a keyring comes with a normal install" bash -c "apt-get install -s '$deb' | grep '^Inst gnome-keyring '"
-  check "install" apt install --no-install-recommends "$deb"
-  if ! dpkg -s "$NAME" >/dev/null 2>&1; then echo "  FAIL  the package is not installed"; exit 1; fi
-  check "the installed files are complete" nothing dpkg --verify "$NAME"
+  check "a keyring comes with a normal install" in_plan "$package" gnome-keyring
+  check "install" install_only "$package"
+  if ! is_installed >/dev/null 2>&1; then echo "  FAIL  the package is not installed"; exit 1; fi
+  check "the installed files are complete" nothing verify
   check "owner and modes" nothing wrong_modes
   check "every library resolves" nothing missing_libraries
   check "libraries opened by name are there" nothing missing_names
-  check "HEIC photos can be decoded" heic_decoder
+  # Fedora itself has no HEVC decoder. See the end for the one of RPM Fusion.
+  [ "$SUFFIX" = rpm ] || check "HEIC photos can be decoded" heic_decoder
   check "videos can be decoded" video_decoder
   check "license texts" license_texts
-  files="$(dpkg -L "$NAME" | while read -r f; do [ -d "$f" ] && [ ! -L "$f" ] || echo "$f"; done)"
+  files="$(files_of | while read -r f; do [ -d "$f" ] && [ ! -L "$f" ] || echo "$f"; done)"
 
   # Only now, because these tools bring libraries that the package may lack.
-  check "install the test tools" apt install --no-install-recommends xvfb xdotool x11-utils procps desktop-file-utils
+  check "install the test tools" install_only $TOOLS
   check "desktop file" desktop-file-validate "/usr/share/applications/$NAME.desktop"
 
   if [ "$with_window" = yes ]; then
@@ -133,27 +174,32 @@ inside_system() {
     check "the window stays open" stays_open
     check "the window belongs to the desktop file" window_class
     check "data is readable by the user only" private_data
-    check "install over the running app" apt install --reinstall --no-install-recommends "$deb"
+    check "install over the running app" install_again "$package"
     check "the running app goes on" stays_open
     stop_app
     start_app "the app starts after the update"
     stop_app
   else
-    check "install over it" apt install --reinstall --no-install-recommends "$deb"
+    check "install over it" install_again "$package"
+  fi
+
+  if [ "$SUFFIX" = rpm ]; then
+    check "the addition for HEIC and HEVC in linux.md installs" rpm_fusion
+    check "HEIC photos can be decoded with it" heic_decoder
   fi
 
   before="$(home_state)"
-  check "remove" apt remove "$NAME"
+  check "remove" remove "$NAME"
   check "nothing is left of the package" nothing bash -c \
-    "while read -r f; do [ ! -e \"\$f\" ] && [ ! -L \"\$f\" ] || echo \"\$f\"; done; find /usr /etc /opt /var/lib/dpkg/info -iname '*$NAME*'" <<<"$files"
+    "while read -r f; do [ ! -e \"\$f\" ] && [ ! -L \"\$f\" ] || echo \"\$f\"; done; find /usr /etc /opt -iname '*$NAME*'" <<<"$files"
+  check "the system does not list it any more" package_records
   check "the data in the home folder is still there" [ "$before" = "$(home_state)" ]
   check "the photos folder is still there" [ -f "$DATA/kept/file" ]
 }
 
 inside_lint() {
   local deb="$1"
-  export DEBIAN_FRONTEND=noninteractive
-  apt update >/dev/null
+  prepare >/dev/null
   apt install --no-install-recommends lintian appstream desktop-file-utils >/dev/null 2>&1
   dpkg-deb -x "$deb" /tmp/files
   check "lintian finds no error" lintian --fail-on error --tag-display-limit 0 --allow-root "$deb"
@@ -165,10 +211,10 @@ inside_lint() {
 
 if [ "${1:-}" = --inside ]; then
   # apt reads the package as its own user, so it must not be in a private folder.
-  # The container is thrown away, so dpkg need not wait for the disk.
-  echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/unsafe-io
-  cp /package.deb "/tmp/$NAME.deb"; chmod 644 "/tmp/$NAME.deb"
-  if [ "$2" = lint ]; then inside_lint "/tmp/$NAME.deb"; else inside_system "/tmp/$NAME.deb" "$3"; fi
+  export DEBIAN_FRONTEND=noninteractive
+  package="/tmp/$NAME.$SUFFIX"
+  cp /package "$package"; chmod 644 "$package"
+  if [ "$2" = lint ]; then inside_lint "$package"; else inside_system "$package" "$3"; fi
   exit "$FAILED"
 fi
 
@@ -177,33 +223,46 @@ fi
 START="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 . scripts/shared/common.sh
-WINDOW=yes DEB="" SYSTEMS=(ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 lint)
+WINDOW=yes PACKAGE="" ONLY="" DEB="" RPM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-window) WINDOW=no ;;
-    --only) SYSTEMS=("${2:?}"); shift ;;
-    -*) err "usage: test-package.sh [--no-window] [--only <system>] [<package.deb>]"; exit 2 ;;
-    *) case "$1" in /*|[A-Za-z]:*) DEB="$1" ;; *) DEB="$START/$1" ;; esac ;;
+    --only) ONLY="${2:?}"; shift ;;
+    -*) err "usage: test-package.sh [--no-window] [--only <system>] [<package.deb or .rpm>]"; exit 2 ;;
+    *) case "$1" in /*|[A-Za-z]:*) PACKAGE="$1" ;; *) PACKAGE="$START/$1" ;; esac ;;
   esac
   shift
 done
-newest() { find build/linux/out -maxdepth 1 -name "${NAME}_*_amd64.deb" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-; }
-if [ -z "$DEB" ]; then
-  DEB="$(newest)"
-  if [ -z "$DEB" ]; then info "No package yet, building it"; scripts/linux/docker.sh scripts/linux/package.sh; DEB="$(newest)"; fi
-  DEB="$PWD/$DEB"
-fi
-[ -f "$DEB" ] || { err "$DEB is not there."; exit 1; }
-if have cygpath; then DEB="$(cygpath -m "$DEB")"; fi
+newest() { find build/linux/out -maxdepth 1 -name "$1" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-; }
+find_packages() { DEB="$(newest "${NAME}_*_amd64.deb")"; RPM="$(newest "$NAME-*.x86_64.rpm")"; }
+case "$PACKAGE" in
+  "")
+    find_packages
+    if [ -z "$DEB" ] || [ -z "$RPM" ]; then info "No packages yet, building them"; scripts/linux/docker.sh scripts/linux/package.sh; find_packages; fi
+    DEB="$PWD/$DEB" RPM="$PWD/$RPM" ;;
+  *.deb) DEB="$PACKAGE" ;;
+  *.rpm) RPM="$PACKAGE" ;;
+  *) err "$PACKAGE is no .deb and no .rpm."; exit 2 ;;
+esac
+SYSTEMS=()
+[ -z "$DEB" ] || SYSTEMS+=(ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 lint)
+[ -z "$RPM" ] || SYSTEMS+=(fedora:44 fedora:45)
+[ -z "$ONLY" ] || SYSTEMS=("$ONLY")
+package_for() { case "$1" in fedora:*) echo "$RPM" ;; *) echo "$DEB" ;; esac; }
+for system in "${SYSTEMS[@]}"; do
+  [ -f "$(package_for "$system")" ] || { err "No package for $system: '$(package_for "$system")'"; exit 1; }
+done
 HERE="$(pwd -W 2>/dev/null || pwd)"
 LOGS=build/linux/out/test-package
 mkdir -p "$LOGS"
-info "Testing $DEB on ${SYSTEMS[*]}"
+info "Testing ${DEB##*/} ${RPM##*/} on ${SYSTEMS[*]}"
 
 pids=()
 for system in "${SYSTEMS[@]}"; do
   image="$system"; [ "$system" != lint ] || image=debian:13
-  MSYS_NO_PATHCONV=1 docker run --rm --init --cpus 2 -v "$DEB:/package.deb:ro" \
+  package="$(package_for "$system")"
+  if have cygpath; then package="$(cygpath -m "$package")"; fi
+  MSYS_NO_PATHCONV=1 docker run --rm --init --cpus 2 -v "$package:/package:ro" \
     -v "$HERE/scripts/linux/test-package.sh:/test-package.sh:ro" \
     "$image" bash /test-package.sh --inside "$system" "$WINDOW" >"$LOGS/${system/:/-}.log" 2>&1 &
   pids+=($!)

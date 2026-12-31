@@ -1,0 +1,43 @@
+# The Fedora package. package.sh fills in the @...@ and builds it from the same
+# files as the Debian package, so nothing is compiled or changed here.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+# The same source gives the same package.
+%global _buildhost localhost
+%global use_source_date_epoch_as_buildtime 1
+%global clamp_mtime_to_source_date_epoch 1
+# Every rpm that can install the package can read this.
+%global _binary_payload w6T4.xzdio
+
+Name: mysynologyphotos
+Version: @VERSION@
+Release: 1
+Summary: Photo library of a Synology NAS
+License: MIT AND Apache-2.0 AND BSD-3-Clause AND CDLA-Permissive-2.0 AND ISC AND LGPL-2.1-or-later AND MPL-2.0 AND OFL-1.1 AND Unicode-3.0 AND Zlib
+URL: https://github.com/sahilagnihotri/synology-native-photos
+# The libraries in it are for the app only, so nothing else may depend on them.
+# package.sh lists what they need in @REQUIRES@.
+AutoReqProv: no
+@REQUIRES@
+@RECOMMENDS@
+
+%description
+@DESCRIPTION@
+
+%install
+cp -a @TREE@/. %{buildroot}/
+
+%files
+%defattr(-,root,root)
+/usr/bin/mysynologyphotos
+/usr/lib/mysynologyphotos
+/usr/share/applications/mysynologyphotos.desktop
+/usr/share/icons/hicolor/*/apps/mysynologyphotos.png
+/usr/share/metainfo/io.github.sahilagnihotri.MySynologyPhotos.metainfo.xml
+%dir /usr/share/doc/mysynologyphotos
+%license /usr/share/doc/mysynologyphotos/*
+
+%changelog
+* @CHANGED@ @MAINTAINER@ - @VERSION@-1
+- Version @VERSION@ of MySynology Photos.

@@ -1,0 +1,15 @@
+# Useful on Fedora, but the app also starts without them. Same format as the
+# file rpm-requires. dnf installs what it finds and passes over the rest.
+
+# A keyring. Without one the app asks for the password at each start.
+(gnome-keyring or kf6-kwallet)
+# Drawing with the graphics card.
+libGL.so.1()(64bit)
+# Opens links and folders.
+xdg-utils
+
+# HEVC, which Fedora leaves out because of patents: HEIC photos and most videos
+# of an iPhone. These two are in RPM Fusion, for those who have it. dnf does not
+always take both, so linux.md also names them.
+libheif-freeworld
+libavcodec-freeworld

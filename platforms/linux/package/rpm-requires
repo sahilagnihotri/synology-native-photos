@@ -1,0 +1,30 @@
+# What the app needs on Fedora but no tool can find, because it opens the
+# libraries by name while it runs. package.sh adds what the program files are
+# linked to. One per line. A library is named by its file, as Fedora does itself,
+# because the name of the package changes: OpenSSL moved from openssl-libs to
+# openssl3-libs in Fedora 45. Everything here is in the repositories of Fedora.
+
+# Sign in kept in the keyring, HEIC photos, videos.
+libsecret-1.so.0()(64bit)
+libheif.so.1()(64bit)
+libvlc.so.5()(64bit)
+vlc-plugins-base
+# H.264 and most other video.
+vlc-plugin-ffmpeg
+
+# Window, keyboard and mouse.
+libX11.so.6()(64bit)
+libICE.so.6()(64bit)
+libSM.so.6()(64bit)
+libXext.so.6()(64bit)
+libXi.so.6()(64bit)
+libXrandr.so.2()(64bit)
+libXcursor.so.1()(64bit)
+
+# .NET opens OpenSSL by name.
+libssl.so.3()(64bit)
+libcrypto.so.3()(64bit)
+ca-certificates
+
+# Owns the folders of the icons.
+hicolor-icon-theme
