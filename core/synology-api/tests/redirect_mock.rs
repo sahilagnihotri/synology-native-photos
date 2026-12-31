@@ -115,6 +115,7 @@ async fn download_get_does_not_follow_a_302_to_another_origin() {
         "ck",
         2,
         Some("TOK"),
+        &mut Vec::new(),
     )
     .await;
     assert!(result.is_err(), "download must fail on a redirect");

@@ -5,12 +5,10 @@
 //! NAS 2026-07-25 (see `documentation/phase0-probe-results.md`): it removes
 //! the item from the Photos index and moves the physical original into the
 //! home `#recycle` folder, recoverable for the recycle bin's retention window
-//! but with NO Synology Photos API to list or restore it. That is why the
-//! everyday delete is a reversible move into an app album (`album_write.rs`),
-//! and this verb is reached ONLY through the gated `permanently_delete` facade
-//! method, which refuses to call it for any asset not already sitting in the
-//! app trash (see `photoscore`'s `permanently_delete` and its `WriteRefused`
-//! guard). Nothing else in the crate should call this directly.
+//! but with NO Synology Photos API to list or restore it (`recycle.rs` does
+//! that through File Station). With the recycle bin off the delete is final,
+//! so the only caller is `photoscore`'s `delete_assets`, which reads the state
+//! of the bin first and refuses when it is off. Nothing else should call this.
 //!
 //! Request shape (VERIFIED): `id=[ids]` as a JSON array, version 7 (advertised
 //! range 1..7; any pinned value works). Dispatched through the shared

@@ -101,6 +101,8 @@ pub enum VideoPlaybackSource {
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct Connection {
     pub host: String,
+    /// Nothing reads this. Only `pinned_cert_der` and `allow_untrusted_tls`
+    /// decide how the certificate is checked.
     pub verify_tls: bool,
     pub pinned_cert_der: Option<Vec<u8>>,
     /// Last-resort dev escape hatch: when true AND no pinned cert is set,
@@ -339,13 +341,9 @@ pub struct Place {
 
 /// One row from `SYNO.Foto.Browse.Concept` ("Subjects" in the sidebar).
 /// VERIFIED against the real NAS: the list API itself works and returns
-/// real categories (Food, Nature, Animals, Transportation, ...), but no
-/// working `Browse.Item` filter param or dedicated item-list API was found
-/// for it (see the discovery-browse plan doc for every candidate tried).
-/// This model exists so the list can still be shown; `fetch_assets_for`
-/// intentionally has no `Subject` variant yet, so selecting a subject tile
-/// has nothing to route to until DSM's filter surface for Concept is
-/// found.
+/// real categories (Food, Nature, Animals, Transportation, ...). Its photos
+/// come from `fetch_assets_for` with `DiscoveryCollection::Subject`, which
+/// filters `Browse.Item` by `concept_id` and needs version 4 of that API.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct Subject {
     pub id: i64,
@@ -503,6 +501,7 @@ pub enum CoreError {
     #[error("unexpected server response: {message}")]
     UnexpectedResponse { message: String },
 
+    /// Nothing returns this any more. It stays because the apps know it.
     #[error("write refused: read-only mode")]
     WriteRefused,
 

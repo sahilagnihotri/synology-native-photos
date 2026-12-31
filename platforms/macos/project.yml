@@ -110,16 +110,10 @@ targets:
         # CODE_SIGN_IDENTITY "Apple Development" signs with whichever
         # personal/team development identity Xcode already has (Xcode ->
         # Settings -> Accounts), which is what actually keeps the signature
-        # stable and team-backed across rebuilds. DEVELOPMENT_TEAM is left
-        # unset here on purpose: this machine has more than one Apple
-        # Development identity installed, and no team id can be verified as
-        # "the" one to hardcode. Automatic signing resolves it, but if more
-        # than one team is available Xcode may ask you to pick once in the
-        # Signing & Capabilities tab for the MySynologyPhotos target after
-        # opening the generated project; after that one choice, rebuilds
-        # keep reusing it. To pin a specific team non-interactively instead,
-        # pass DEVELOPMENT_TEAM=<your team id> as an env var to `xcodegen
-        # generate` and to `xcodebuild`.
+        # stable and team-backed across rebuilds. DEVELOPMENT_TEAM is the
+        # author's team. To build with your own, change it here and run
+        # `xcodegen generate`, or pass DEVELOPMENT_TEAM=<your team id> to
+        # `xcodebuild`.
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "Apple Development"
         DEVELOPMENT_TEAM: "5W67TF3579"

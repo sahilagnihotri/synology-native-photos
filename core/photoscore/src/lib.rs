@@ -160,10 +160,14 @@ pub struct PhotosCore {
     /// `Option` so `run_with_store` can `take()` the owned `Store` out for
     /// the duration of a blocking-thread crawl and put it back afterward,
     /// without ever holding the mutex guard itself across an `.await`.
-    /// Empty (`None`) only for the brief window while a crawl/reconcile is
-    /// actually running on its blocking thread; every other method observes
-    /// `Some`.
+    /// Empty (`None`) while a crawl/reconcile is running on its blocking
+    /// thread, which can take minutes.
     store: Mutex<Option<Store>>,
+    /// A second connection to the same database, for the reads that come
+    /// while a crawl or reconcile has `store` out (see `read_index`). WAL lets
+    /// it read the last committed state while the sync writes. Lock order:
+    /// `store`, then this.
+    reader: Mutex<Store>,
     cache_dir: String,
     live: Mutex<Option<Live>>,
     /// Serializes every delete-path MUTATION (delete_assets,
@@ -193,10 +197,12 @@ impl PhotosCore {
     pub fn new(db_dir: String, cache_dir: String) -> Result<Arc<Self>, CoreError> {
         let db_path = std::path::Path::new(&db_dir).join("photos.sqlite");
         let store = Store::open_at(&db_path)?;
+        let reader = Store::open_at(&db_path)?;
         // Originals that old builds left in the system temp folder.
         temp_sweep::start(std::path::Path::new(&db_dir));
         Ok(Arc::new(PhotosCore {
             store: Mutex::new(Some(store)),
+            reader: Mutex::new(reader),
             cache_dir,
             live: Mutex::new(None),
             trash_lock: tokio::sync::Mutex::new(()),
@@ -222,8 +228,8 @@ impl PhotosCore {
     ///   at all (fail-closed, see `synology_api::auth` doc comment).
     ///
     /// On success, replaces any previously held `Live` state with a fresh
-    /// transport/session pair (capability probe deferred to first use, so
-    /// login itself stays a single round trip). The returned `Session`
+    /// transport/session pair and the API versions the NAS offers. If those
+    /// cannot be read, every call uses its default version until the next start. The returned `Session`
     /// carries any device token DSM minted/confirmed in `device_did`; the
     /// caller is expected to persist it for a future `device_token` login.
     pub async fn login(
@@ -235,6 +241,9 @@ impl PhotosCore {
         device_token: Option<String>,
     ) -> Result<Session, CoreError> {
         let transport = Transport::new(&connection)?;
+        // Before the network call, which spends the one time code (AV-4).
+        self.wait_for_index(&account_identity(&transport, &username))
+            .await?;
         let session = synology_api::login(
             &transport,
             &username,
@@ -243,13 +252,23 @@ impl PhotosCore {
             device_token.as_deref(),
         )
         .await?;
-        let account = self.bind_index_to_account(&transport, &username)?;
+        let account = match self.bind_index_to_account(&transport, &username) {
+            Ok(account) => account,
+            Err(e) => {
+                // Nobody will hold this session, so do not leave it open.
+                let _ = synology_api::logout(&transport, &session.sid).await;
+                return Err(e);
+            }
+        };
+        let capabilities = synology_api::probe_capabilities(&transport)
+            .await
+            .unwrap_or_default();
         let mut guard = self.live.lock().expect("live mutex poisoned");
         *guard = Some(Live {
             transport,
             session: session.clone(),
             connection,
-            capabilities: Vec::new(),
+            capabilities,
             account,
         });
         self.recycle_listing.forget();
@@ -288,6 +307,8 @@ impl PhotosCore {
         session: Session,
     ) -> Result<SessionState, CoreError> {
         let transport = Transport::new(&connection)?;
+        self.wait_for_index(&account_identity(&transport, &session.username))
+            .await?;
         // SYNO.API.Info answers anonymously, so a successful probe says
         // nothing about the saved sid. Prove the session with one
         // authenticated one item list before reporting it Valid; DSM answers
@@ -428,38 +449,27 @@ impl PhotosCore {
 
     /// Reads back the persisted crawl progress for `space` with no network
     /// access at all. A plain sync `fn` (per the brief's signature); it
-    /// takes the `store` std `Mutex` only for the duration of the read, so
-    /// it can never be the source of contention with a concurrent crawl -
-    /// it simply waits its turn like any other `Mutex` user.
+    /// works during a crawl too (see `read_index`).
     pub fn crawl_progress(&self, space: Space) -> Result<CrawlProgress, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        store.crawl_progress(space)
+        self.read_index(|store| store.crawl_progress(space))
     }
 
     /// Local-only asset count for `space`; used by tests and diagnostics.
     pub fn asset_count(&self, space: Space) -> Result<u64, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.asset_count(space)
+        self.read_index(|store| store.asset_count(space))
     }
 
     /// Windowed local read of assets in `space`, newest-first, for the grid's
-    /// scrolling. No network access at all: this is a plain sync `fn` that
-    /// only ever locks `store` for the duration of the read, so it can never
-    /// block on (or be blocked by) a concurrent crawl for longer than that
-    /// crawl needs to swap the `Store` back in.
+    /// scrolling. No network access at all: this is a plain sync `fn`.
+    /// During a crawl it returns what the crawl has stored so far (see
+    /// `read_index`).
     pub fn fetch_assets(
         &self,
         space: Space,
         offset: u32,
         limit: u32,
     ) -> Result<Vec<Asset>, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.fetch_assets(space, offset, limit)
+        self.read_index(|store| store.fetch_assets(space, offset, limit))
     }
 
     /// Local-only read of every asset in `space` that carries a GPS coordinate
@@ -469,10 +479,7 @@ impl PhotosCore {
     /// them all at once to cluster. No network access at all; same lock
     /// discipline as `fetch_assets`.
     pub fn located_assets(&self, space: Space) -> Result<Vec<Asset>, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.located_assets(space)
+        self.read_index(|store| store.located_assets(space))
     }
 
     /// Windowed local read of assets in `space` matching the Quick Filter
@@ -501,18 +508,17 @@ impl PhotosCore {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<Asset>, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.filter_assets(
-            space,
-            media_kind,
-            taken_after,
-            taken_before,
-            min_rating,
-            offset,
-            limit,
-        )
+        self.read_index(|store| {
+            store.filter_assets(
+                space,
+                media_kind,
+                taken_after,
+                taken_before,
+                min_rating,
+                offset,
+                limit,
+            )
+        })
     }
 
     /// Local-only count of assets in `space` matching the same Quick Filter
@@ -528,10 +534,9 @@ impl PhotosCore {
         taken_before: Option<i64>,
         min_rating: Option<u8>,
     ) -> Result<u64, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.filter_count(space, media_kind, taken_after, taken_before, min_rating)
+        self.read_index(|store| {
+            store.filter_count(space, media_kind, taken_after, taken_before, min_rating)
+        })
     }
 
     /// Local-only date histogram for `space`: one bucket per calendar day
@@ -541,10 +546,7 @@ impl PhotosCore {
     /// access; same lock discipline as `fetch_assets`/`asset_count`, so the
     /// grid can read the section structure cheaply without paging the library.
     pub fn date_histogram(&self, space: Space) -> Result<Vec<DayCount>, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        self.apply_pending_local_deletes(store, true);
-        store.date_histogram(space)
+        self.read_index(|store| store.date_histogram(space))
     }
 
     /// Local read of every album in `space`, ordered by name. No network
@@ -557,9 +559,7 @@ impl PhotosCore {
     /// `fetch_albums` below instead, matching the discovery-browse
     /// collections (no local index for those either).
     pub fn fetch_local_albums(&self, space: Space) -> Result<Vec<Album>, CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
-        let store = guard.as_ref().ok_or_else(store_busy_err)?;
-        store.fetch_albums(space)
+        self.read_index(|store| store.fetch_albums(space))
     }
 
     /// Lists albums (`SYNO.Foto.Browse.Album`), a live network call every
@@ -954,7 +954,15 @@ impl PhotosCore {
             )
         };
 
-        let bytes = synology_api::download_original(
+        let dir = std::path::Path::new(&self.cache_dir).join(ORIGINALS_DIR);
+        let path = dir.join(format!(
+            "syno-orig-{}",
+            cache_digest(&[&unit_id.to_string(), &cache_key])
+        ));
+        // Straight to disk: a video can be larger than the memory. Dropping
+        // `target` before `persist` removes the partial file.
+        let mut target = CacheFile::create(&dir)?;
+        synology_api::download_original(
             &transport,
             &sid,
             space,
@@ -962,15 +970,11 @@ impl PhotosCore {
             &cache_key,
             version,
             syno_token.as_deref(),
+            target.file(),
         )
         .await?;
-        let dir = std::path::Path::new(&self.cache_dir).join(ORIGINALS_DIR);
-        let tmp = dir.join(format!(
-            "syno-orig-{}",
-            cache_digest(&[&unit_id.to_string(), &cache_key])
-        ));
-        write_cache_file_atomically(&dir, &tmp, &bytes)?;
-        Ok(tmp.to_string_lossy().into())
+        target.persist(&path)?;
+        Ok(path.to_string_lossy().into())
     }
 
     /// Resolves how the detail viewer should play back `asset` (a video,
@@ -1181,7 +1185,16 @@ impl PhotosCore {
                     false
                 }
             },
-            None => false,
+            None => {
+                // A sync has the store. Take the rows out of the grid now;
+                // the queue repeats it after the sync, which may have listed
+                // the photos before they were deleted.
+                let reader = self.reader.lock().expect("reader mutex poisoned");
+                if let Err(e) = reader.delete_assets(space, &ids) {
+                    tracing::warn!("local rows of a delete stay until the sync ends: {e}");
+                }
+                false
+            }
         };
         if !removed {
             self.pending_local_deletes
@@ -1379,11 +1392,32 @@ fn is_file_in_use(error: &std::io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5 | 32))
 }
 
-/// True when `path` is a regular file (never a link) with exactly `bytes`.
+/// True when `path` is a regular file (never a link) with the same bytes as
+/// `other`. Reads piece by piece, because a video can be large.
 #[cfg(windows)]
-fn holds_exactly(path: &std::path::Path, bytes: &[u8]) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
-        && std::fs::read(path).is_ok_and(|found| found == bytes)
+fn same_content(path: &std::path::Path, other: &std::path::Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let same = || -> std::io::Result<bool> {
+        let (a, b) = (std::fs::symlink_metadata(path)?, std::fs::metadata(other)?);
+        if !a.is_file() || a.len() != b.len() {
+            return Ok(false);
+        }
+        let mut a = BufReader::new(std::fs::File::open(path)?);
+        let mut b = BufReader::new(std::fs::File::open(other)?);
+        loop {
+            let (x, y) = (a.fill_buf()?, b.fill_buf()?);
+            let n = x.len().min(y.len());
+            if n == 0 {
+                return Ok(x.len() == y.len());
+            }
+            if x[..n] != y[..n] {
+                return Ok(false);
+            }
+            a.consume(n);
+            b.consume(n);
+        }
+    };
+    same().unwrap_or(false)
 }
 
 /// Removes the cache directory `dir`. On Windows a file that is open in a
@@ -1416,56 +1450,83 @@ fn write_cache_file_atomically(
     final_path: &std::path::Path,
     bytes: &[u8],
 ) -> Result<(), CoreError> {
-    std::fs::create_dir_all(dir).map_err(|e| CoreError::Storage {
-        message: e.to_string(),
-    })?;
-    // The clock alone is not unique: concurrent writers in one process read
-    // the same tick and collided on `create_new`. A process wide counter
-    // makes every name in this process distinct; the pid separates processes
-    // and the clock separates runs of a reused pid.
-    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let unique = format!(
-        ".tmp-{}-{}-{seq}",
-        std::process::id(),
-        cache_digest(&[&std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_string()])
-    );
-    let tmp_path = dir.join(unique);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|e| CoreError::Storage {
-            message: e.to_string(),
-        })?;
     use std::io::Write;
-    let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
-    if let Err(e) = write_result {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(CoreError::Storage {
-            message: e.to_string(),
-        });
-    }
-    drop(file);
-    let Err(e) = std::fs::rename(&tmp_path, final_path) else {
-        return Ok(());
-    };
-    let _ = std::fs::remove_file(&tmp_path);
-    // Windows refuses to replace a file another reader holds open (a video
-    // that is playing, an image being decoded). When that file already holds
-    // exactly these bytes there is nothing to write, so use it. The contents
-    // are compared because an equal name and size do not prove an equal file.
-    #[cfg(windows)]
-    if is_file_in_use(&e) && holds_exactly(final_path, bytes) {
-        return Ok(());
-    }
-    Err(CoreError::Storage {
+    let mut target = CacheFile::create(dir)?;
+    target.file().write_all(bytes).map_err(storage_err)?;
+    target.persist(final_path)
+}
+
+fn storage_err(e: std::io::Error) -> CoreError {
+    CoreError::Storage {
         message: e.to_string(),
-    })
+    }
+}
+
+/// A new file in a cache dir under a temporary name. `persist` gives it its
+/// final name; dropped before that (an error, a cancelled call), it is removed.
+struct CacheFile {
+    /// `None` only once it is closed.
+    file: Option<std::fs::File>,
+    tmp_path: std::path::PathBuf,
+}
+
+impl CacheFile {
+    fn create(dir: &std::path::Path) -> Result<Self, CoreError> {
+        std::fs::create_dir_all(dir).map_err(storage_err)?;
+        // The clock alone is not unique: concurrent writers in one process read
+        // the same tick and collided on `create_new`. A process wide counter
+        // makes every name in this process distinct; the pid separates processes
+        // and the clock separates runs of a reused pid.
+        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp_path = dir.join(format!(
+            ".tmp-{}-{}-{seq}",
+            std::process::id(),
+            cache_digest(&[&std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+                .to_string()])
+        ));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(storage_err)?;
+        Ok(CacheFile {
+            file: Some(file),
+            tmp_path,
+        })
+    }
+
+    fn file(&mut self) -> &mut std::fs::File {
+        self.file.as_mut().expect("open until persist")
+    }
+
+    fn persist(mut self, final_path: &std::path::Path) -> Result<(), CoreError> {
+        self.file().sync_all().map_err(storage_err)?;
+        drop(self.file.take());
+        let Err(e) = std::fs::rename(&self.tmp_path, final_path) else {
+            return Ok(());
+        };
+        // Windows refuses to replace a file another reader holds open (a video
+        // that is playing, an image being decoded). When that file already holds
+        // exactly these bytes there is nothing to write, so use it. The contents
+        // are compared because an equal name and size do not prove an equal file.
+        #[cfg(windows)]
+        if is_file_in_use(&e) && same_content(final_path, &self.tmp_path) {
+            return Ok(());
+        }
+        Err(storage_err(e))
+    }
+}
+
+impl Drop for CacheFile {
+    /// After a successful `persist` the temporary name no longer exists.
+    fn drop(&mut self) {
+        drop(self.file.take());
+        let _ = std::fs::remove_file(&self.tmp_path);
+    }
 }
 
 /// Adds "{verb} {done} of {total} item(s) before failing" to `e` when a batch
@@ -1512,10 +1573,14 @@ fn account_identity(transport: &Transport, username: &str) -> String {
     )
 }
 
-/// The `store` mutex briefly holds `None` only while a crawl/reconcile has
-/// taken the `Store` out to run on its blocking thread. Any other caller
-/// landing in that window gets a clear, fail-closed error rather than a
-/// panic on `Option::unwrap`.
+/// How long a sign in to another account waits for the sync of the previous one.
+const BUSY_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+
+/// The `store` mutex holds `None` while a crawl/reconcile has taken the
+/// `Store` out to run on its blocking thread. Reads use the second connection
+/// then (`read_index`). A second sync, or a sign in to another account, gets
+/// this clear, fail-closed error.
 fn store_busy_err() -> CoreError {
     CoreError::Storage {
         message: "store busy: a crawl or reconcile is in progress".into(),
@@ -1523,6 +1588,50 @@ fn store_busy_err() -> CoreError {
 }
 
 impl PhotosCore {
+    /// Runs a local read. While a sync has the store out it goes to the second
+    /// connection and sees what the sync has committed so far, so the grid
+    /// stays usable during a long crawl. The store guard is held for the read,
+    /// so the sync's hand back waits for it and no read sees a half done switch
+    /// of the account.
+    fn read_index<T>(
+        &self,
+        read: impl FnOnce(&Store) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let guard = self.store.lock().expect("store mutex poisoned");
+        match guard.as_ref() {
+            Some(store) => {
+                self.apply_pending_local_deletes(store, true);
+                read(store)
+            }
+            None => read(&self.reader.lock().expect("reader mutex poisoned")),
+        }
+    }
+
+    /// Waits until the index can belong to `identity`: at once when no sync is
+    /// running or the index is already this account's, otherwise until the sync
+    /// of the previous account ends. Called before a sign in spends a one time
+    /// code. A sync whose session was signed out fails at its next page, so the
+    /// wait is short; after `BUSY_WAIT` it gives up with store busy.
+    async fn wait_for_index(&self, identity: &str) -> Result<(), CoreError> {
+        let start = std::time::Instant::now();
+        loop {
+            if self.store.lock().expect("store mutex poisoned").is_some()
+                || self.reads_index_of(identity)?
+            {
+                return Ok(());
+            }
+            if start.elapsed() >= BUSY_WAIT {
+                return Err(store_busy_err());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    fn reads_index_of(&self, identity: &str) -> Result<bool, CoreError> {
+        let reader = self.reader.lock().expect("reader mutex poisoned");
+        Ok(reader.account_identity()?.as_deref() == Some(identity))
+    }
+
     /// Builds an `ApiPageSource` bound to the currently live session for
     /// `space`, pinning the browse-item API version from the cached
     /// capability set (falling back to `1` if capabilities were never
@@ -1676,8 +1785,10 @@ impl PhotosCore {
     /// store clears every mirrored row and the crawl barrier (so the next
     /// crawl starts fresh), the thumbnail and original caches are emptied
     /// too, because `cache_key` values from another NAS can collide, and the
-    /// queued local row removals are dropped, because asset ids are per NAS. Fails closed with
-    /// store busy if a crawl holds the store, before any `Live` is set.
+    /// queued local row removals are dropped, because asset ids are per NAS. While
+    /// a crawl holds the store it only accepts the account the index already
+    /// belongs to, and else fails closed with store busy, before any `Live` is
+    /// set.
     fn bind_index_to_account(
         &self,
         transport: &Transport,
@@ -1686,8 +1797,13 @@ impl PhotosCore {
         let identity = account_identity(transport, username);
         let reset = {
             let guard = self.store.lock().expect("store mutex poisoned");
-            let store = guard.as_ref().ok_or_else(store_busy_err)?;
-            let reset = store.bind_account(&identity)?;
+            let reset = match guard.as_ref() {
+                Some(store) => store.bind_account(&identity)?,
+                // A sync is running. Its store cannot change accounts, so an
+                // index that is already this account's stays that way.
+                None if self.reads_index_of(&identity)? => false,
+                None => return Err(store_busy_err()),
+            };
             if reset {
                 // Still under the store guard, so no hand back can apply the
                 // old account's queue to the cleared index in between.
@@ -2778,39 +2894,148 @@ mod core_tests {
         assert_eq!(shared_albums[0].name, "SharedAlbum");
     }
 
-    /// Fail-closed proof: if the Store has been taken out of the mutex (the
-    /// same window a crawl/reconcile briefly holds via `run_with_store`),
-    /// every local read method must return `CoreError::Storage` rather than
-    /// panicking on an `Option::unwrap`.
-    #[test]
-    fn local_reads_fail_closed_when_store_is_busy() {
-        let core = core_at("fetch-busy");
-        let taken = core.store.lock().unwrap().take();
-        assert!(
-            taken.is_some(),
-            "test setup: store must have been Some before taking it"
-        );
+    struct ReadingObserver {
+        core: Arc<PhotosCore>,
+        counts: Arc<Mutex<Vec<(u64, usize, u64)>>>,
+    }
+    impl FfiCrawlObserver for ReadingObserver {
+        fn on_progress(&self, _p: CrawlProgress) {
+            assert!(self.core.store.lock().unwrap().is_none(), "mid crawl");
+            let p = Space::Personal;
+            self.counts.lock().unwrap().push((
+                self.core.asset_count(p).expect("count during a crawl"),
+                self.core.fetch_assets(p, 0, 500).expect("read").len(),
+                self.core.crawl_progress(p).expect("progress").done,
+            ));
+        }
+    }
 
-        let count_err = core.asset_count(Space::Personal).unwrap_err();
-        assert!(
-            matches!(count_err, CoreError::Storage { .. }),
-            "got {count_err:?}"
-        );
+    /// R2-7: the grid keeps working during a long crawl and shows what has
+    /// arrived. Every read used to fail with "store busy" until the end.
+    #[tokio::test]
+    async fn local_reads_work_during_a_crawl() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let first: Vec<String> = (1..=200).map(|id| list_element(id, true)).collect();
+        let _page0 = mock_list_page(&mut server, 0, list_body(&first)).await;
+        let _page1 = mock_list_page(&mut server, 200, list_body(&[list_element(201, true)])).await;
+        let core = logged_in_core("read-mid-crawl", &server).await;
+        let counts = Arc::new(Mutex::new(Vec::new()));
+        core.crawl_space(
+            Space::Personal,
+            Box::new(ReadingObserver {
+                core: core.clone(),
+                counts: counts.clone(),
+            }),
+        )
+        .await
+        .expect("crawl ok");
+        let counts = counts.lock().unwrap().clone();
+        assert_eq!(counts.first(), Some(&(200, 200, 200)), "{counts:?}");
+        assert_eq!(counts.last(), Some(&(201, 201, 201)), "{counts:?}");
+    }
 
-        let fetch_err = core.fetch_assets(Space::Personal, 0, 10).unwrap_err();
-        assert!(
-            matches!(fetch_err, CoreError::Storage { .. }),
-            "got {fetch_err:?}"
-        );
+    async fn mock_login(server: &mut mockito::ServerGuard) -> mockito::Mock {
+        server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"S"}}"#)
+            .create_async()
+            .await
+    }
 
-        let albums_err = core.fetch_local_albums(Space::Personal).unwrap_err();
-        assert!(
-            matches!(albums_err, CoreError::Storage { .. }),
-            "got {albums_err:?}"
-        );
+    /// AV-4: with a sync of the previous account still running, a sign in must
+    /// fail before it spends the one time code. The same account may sign in
+    /// at once, and another one as soon as the sync ends.
+    #[tokio::test]
+    async fn a_sign_in_during_a_sync_never_spends_the_code_for_nothing() {
+        let mut server = mockito::Server::new_async().await;
+        let login = mock_login(&mut server).await.expect(3);
+        let core = logged_in_core("login-busy", &server).await; // 1
+        seed_asset(&core, Space::Personal, 1);
+        let conn = || Connection {
+            host: server.url(),
+            verify_tls: true,
+            pinned_cert_der: None,
+            allow_untrusted_tls: false,
+        };
+        let store = core.store.lock().unwrap().take().expect("store present");
 
-        // Put the store back so nothing else in the process is left bricked.
-        *core.store.lock().unwrap() = taken;
+        core.login(conn(), "U".into(), "p".into(), None, None) // 2
+            .await
+            .expect("the same account does not wait for its own sync");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+
+        let err = core
+            .login(
+                conn(),
+                "other".into(),
+                "p".into(),
+                Some("123456".into()),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Storage { .. }), "got {err:?}");
+
+        let (back, core2) = (core.clone(), core.clone());
+        let hand_back = async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            back.return_store(store);
+        };
+        let other = core2.login(conn(), "other".into(), "p".into(), None, None); // 3
+        let (result, ()) = tokio::join!(other, hand_back);
+        result.expect("waits for the sync to end");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0, "cleared");
+        login.assert_async().await;
+    }
+
+    /// CORE-2: the first session after a sign in knows the API versions too.
+    #[tokio::test]
+    async fn login_reads_the_api_versions() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let _info = server
+            .mock("GET", "/webapi/query.cgi")
+            .match_query(mockito::Matcher::Any)
+            .with_status(200)
+            .with_body(
+                r#"{"success":true,"data":{"SYNO.Foto.Browse.Item":{"path":"entry.cgi","minVersion":1,"maxVersion":5}}}"#,
+            )
+            .create_async()
+            .await;
+        let core = logged_in_core("login-versions", &server).await;
+        let (_, _, version, _) = core.write_call_context("SYNO.Foto.Browse.Item", 7).unwrap();
+        assert_eq!(version, 5);
+    }
+
+    /// A video that breaks off half way leaves no file under its final name
+    /// and no partial file beside it.
+    #[tokio::test]
+    async fn a_failed_download_leaves_nothing_behind() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let _file = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::UrlEncoded(
+                "method".into(),
+                "download".into(),
+            ))
+            .with_status(200)
+            .with_header("content-type", "video/mp4")
+            .with_chunked_body(|w| {
+                w.write_all(&[7; 100_000])?;
+                Err(std::io::Error::other("the NAS went away"))
+            })
+            .create_async()
+            .await;
+        let core = logged_in_core("download-breaks", &server).await;
+        core.download_original(Space::Personal, 1, "CK".into())
+            .await
+            .expect_err("half a file is an error");
+        let dir = std::path::Path::new(&core.cache_dir).join(ORIGINALS_DIR);
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
     }
 
     #[tokio::test]
@@ -4170,7 +4395,10 @@ mod core_tests {
     /// delete tests have a real library row to remove.
     fn seed_asset(core: &PhotosCore, space: Space, id: i64) {
         let guard = core.store.lock().unwrap();
-        let store = guard.as_ref().unwrap();
+        seed_through(guard.as_ref().unwrap(), space, id);
+    }
+
+    fn seed_through(store: &Store, space: Space, id: i64) {
         store
             .upsert_asset(&Asset {
                 id,
@@ -4757,6 +4985,12 @@ mod core_tests {
             .expect("a NAS delete that succeeded is not reported as failed");
         delete.assert_async().await;
 
+        assert_eq!(
+            core.asset_count(Space::Personal).unwrap(),
+            1,
+            "the photo leaves the grid at once, not when the sync ends"
+        );
+        seed_through(&store, Space::Personal, 1); // listed before the delete
         core.return_store(store);
         assert_eq!(
             core.fetch_assets(Space::Personal, 0, 10)

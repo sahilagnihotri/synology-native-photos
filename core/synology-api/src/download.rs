@@ -35,17 +35,11 @@
 //! precedent (see `documentation/research/2026-07-23-feasibility-research.md`),
 //! not a captured real response.
 //!
-//! LARGE FILE NOTE: this returns the full response body as an in-memory
-//! `Vec<u8>`. Full-resolution photos and especially videos can be large
-//! (tens to hundreds of MB), so this is a real memory-pressure concern for
-//! big libraries or 4K video assets. The brief calls for `Vec<u8>` at the
-//! core layer for now and defers streaming-to-disk to the Swift side
-//! (Task 51 handles temp files there); no chunked/streaming download is
-//! implemented here. If large-video downloads prove to be a problem in
-//! practice, revisit this signature to stream to a `Write` sink instead of
-//! buffering the whole file.
+//! The body goes to the caller's `Write` piece by piece, because a video can be
+//! larger than the memory. After an error the target may hold a part of the
+//! file, so the caller must throw it away.
 
-use crate::envelope::map_binary_or_error;
+use crate::envelope::{is_binary, map_binary_or_error};
 use crate::namespace::download_api;
 use crate::transport::Transport;
 use models::{CoreError, Space};
@@ -53,14 +47,13 @@ use models::{CoreError, Space};
 /// `SYNO.Foto.Download` / `SYNO.FotoTeam.Download`, `method=download`.
 /// Fetches the ORIGINAL full-resolution file bytes for an asset. Space-aware:
 /// the API name is resolved via `namespace::download_api`. READ-ONLY: never
-/// deletes or mutates anything on the NAS. Writing the returned bytes to a
-/// temp file (and cleaning it up) is a Swift-side concern, not this
-/// function's; this only fetches.
+/// deletes or mutates anything on the NAS. Writes the file to `target`.
 ///
 /// `syno_token` is `Session.syno_token` from login, sent as the
 /// `X-SYNO-TOKEN` header when present (DSM's CSRF check on top of `_sid`;
 /// without it a token-auth session gets rejected with synology error 119).
 /// Pass `None` to omit the header entirely.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_original(
     transport: &Transport,
     sid: &str,
@@ -69,7 +62,8 @@ pub async fn download_original(
     cache_key: &str,
     version: u32,
     syno_token: Option<&str>,
-) -> Result<Vec<u8>, CoreError> {
+    target: &mut (dyn std::io::Write + Send),
+) -> Result<(), CoreError> {
     transport.throttle().await;
     let query: Vec<(&str, String)> = vec![
         ("api", download_api(space).to_string()),
@@ -83,7 +77,7 @@ pub async fn download_original(
     if let Some(token) = syno_token {
         request = request.header("X-SYNO-TOKEN", token);
     }
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|e| crate::transport::network_error("download request failed", e))?;
@@ -93,6 +87,19 @@ pub async fn download_original(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    if status.is_success() && is_binary(content_type.as_deref()) {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| crate::transport::network_error("reading download body failed", e))?
+        {
+            target.write_all(&chunk).map_err(|e| CoreError::Storage {
+                message: e.to_string(),
+            })?;
+        }
+        return Ok(());
+    }
+    // An error answer, which is small.
     let bytes = response
         .bytes()
         .await
@@ -106,5 +113,8 @@ pub async fn download_original(
             message: format!("download failed (HTTP {})", status.as_u16()),
         });
     }
-    map_binary_or_error(content_type.as_deref(), &bytes)
+    map_binary_or_error(content_type.as_deref(), &bytes)?;
+    Err(CoreError::UnexpectedResponse {
+        message: "download answered without a file".into(),
+    })
 }

@@ -106,7 +106,7 @@ async fn get_paths_never_leak_the_session_in_errors() {
     );
     assert_scrubbed(
         "download_original",
-        synology_api::download_original(&t, SID, p, 1, "ck", 2, tok).await,
+        synology_api::download_original(&t, SID, p, 1, "ck", 2, tok, &mut Vec::new()).await,
     );
     assert_scrubbed(
         "upload_file",

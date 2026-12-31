@@ -44,7 +44,7 @@ async fn real_nas_login_probe_list_logout() {
         "NAS must advertise SYNO.Foto.Browse.Item"
     );
     println!("discovered {} capabilities", caps.len());
-    let version = synology_api::pin_version(&caps, "SYNO.Foto.Browse.Item", 1)
+    let version = synology_api::pin_version(&caps, "SYNO.Foto.Browse.Item", 2)
         .expect("Browse.Item must be available");
     let assets = list_items(
         &transport,

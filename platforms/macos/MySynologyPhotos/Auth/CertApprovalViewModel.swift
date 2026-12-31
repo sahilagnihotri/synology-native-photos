@@ -6,7 +6,7 @@ import PhotosCore
 /// `idle` is the state before any host has been checked. `needsApproval`
 /// carries the fetched `CertInfo` so the view can render the fingerprint
 /// and subject for the user to compare/approve. `approved` means the DER
-/// is now pinned in the Keychain and ready to use for `login`. `failed`
+/// is now pinned in a file and ready to use for `login`. `failed`
 /// covers a fetch that could not complete at all (host unreachable, DNS
 /// failure, etc), which is different from the user declining to approve
 /// (there is no state for that: declining just leaves the flow at
@@ -21,7 +21,7 @@ enum CertTrustPhase: Equatable {
 }
 
 /// Drives the trust-on-first-use certificate approval flow for one host at
-/// a time: on `checkHost`, load any already-pinned DER from the Keychain;
+/// a time: on `checkHost`, load any already-pinned DER from its file;
 /// if there is none, fetch the server's live certificate over
 /// `PhotosCore.fetchCertificate` and surface it for the user to approve.
 ///
@@ -51,7 +51,7 @@ final class CertApprovalViewModel {
     ///
     /// Safe to call again for a different host; each call replaces `phase`
     /// from scratch, there is no per-host history kept beyond what is in
-    /// the Keychain.
+    /// the pinned certificate file.
     func checkHost(_ host: String) async {
         if let stored = (try? KeychainCertPin.load(host: host)) ?? nil {
             phase = .approved(stored)
@@ -69,7 +69,7 @@ final class CertApprovalViewModel {
     }
 
     /// Approves whatever certificate is currently pending in
-    /// `.needsApproval`, pinning its DER to the Keychain for `host` and
+    /// `.needsApproval`, pinning its DER to a file for `host` and
     /// moving to `.approved`. A no-op (no state change) if `phase` is not
     /// currently `.needsApproval`, so a stray extra tap on the approve
     /// button can't do anything surprising.

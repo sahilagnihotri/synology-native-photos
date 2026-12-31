@@ -198,6 +198,12 @@ pub fn map_fs_binary_or_error(
     map_binary_or_error_with(content_type, bytes, map_file_station_error_code)
 }
 
+/// True when an answer with this `Content-Type` carries the file itself: the
+/// answers `map_binary_or_error` looks into are HTML and JSON.
+pub(crate) fn is_binary(content_type: Option<&str>) -> bool {
+    !content_type.is_some_and(|ct| ct.contains("text/html") || ct.contains("application/json"))
+}
+
 fn map_binary_or_error_with(
     content_type: Option<&str>,
     bytes: &[u8],
