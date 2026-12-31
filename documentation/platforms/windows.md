@@ -50,7 +50,9 @@ with this one key and nothing else. In PowerShell as administrator, with the
   Manager, entries `MySynologyPhotos/...`
 - Index, thumbnails and opened originals: `%LOCALAPPDATA%\MySynologyPhotos`
 
-Signing out removes the session and the copies. The uninstaller asks whether to
+Signing out removes the session and the copies. Device trust stays: the password
+alone, without a two-factor code, is then enough to sign in on this PC. Signing
+in once without "Keep me signed in on this PC" removes it. The uninstaller asks whether to
 remove all of it, and it wants the app closed first. The photos on the NAS are
 not touched. "Open in default app" and a drag to another program hand out a read
 only copy, because the copy is removed at the next start and changes to it would

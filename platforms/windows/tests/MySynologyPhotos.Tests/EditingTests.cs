@@ -90,8 +90,9 @@ public sealed class ImageEditorTests : IDisposable
         var date = new DateTimeOffset(2020, 5, 6, 7, 8, 9, TimeSpan.Zero);
         var kept = await LookAsync(await ImageEditor.RenderAsync(await PictureAsync(1, date), 1, Crop.Full, 5));
         Assert.Equal(date, kept.Date);
-        var given = await LookAsync(await ImageEditor.RenderAsync(await PictureAsync(), 1, Crop.Full, date.ToUnixTimeSeconds()));
-        Assert.Equal(date, given.Date);
+        // The NAS stores the clock of the camera as UTC, and that clock belongs in the file, in every time zone.
+        var given = await ImageEditor.RenderAsync(await PictureAsync(), 1, Crop.Full, date.ToUnixTimeSeconds());
+        Assert.Contains("2020:05:06 07:08:09", System.Text.Encoding.Latin1.GetString(given));
     }
 
     [Fact]
@@ -217,7 +218,8 @@ public sealed class OriginalsStoreTests : IDisposable
         Assert.Equal(["IMG_1.jpg", "IMG_1 (2).jpg"], paths.Select(Path.GetFileName));
         // The folder goes at the next start, so work saved into a copy would be lost.
         Assert.All(paths, p => Assert.True(File.GetAttributes(p).HasFlag(FileAttributes.ReadOnly)));
-        _store.RemoveOpened();
+        Assert.Equal((400, 4), _store.Usage()); // they take space too
+        Assert.True(_store.RemoveOpened());
         Assert.All(paths, p => Assert.False(File.Exists(p)));
         Assert.Equal((200, 2), _store.Usage());
     }
@@ -260,7 +262,19 @@ public sealed class OriginalsStoreTests : IDisposable
         Assert.Equal((0, 0), _store.Usage());
     }
 
+    [Fact]
+    public async Task Clearing_the_cache_takes_the_copies_too_but_not_an_open_one()
+    {
+        var copy = await _store.CopyToOpenAsync(Space.Personal, Make.Asset(1));
+        using (File.OpenRead(copy)) Assert.False(_store.Clear());
+        Assert.Equal((100, 1), _store.Usage());
+        Assert.True(_store.Clear());
+        Assert.Equal((0, 0), _store.Usage());
+    }
+
     [Theory]
+    [InlineData("NUL.jpg", "_NUL.jpg"), InlineData("con.tar.png", "_con.tar.png"), InlineData("Com1.mov.jpg", "_Com1.mov.jpg")]
+    [InlineData("CONCERT.jpg", "CONCERT.jpg"), InlineData("COM.jpg", "COM.jpg"), InlineData("IMG NUL.jpg", "IMG NUL.jpg")]
     [InlineData("..\\..\\x.jpg", "x.jpg"), InlineData("a:b?.png", "a_b_.png"), InlineData("run.exe", "run.jpg"), InlineData("...", "photo.jpg")]
     public void Names_for_copies_are_plain_file_names(string name, string expected) =>
         Assert.Equal(expected, OriginalsStore.CopyName(Make.Asset(1, name)));

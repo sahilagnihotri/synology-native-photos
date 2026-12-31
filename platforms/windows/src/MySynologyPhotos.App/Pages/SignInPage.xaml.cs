@@ -34,6 +34,7 @@ public sealed partial class SignInPage : UserControl
         Form.Visibility = Show(!asking);
         CertificatePanel.Visibility = Show(asking);
         Busy.Visibility = Show(busy);
+        Retry.Visibility = Show(_model.CanRetry);
         SubmitButton.IsEnabled = Host.IsEnabled = Username.IsEnabled = Password.IsEnabled = !busy;
         if (_model.ShowOtp && Otp.Visibility == Visibility.Collapsed) DispatcherQueue.TryEnqueue(() => Otp.Focus(FocusState.Programmatic));
         Otp.Visibility = Show(_model.ShowOtp);
@@ -62,5 +63,6 @@ public sealed partial class SignInPage : UserControl
     }
 
     private async void OnApprove(object sender, RoutedEventArgs e) => await _model.ApproveCertificateAsync();
+    private async void OnRetry(object sender, RoutedEventArgs e) => await _model.RestoreAsync();
     private void OnReject(object sender, RoutedEventArgs e) => _model.RejectCertificate();
 }

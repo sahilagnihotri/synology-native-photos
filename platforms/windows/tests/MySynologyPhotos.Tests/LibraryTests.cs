@@ -120,6 +120,25 @@ public class PhotoSourceTests
     });
 
     [Fact]
+    public void An_empty_page_that_answers_last_does_not_raise_the_count() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        await _source.EnsureAsync(10, 10);
+        await _source.EnsureAsync(20, 20);
+        Assert.Equal(25, _source.Count);
+        _total = 15; // ten were deleted, and pages 1 and 2 are read again at the same time
+        var empty = new TaskCompletionSource<Asset[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchAssetsFor", a => (uint)a[1]! == 20 ? empty.Task
+            : Enumerable.Range(0, _total).Skip((int)(uint)a[1]!).Take(10).Select(i => Make.Asset(i)).ToArray());
+        await _source.ReloadAsync();
+        var both = _source.EnsureAsync(10, 24);
+        await _source.EnsureAsync(10, 10);
+        empty.SetResult([]);
+        await both;
+        Assert.Equal(15, _source.Count);
+    });
+
+    [Fact]
     public void A_late_page_of_an_old_list_is_dropped() => UiThread.Run(async () =>
     {
         using var gate = new ManualResetEventSlim();

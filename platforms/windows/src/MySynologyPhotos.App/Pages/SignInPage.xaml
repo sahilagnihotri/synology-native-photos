@@ -6,7 +6,11 @@
             <Image Source="ms-appx:///Assets/AppIcon.png" Width="88" Height="88" />
             <TextBlock Text="MySynology Photos" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock Text="Sign in to your NAS" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-            <InfoBar x:Name="Notice" x:FieldModifier="private" Severity="Warning" IsClosable="False" AutomationProperties.AutomationId="SignInMessage" />
+            <InfoBar x:Name="Notice" x:FieldModifier="private" Severity="Warning" IsClosable="False" AutomationProperties.AutomationId="SignInMessage">
+                <InfoBar.ActionButton>
+                    <Button x:Name="Retry" x:FieldModifier="private" Content="Try again" Click="OnRetry" AutomationProperties.AutomationId="RetryRestore" />
+                </InfoBar.ActionButton>
+            </InfoBar>
 
             <StackPanel x:Name="Form" x:FieldModifier="private" Spacing="14">
                 <TextBox x:Name="Host" x:FieldModifier="private" Header="NAS address" PlaceholderText="https://192.168.1.10:5001" IsSpellCheckEnabled="False" AutomationProperties.AutomationId="Host" />

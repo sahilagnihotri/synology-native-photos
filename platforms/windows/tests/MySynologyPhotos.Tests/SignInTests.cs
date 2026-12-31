@@ -186,8 +186,62 @@ public class SignInTests
         _secrets.SaveCertificate("https://nas:5001", Der);
         await Model().SubmitAsync();
         _fake.On("RestoreSession", _ => throw new CoreException.Network("down"));
-        Assert.False(await Model().RestoreAsync());
+        var m = Model();
+        Assert.False(await m.RestoreAsync());
         Assert.NotNull(_secrets.LoadSession("https://nas:5001", "me"));
+        Assert.True(m.CanRetry);
+        _fake.On("RestoreSession", _ => SessionState.Valid);
+        Assert.True(await m.RestoreAsync()); // "Try again", without the password
+        Assert.Equal((false, null, SignInStage.SignedIn), (m.CanRetry, m.Message, m.Stage));
+    }
+
+    [Fact]
+    public async Task An_expired_session_or_a_new_sign_in_offers_no_retry()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        await Model().SubmitAsync();
+        _fake.On("RestoreSession", _ => SessionState.Expired);
+        var m = Model();
+        await m.RestoreAsync();
+        Assert.False(m.CanRetry);
+        _fake.On("RestoreSession", _ => throw new CoreException.Network("down"));
+        await m.RestoreAsync();
+        Assert.True(m.CanRetry);
+        _fake.On("Login", _ => throw new CoreException.Network("down"));
+        await m.SubmitAsync();
+        Assert.False(m.CanRetry);
+    }
+
+    [Theory, InlineData("other:5001", "me"), InlineData("nas:5001", "ben")]
+    public async Task Another_account_or_address_leaves_no_session_of_the_one_before(string host, string user)
+    {
+        foreach (var known in new[] { "https://nas:5001", "https://other:5001" }) _secrets.SaveCertificate(known, Der);
+        _fake.On("Login", a => new Session("sid", "token", (string)a[1]!, "device")).On("SignOut", _ => null);
+        await Model().SubmitAsync();
+        _fake.On("RestoreSession", _ => throw new CoreException.Network("down"));
+        var m = Model();
+        await m.RestoreAsync();
+        (m.Host, m.Username) = (host, user);
+        await m.SubmitAsync();
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
+        Assert.NotNull(_secrets.LoadSession($"https://{host}", user));
+        await m.SignOutAsync();
+        Assert.DoesNotContain(_store.Items.Keys, k => k.Contains("session"));
+    }
+
+    [Fact]
+    public async Task A_late_refusal_of_the_old_session_does_not_end_the_new_one()
+    {
+        var client = Make.Client(_core);
+        var lost = 0;
+        client.SessionLost += () => lost++;
+        var old = new TaskCompletionSource<Person[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchPeople", _ => old.Task);
+        var slow = client.Remote(c => c.FetchPeople(0, 1));
+        await client.Account(c => c.Login(null!, "", "", null, null));
+        old.SetException(new CoreException.Auth("expired"));
+        await Assert.ThrowsAsync<CoreException.Auth>(() => slow);
+        Assert.Equal(0, lost);
     }
 
     [Fact]

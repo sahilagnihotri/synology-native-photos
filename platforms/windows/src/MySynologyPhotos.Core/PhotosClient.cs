@@ -17,18 +17,26 @@ public sealed class PhotosClient(IPhotosCore core)
     /// </summary>
     public event Action? SessionLost;
 
+    /// <summary>Counts sign in and sign out calls, so a late refusal of an old session cannot end the next one.</summary>
+    private int _session;
+
     /// <summary>A call to the NAS.</summary>
     public async Task<T> Remote<T>(Func<IPhotosCore, Task<T>> call)
     {
+        var session = Volatile.Read(ref _session);
         try { return await Task.Run(() => call(core)).ConfigureAwait(false); }
-        catch (CoreException.Auth) { SessionLost?.Invoke(); throw; }
+        catch (CoreException.Auth) { if (session == Volatile.Read(ref _session)) SessionLost?.Invoke(); throw; }
     }
 
     public Task Remote(Func<IPhotosCore, Task> call) =>
         Remote(async c => { await call(c).ConfigureAwait(false); return true; });
 
     /// <summary>A call to the NAS where a refusal must not end the session (sign in, sign out).</summary>
-    public Task<T> Account<T>(Func<IPhotosCore, Task<T>> call) => Task.Run(() => call(core));
+    public Task<T> Account<T>(Func<IPhotosCore, Task<T>> call)
+    {
+        Interlocked.Increment(ref _session);
+        return Task.Run(() => call(core));
+    }
 
     /// <summary>
     /// A read of the local index. A sync holds the index for moments at a time

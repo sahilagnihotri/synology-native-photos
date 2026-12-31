@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using MySynologyPhotos.Library;
 
@@ -12,7 +13,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
 {
     private readonly Services _services;
     private readonly MainWindow _window;
-    private readonly GridView _items = new() { SelectionMode = ListViewSelectionMode.Extended, Padding = new Thickness(12, 0, 12, 12) };
+    private readonly GridView _items = new() { SelectionMode = ListViewSelectionMode.Extended, Padding = new Thickness(12, 0, 12, 12), ItemTemplate = EmptyCell() };
     private readonly TextBlock _status = new() { Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"] };
     /// <summary>The NAS gives a restored photo a new id, and albums and favorites go by id.</summary>
     private readonly TextBlock _note = new()
@@ -25,6 +26,18 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private readonly Button _restore = new() { Content = "Restore" }, _delete = new() { Content = "Delete permanently" }, _refresh = new() { Content = "Refresh" };
     private readonly StackPanel _empty;
     private readonly CancellationTokenSource _gone = new();
+
+    private static DataTemplate EmptyCell() => (DataTemplate)XamlReader.Load(
+        """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Border Width="172" /></DataTemplate>""");
+
+    /// <summary>The bin can hold thousands: only the items on screen get a view, and it goes when they leave.</summary>
+    private void OnCell(ListViewBase sender, ContainerContentChangingEventArgs e)
+    {
+        e.Handled = true;
+        if (e.ItemContainer.ContentTemplateRoot is not Border cell) return;
+        cell.Child = e.InRecycleQueue ? null : View((RecycleItem)e.Item);
+        if (!e.InRecycleQueue) AutomationProperties.SetName(e.ItemContainer, AutomationProperties.GetName(cell.Child));
+    }
 
     public RecentlyDeletedPage(Services services, MainWindow window)
     {
@@ -64,6 +77,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition() },
             Children = { head, bars, _items, _empty },
         };
+        _items.ContainerContentChanging += OnCell;
         _items.SelectionChanged += (_, _) => Update();
         _restore.Click += async (_, _) => await services.Trash.RestoreAsync(Selected);
         _delete.Click += (_, _) => Delete();
@@ -75,15 +89,12 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         _ = services.Trash.LoadAsync();
     }
 
-    private RecycleItem[] Selected => [.. _items.SelectedItems.OfType<FrameworkElement>().Select(f => (RecycleItem)f.Tag)];
+    private RecycleItem[] Selected => [.. _items.SelectedItems.OfType<RecycleItem>()];
 
     private void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(_services.Trash.Items))
-        {
-            _items.Items.Clear();
-            foreach (var item in _services.Trash.Items) _items.Items.Add(View(item));
-        }
+            _items.ItemsSource = _services.Trash.Items;
         Update();
     }
 
@@ -108,16 +119,15 @@ internal sealed partial class RecentlyDeletedPage : UserControl
     private void OnMenu(UIElement sender, ContextRequestedEventArgs e)
     {
         if (_services.Trash.IsBusy) return;
-        FrameworkElement? panel = null;
-        for (var at = e.OriginalSource as DependencyObject; at is not null && panel is null; at = VisualTreeHelper.GetParent(at))
-            panel = at as FrameworkElement is { Tag: RecycleItem } hit ? hit : (at as GridViewItem)?.Content as FrameworkElement;
-        if (panel is null) return;
+        GridViewItem? cell = null;
+        for (var at = e.OriginalSource as DependencyObject; at is not null && cell is null; at = VisualTreeHelper.GetParent(at)) cell = at as GridViewItem;
+        if (cell is null) return;
         e.Handled = true;
-        if (!_items.SelectedItems.Contains(panel)) { _items.SelectedItems.Clear(); _items.SelectedItems.Add(panel); }
+        if (!cell.IsSelected) { _items.SelectedItems.Clear(); cell.IsSelected = true; }
         var (restore, delete) = (new MenuFlyoutItem { Text = "Restore" }, new MenuFlyoutItem { Text = "Delete permanently" });
         restore.Click += async (_, _) => await _services.Trash.RestoreAsync(Selected);
         delete.Click += (_, _) => Delete();
-        new MenuFlyout { Items = { restore, delete } }.ShowAt(panel);
+        new MenuFlyout { Items = { restore, delete } }.ShowAt(cell);
     }
 
     private async void Delete()
@@ -145,7 +155,7 @@ internal sealed partial class RecentlyDeletedPage : UserControl
         };
         var panel = new StackPanel
         {
-            Tag = item, Width = 160, Margin = new Thickness(6), Spacing = 2,
+            Width = 160, Margin = new Thickness(6), Spacing = 2,
             Children =
             {
                 new Border { Width = 160, Height = 160, CornerRadius = new CornerRadius(4), Style = (Style)Application.Current.Resources["PlaceholderStyle"], Child = new Microsoft.UI.Xaml.Controls.Grid { Children = { icon, picture, badge } } },

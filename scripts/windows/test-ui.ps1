@@ -49,6 +49,12 @@ function Set-Text([string]$Id, [string]$Value) { (Get-Pattern (Find-Id $Id) ([Sy
 function Select-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; (Get-Pattern $p ([System.Windows.Automation.SelectionItemPattern]::Pattern)).AddToSelection() }
 function Open-Photo([int]$Number) { $p = @(Wait-For "photo $Number" { $all = @(Find-Photos); if ($all.Count -gt $Number) { $all } })[$Number]; Invoke-Control $p }
 function Assert-Text([string]$Pattern) { [void](Wait-For "text '$Pattern'" { Find-Text $Pattern }); $script:checks++ }
+function Get-TrashItems([int]$Count) { # views come a moment after the list
+    ,@(Wait-For "$Count named items in the recycle bin" {
+        $all = @((Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like '*.*' })
+        if ($all.Count -eq $Count) { $all }
+    }); $script:checks++
+}
 function Assert-Off([string]$Id) { [void](Wait-For "$Id to be off" { -not (Find-Id $Id).Current.IsEnabled }); $script:checks++ }
 function Assert-Gone([string]$Id) { [void](Wait-For "$Id to close" { @(Find-All $element::AutomationIdProperty $Id).Count -eq 0 }); $script:checks++ }
 
@@ -90,10 +96,10 @@ try {
 
     Write-Step 'Recently Deleted: restore, delete permanently'
     Invoke-Control Nav.Trash; Assert-Text '2 items in your Synology recycle bin'; Assert-Text 'A restored photo keeps*'
-    $items = (Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+    $items = Get-TrashItems 2
     (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Invoke-Control Trash.Restore; Assert-Text '1 item in your Synology recycle bin'
-    $items = (Find-Id Trash.Items).FindAll($below, [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+    $items = Get-TrashItems 1
     (Get-Pattern $items[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Invoke-Control Trash.Delete; [void](Find-Id CloseButton); Close-Dialog CloseButton
     Assert-Text '1 of 1 selected'
@@ -119,6 +125,9 @@ try {
     Invoke-Control Viewer.Edit
     Invoke-Control Editor.Right
     Assert-Off Viewer.Close; Assert-Off Viewer.Delete
+    foreach ($grip in 'Crop area', 'Upper left corner of the crop', 'Lower right corner of the crop') { # the crop works without a pointer
+        [void](Wait-For "$grip for the keyboard" { @(Find-All $element::NameProperty $grip) | Where-Object { $_.Current.IsKeyboardFocusable } }); $script:checks++
+    }
     [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })
     Invoke-Control Editor.Cancel; Assert-Text 'Your changes to this photo are not saved*'
     Close-Dialog CloseButton
@@ -194,7 +203,18 @@ try {
     if (@(Find-All $element::NameProperty 'Person 1').Count) { throw 'The Filter panel still names people of the other account.' }; $script:checks++
     (Get-Pattern (Find-Id Filter.Person) ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Collapse()
     $box = (Find-Id Search).FindFirst($below, [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, 'TextBox'))
-    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990'); Assert-Text '*Cameras: Demo Camera*' # the open panel follows the page
+    (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990') # the open panel follows the page
+    for ($try = 1; ; $try++) {
+        try { Assert-Text '*Cameras: Demo Camera*'; break }
+        catch {
+            # Windows closes an open panel when another program takes the focus. Closed every time means the app does it.
+            if ($try -eq 3 -or $app.HasExited -or @(Find-All $element::AutomationIdProperty 'Filter.Facets').Count) { throw }
+            Write-Host 'The Filter panel was closed. Once more.'
+            (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue(''); Assert-Text '20,000 items'
+            Invoke-Control Filter; [void](Find-Id Filter.Person)
+            (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('IMG_9990')
+        }
+    }
     (Get-Pattern $box ([System.Windows.Automation.ValuePattern]::Pattern)).SetValue(''); Assert-Text '20,000 items'
     New-Item (Join-Path $data 'cache\end-session') -ItemType File -Force | Out-Null # the made up NAS ends the session at the next upload
     Open-Photo 0; Invoke-Control Viewer.Edit; Invoke-Control Editor.Right

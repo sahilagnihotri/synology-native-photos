@@ -199,7 +199,8 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     {
         var end = offset + rows;
         _stale = []; // without a total there is no telling whether the old rows still fit
-        Count = rows == pageSize ? Math.Max(Count, end + 1) : end;
+        // An empty page only tells that the end is not after its start: a page before it may have ended sooner.
+        Count = rows == pageSize ? Math.Max(Count, end + 1) : rows == 0 ? Math.Min(Count, end) : end;
         IsReady = true;
         LayoutChanged?.Invoke();
     }

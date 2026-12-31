@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MySynologyPhotos.Library;
 
@@ -8,7 +9,7 @@ namespace MySynologyPhotos.Library;
 /// looks on disk first. The files stay in the core's own folder, which the core
 /// empties on sign out and when the account changes.
 /// </summary>
-public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func<long> limitBytes)
+public sealed partial class OriginalsStore(PhotosClient client, string cacheFolder, Func<long> limitBytes)
 {
     /// <summary>
     /// The only extensions a local copy can get. The name comes from the NAS
@@ -97,37 +98,41 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
     /// <summary>True when none of them needs a download any more.</summary>
     public bool AreHere(Space space, IEnumerable<Asset> assets) => assets.All(a => File.Exists(Path.Combine(_folder, LocalName(space, a))));
 
-    /// <summary>What the downloaded originals take on this PC.</summary>
+    /// <summary>What the downloaded originals and the copies for other programs take on this PC.</summary>
     public (long Bytes, int Files) Usage()
     {
         try
         {
-            var files = new DirectoryInfo(_folder).GetFiles();
+            var files = new[] { _folder, _opened }.Where(Directory.Exists)
+                .SelectMany(f => new DirectoryInfo(f).GetFiles("*", SearchOption.AllDirectories)).ToArray();
             return (files.Sum(f => f.Length), files.Length);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (0, 0); }
     }
 
-    /// <summary>Removes the downloaded originals. False when some had to stay, because they are in use.</summary>
+    /// <summary>Removes the downloaded originals and those copies. False when some had to stay, because they are in use.</summary>
     public bool Clear()
     {
         lock (_running)
         {
             if (_running.Count > 0) return false; // its file has no final name yet
-            if (!Directory.Exists(_folder)) return true;
-            var gone = true;
+            var gone = RemoveOpened();
+            if (!Directory.Exists(_folder)) return gone;
             try { foreach (var file in new DirectoryInfo(_folder).GetFiles()) gone &= LocalFiles.TryDelete(file.FullName); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
             return gone;
         }
     }
 
-    public void RemoveOpened()
+    /// <summary>False when a copy had to stay, because it is open.</summary>
+    public bool RemoveOpened()
     {
-        if (!Directory.Exists(_opened)) return;
+        if (!Directory.Exists(_opened)) return true;
+        var gone = true;
         // One by one, so a copy that is still open keeps only itself. It goes next time.
-        try { foreach (var folder in Directory.GetDirectories(_opened)) LocalFiles.TryDeleteFolder(folder); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try { foreach (var folder in Directory.GetDirectories(_opened)) gone &= LocalFiles.TryDeleteFolder(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        return gone;
     }
 
     /// <summary>The path of the full file, from disk when it was downloaded before.</summary>
@@ -203,8 +208,13 @@ public sealed class OriginalsStore(PhotosClient client, string cacheFolder, Func
     {
         var last = asset.filename.Replace('\\', '/').Split('/')[^1];
         var stem = string.Concat((last.LastIndexOf('.') is >= 0 and var dot ? last[..dot] : last).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ', '.');
+        if (DeviceName().IsMatch(stem)) stem = "_" + stem;
         return $"{(stem.Length == 0 ? "photo" : stem)}.{Extension(asset)}";
     }
+
+    /// <summary>In older Windows versions these names mean a device also with an extension, and a copy would go nowhere.</summary>
+    [GeneratedRegex(@"^(CON|PRN|AUX|NUL|(COM|LPT)[0-9¹²³]) *(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceName();
 
     private static void Touch(string path)
     {

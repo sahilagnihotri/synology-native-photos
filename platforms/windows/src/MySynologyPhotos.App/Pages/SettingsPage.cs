@@ -71,7 +71,7 @@ internal sealed partial class SettingsPage : UserControl
         var versions = new Expander
         {
             Header = "Synology API versions", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            Content = Note("SYNO.API.Auth 3\nSYNO.API.Info 1\nSYNO.Foto.Browse.Item 1\nSYNO.Foto.Thumbnail 2\nSYNO.Foto.Download 2\nSYNO.Foto.Search.Search 1\nSYNO.Foto.Search.Filter 1"),
+            Content = Note("SYNO.API.Auth 3\nSYNO.API.Info 1\nSYNO.Foto.Browse.Item 1, 2, 4, 7\nSYNO.Foto.Thumbnail 2\nSYNO.Foto.Download 2\nSYNO.Foto.Search.Search 1\nSYNO.Foto.Search.Filter 1"),
         };
 
         var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -97,8 +97,9 @@ internal sealed partial class SettingsPage : UserControl
                 {
                     new TextBlock { Text = "Settings", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] },
                     Head("Account"), Note($"{settings.Username} on {settings.Host}"), signOut,
+                    Note("After signing out your NAS still trusts this PC: with your password alone, without a two-factor code, you can sign in again. To end that, remove this PC from the trusted devices of your account in DSM, or sign in once without \"Keep me signed in on this PC\"."),
                     Head("Appearance"), theme,
-                    Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Signing out removes them all."), usage, clear, memory,
+                    Head("Storage"), limit, Note("Originals you open are kept on this PC up to this size. The ones not used for the longest time go first. Copies for other programs come on top and go at the next start. Signing out removes them all."), usage, clear, memory,
                     Head("About"), Note($"MySynology Photos {parts[0]} ({commit})\nAuthor: Sahil Agnihotri\nCopyright \u00a9 2026 Sahil Agnihotri, MIT License\nCore {PhotoscoreMethods.CoreVersion()}\nMap: Natural Earth, public domain"), licenses, versions,
                 },
             },

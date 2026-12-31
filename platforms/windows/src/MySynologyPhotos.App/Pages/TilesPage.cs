@@ -82,6 +82,7 @@ internal sealed partial class TilesPage : UserControl
             Child = new Microsoft.UI.Xaml.Controls.Grid { Children = { icon, picture } },
         };
         var align = kind == TileKind.People ? TextAlignment.Center : TextAlignment.Left;
+        var caption = tile.Caption + (tile.IsSmart ? ", smart" : "") + (tile.IsShared ? ", shared" : "");
         var panel = new StackPanel
         {
             Tag = tile, Width = 160, Margin = new Thickness(6), Spacing = 2,
@@ -91,12 +92,12 @@ internal sealed partial class TilesPage : UserControl
                 new TextBlock { Text = tile.Title, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = align, Margin = new Thickness(0, 6, 0, 0) },
                 new TextBlock
                 {
-                    Text = tile.Caption + (tile.IsSmart ? ", smart" : "") + (tile.IsShared ? ", shared" : ""), TextAlignment = align,
+                    Text = caption, TextAlignment = align,
                     Style = (Style)Application.Current.Resources["SecondaryCaptionStyle"],
                 },
             },
         };
-        AutomationProperties.SetName(panel, $"{tile.Title}, {tile.Caption}");
+        AutomationProperties.SetName(panel, $"{tile.Title}, {caption}");
         if (tile.CoverUnitId is { } unit)
             panel.Loaded += async (_, _) => picture.Source ??= await _services.Thumbnails.LoadAsync(Space.Personal, unit, tile.CoverCacheKey, _gone.Token);
         return panel;

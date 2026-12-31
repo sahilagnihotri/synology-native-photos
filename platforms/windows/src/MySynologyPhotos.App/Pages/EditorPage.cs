@@ -13,14 +13,16 @@ namespace MySynologyPhotos.Desktop;
 internal sealed partial class EditorPage : UserControl
 {
     private const double Handle = 14;
+    /// <summary>What one arrow key moves, as a part of the picture.</summary>
+    private const double KeyStep = 0.01;
     private readonly Services _services;
     private readonly Asset _asset;
     private readonly string _path;
     private readonly Image _image = new() { Stretch = Stretch.Fill };
     private readonly Canvas _canvas = new();
     private readonly Border[] _shades = [.. Enumerable.Range(0, 4).Select(_ => new Border { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(150, 0, 0, 0)), IsHitTestVisible = false })];
-    private readonly Border _frame = new() { BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.White), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-    private readonly Border[] _corners;
+    private readonly UserControl _frame = Grip("Crop area", new Border { BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.White), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) });
+    private readonly UserControl[] _corners;
     private readonly TextBlock _status = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _tools;
     private readonly Button _save;
@@ -43,11 +45,11 @@ internal sealed partial class EditorPage : UserControl
         (_services, _asset, _path, _confirmDiscard) = (services, asset, path, confirmDiscard);
         IsTabStop = true;
         AutomationProperties.SetAutomationId(this, "Editor");
-        _corners = [.. Enumerable.Range(0, 4).Select(_ => new Border
+        _corners = [.. new[] { "Upper left", "Upper right", "Lower left", "Lower right" }.Select(name => Grip($"{name} corner of the crop", new Border
         {
-            Width = Handle, Height = Handle, CornerRadius = new CornerRadius(Handle / 2),
+            CornerRadius = new CornerRadius(Handle / 2),
             Background = new SolidColorBrush(Microsoft.UI.Colors.White), BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Gray), BorderThickness = new Thickness(1),
-        })];
+        }))];
 
         _canvas.Children.Add(_image);
         foreach (var s in _shades) _canvas.Children.Add(s);
@@ -91,8 +93,9 @@ internal sealed partial class EditorPage : UserControl
             Children = { _tools, area },
         };
         _area = area;
-        // Arrow keys and Escape must not reach the viewer behind.
-        KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) Cancel(); e.Handled = true; };
+        // Arrow keys and Escape must not reach the viewer behind. Tab goes round in this page.
+        TabFocusNavigation = KeyboardNavigationMode.Cycle;
+        KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) Cancel(); e.Handled = e.Key != VirtualKey.Tab; };
         Loaded += (_, _) => Focus(FocusState.Programmatic);
     }
 
@@ -168,15 +171,32 @@ internal sealed partial class EditorPage : UserControl
 
     private void UpdateSave() => _save.IsEnabled = !_busy && IsChanged;
 
+    private static UserControl Grip(string name, Border look)
+    {
+        var grip = new UserControl { Content = look, IsTabStop = true, UseSystemFocusVisuals = true };
+        AutomationProperties.SetName(grip, name);
+        AutomationProperties.SetHelpText(grip, "Move it with the arrow keys.");
+        return grip;
+    }
+
     private void Draggable(UIElement element, bool left, bool top, bool right, bool bottom)
     {
         element.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY;
-        element.ManipulationDelta += (_, e) =>
+        element.ManipulationDelta += (_, e) => Move(e.Delta.Translation.X / _canvas.Width, e.Delta.Translation.Y / _canvas.Height);
+        element.KeyDown += (_, e) =>
+        {
+            var (x, y) = e.Key switch { VirtualKey.Left => (-1, 0), VirtualKey.Right => (1, 0), VirtualKey.Up => (0, -1), VirtualKey.Down => (0, 1), _ => (0, 0) };
+            if ((x, y) == (0, 0)) return;
+            e.Handled = true;
+            Move(x * KeyStep, y * KeyStep);
+        };
+
+        void Move(double dx, double dy)
         {
             if (_busy || _canvas.Width <= 0) return;
-            _crop = _crop.Drag(e.Delta.Translation.X / _canvas.Width, e.Delta.Translation.Y / _canvas.Height, left, top, right, bottom);
+            _crop = _crop.Drag(dx, dy, left, top, right, bottom);
             Arrange(_area);
-        };
+        }
     }
 
     private void Arrange(FrameworkElement area)

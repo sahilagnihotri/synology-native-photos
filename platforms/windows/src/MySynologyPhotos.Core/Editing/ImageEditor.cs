@@ -62,7 +62,11 @@ public static class ImageEditor
         try { foreach (var (name, value) in await decoder.BitmapProperties.GetPropertiesAsync(names)) values[name] = value; }
         catch (Exception) { } // a format without readable properties
         if (!values.ContainsKey(date) && takenAt is { } seconds)
-            values[date] = new BitmapTypedValue(DateTimeOffset.FromUnixTimeSeconds(seconds), PropertyType.DateTime);
+        {
+            // EXIF has no time zone: Windows writes the local clock of this value, and it must show the clock of the camera.
+            var camera = DateTime.SpecifyKind(DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime, DateTimeKind.Local);
+            values[date] = new BitmapTypedValue(new DateTimeOffset(camera), PropertyType.DateTime);
+        }
         foreach (var (name, value) in values)
         {
             try { await encoder.BitmapProperties.SetPropertiesAsync(new BitmapPropertySet { [name] = value }); }

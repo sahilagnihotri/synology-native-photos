@@ -62,7 +62,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         window.ShowToast("Restoring...");
         var (problem, restored) = await services.Delete.UndoAsync();
         if (account != services.Delete.Account) return;
-        window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again.",
+        window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.",
             problem is null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         Undone?.Invoke(restored);
         await services.Sync.SyncAsync();

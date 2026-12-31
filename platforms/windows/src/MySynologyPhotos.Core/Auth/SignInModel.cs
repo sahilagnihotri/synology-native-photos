@@ -28,6 +28,8 @@ public sealed partial class SignInModel : ObservableObject
     [ObservableProperty] public partial bool ShowOtp { get; private set; }
     [ObservableProperty] public partial bool RememberMe { get; set; }
     [ObservableProperty] public partial string? Message { get; private set; }
+    /// <summary>True when the remembered session is still there and only the NAS did not answer.</summary>
+    [ObservableProperty] public partial bool CanRetry { get; private set; }
     /// <summary>The certificate waiting for approval, and the host it came from.</summary>
     [ObservableProperty] public partial CertInfo? Certificate { get; private set; }
     /// <summary>True when an approved certificate was replaced by another one.</summary>
@@ -67,6 +69,7 @@ public sealed partial class SignInModel : ObservableObject
         var host = CleanHost(Host);
 
         Stage = SignInStage.Busy;
+        CanRetry = false;
         Message = null;
         Certificate = null;
         CertificateChanged = false;
@@ -128,6 +131,8 @@ public sealed partial class SignInModel : ObservableObject
     /// <summary>Continues the remembered session. False means the user has to sign in.</summary>
     public async Task<bool> RestoreAsync()
     {
+        if (Stage != SignInStage.Ready) return false;
+        CanRetry = false;
         if (!_settings.SessionActive && _settings.Host.Length > 0) // a removal that failed at sign out gets another chance
             Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
         if (!_settings.RememberMe || !_settings.SessionActive || _settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return false;
@@ -136,6 +141,7 @@ public sealed partial class SignInModel : ObservableObject
         {
             if (_secrets.LoadSession(host, username) is not { } session || _secrets.LoadCertificate(host) is not { } pin) return false;
             Stage = SignInStage.Busy;
+            Message = null;
             if (await _client.Account(c => c.RestoreSession(Pinned(host, pin), session)) == SessionState.Valid)
             {
                 _account = (host, username);
@@ -145,7 +151,11 @@ public sealed partial class SignInModel : ObservableObject
             Fail("Your session expired. Sign in again.");
         }
         // The session is kept: the NAS may only be out of reach for now.
-        catch (Exception e) { Fail(e.UserMessage("Could not reach your NAS.")); }
+        catch (Exception e)
+        {
+            Fail(e.UserMessage("Could not reach your NAS."));
+            CanRetry = e is not CoreException.Auth;
+        }
         return false;
     }
 
@@ -171,6 +181,9 @@ public sealed partial class SignInModel : ObservableObject
 
     private void Accept(string host, Session session)
     {
+        // Only the settings know the session of the account before, for example after a start without the NAS.
+        if (_settings.Host.Length > 0 && (_settings.Host, _settings.Username) != (host, session.username))
+            Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
         // Best effort: without the secrets the user signs in again next time, and ones that
         // could not be removed are not used while RememberMe and SessionActive are off.
         // The device token stands in for the two-factor code, so it follows the same choice.
