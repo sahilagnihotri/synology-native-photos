@@ -37,6 +37,49 @@ public static class ContextMenu {
   }
 }
 '@
+# Keys go straight to the app, as messages with the key state of its own thread. Nothing reaches the keyboard or another program.
+Add-Type -IgnoreWarnings -WarningAction SilentlyContinue @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class AppKey {
+  delegate bool Each(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each e, IntPtr p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
+  public static void Press(IntPtr window, int key, bool control) {
+    IntPtr site = IntPtr.Zero;
+    EnumChildWindows(window, (h, p) => { var s = new StringBuilder(99); GetClassName(h, s, 99); if (s.ToString() == "InputSiteWindowClass" && site == IntPtr.Zero) site = h; return true; }, IntPtr.Zero);
+    if (site == IntPtr.Zero) throw new InvalidOperationException("No window takes keys.");
+    uint pid, theirs = GetWindowThreadProcessId(site, out pid), mine = GetCurrentThreadId();
+    if (!AttachThreadInput(mine, theirs, true)) throw new InvalidOperationException("No access to the keys of the app.");
+    var before = new byte[256];
+    try {
+      GetKeyboardState(before);
+      var state = (byte[])before.Clone(); if (control) state[0x11] = state[0xA2] = 0x80;
+      SetKeyboardState(state);
+      long scan = MapVirtualKey((uint)key, 0) << 16;
+      SendMessage(site, 0x100, (IntPtr)key, (IntPtr)(1 | scan));
+      SendMessage(site, 0x101, (IntPtr)key, (IntPtr)(0xC0000001L | scan));
+    }
+    finally { SetKeyboardState(before); AttachThreadInput(mine, theirs, false); }
+  }
+}
+'@
+function Send-Key([int]$Key, [switch]$Control) { [AppKey]::Press($app.MainWindowHandle, $Key, $Control) }
+function Send-SelectAll { Send-Key 0x41 -Control }
+# What the made up NAS does while a file of this name is there, see DemoLibrary.cs.
+function Set-Demo([string]$Name, [switch]$Off) { $file = Join-Path $data "cache\$Name"; if ($Off) { Remove-Item $file } else { New-Item $file -ItemType File -Force | Out-Null } }
+function Open-Tile([string]$Name) {
+    Invoke-Control Nav.Albums; Invoke-Control (Get-Tile $Name)
+    [void](Wait-For "photos of $Name" { (Find-Id Title).Current.Name -eq $Name -and @(Find-Photos).Count -gt 0 })
+}
+function Set-Focus { Open-Photo 0; Invoke-Control Viewer.Close; Assert-Gone Viewer.Close } # the grid gets the keys after the viewer
+function Clear-Selection { Invoke-Control (Wait-For 'Clear selection' { @(Find-All $element::NameProperty 'Clear selection')[0] }) }
 function Open-Menu($Control) { [ContextMenu]::Open($app.MainWindowHandle, $Control.Current.Name) }
 function Get-Tile([string]$Name) { Wait-For "tile $Name" { @(Find-All $element::ControlTypeProperty ([System.Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like "$Name, *" } | Select-Object -First 1 } }
 function Open-Album([string]$Name, [int]$Count) {
@@ -279,6 +322,21 @@ try {
         $edge.Width -lt $size.Width -and $sync.Right -le $edge.Right -and $sync.Width -gt 20 -and $status.Width -gt 60
     }); $script:checks++
     $shape.Resize($size.Width, $size.Height)
+
+    Write-Step 'Select all'
+    $none = 'Not all photos of this list could be loaded*'
+    Clear-Selection; Assert-Text '20,000 items'; Set-Focus; Send-SelectAll; Assert-Text '20,000 of 20,000 items selected'
+    Open-Tile 'Album 1'; Set-Focus; Send-SelectAll; Assert-Text '500 of 500 items selected' # more than one page, and the NAS gives no total
+    foreach ($meanwhile in 'click', 'escape', 'leave') { # what the user does while the rest loads wins
+        Open-Tile 'Album 1'; Set-Focus; Set-Demo hold-pages; Send-SelectAll; Start-Sleep -Milliseconds 300; Assert-Missing SaveCopy
+        if ($meanwhile -eq 'click') { Select-Photo 1; Assert-Text '1 of * selected' }
+        elseif ($meanwhile -eq 'escape') { Send-Key 0x1B }
+        else { Invoke-Control Nav.Albums; [void](Get-Tile 'Album 1') }
+        Set-Demo hold-pages -Off; Start-Sleep -Seconds 1
+        if ($meanwhile -eq 'click') { Assert-Text '1 of * selected' } else { if ($meanwhile -eq 'leave') { Open-Tile 'Album 1' }; Assert-Missing SaveCopy }
+    }
+    Open-Tile 'Album 1'; Set-Focus; Set-Demo fail-pages; Send-SelectAll; Assert-Toast $none; Assert-Missing SaveCopy
+    Set-Demo fail-pages -Off; Send-SelectAll; Assert-Text '500 of 500 items selected'
 
     Write-Step 'Settings and sign out'
     Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'

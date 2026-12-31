@@ -84,6 +84,17 @@ internal sealed class DemoCore : IPhotosCore
     private IEnumerable<Asset> In(Space space) => !_imported.Contains(space) ? [] : space == Space.Shared ? _shared : _assets;
     private IEnumerable<Asset> Visible => In(Space.Personal);
 
+    // The UI tests make these files in the cache folder, to reach what a real NAS does when it is slow or away.
+    private bool Asked(string file) => File.Exists(Path.Combine(_cache, file));
+    /// <summary>Waits while the file is there.</summary>
+    private async Task HeldAsync(string file) { while (Asked(file)) await Task.Delay(50); }
+    private async Task<Asset[]> LaterPage(uint offset, Func<Asset[]> read)
+    {
+        if (offset > 0) await HeldAsync("hold-pages");
+        if (offset > 0 && Asked("fail-pages")) throw new CoreException.Network("The made up NAS is away.");
+        return Locked(read);
+    }
+
     // Session
     public Task<CertInfo> FetchCertificate(string host) => Task.FromResult(new CertInfo([1, 2, 3], string.Concat(Enumerable.Range(16, 32).Select(i => i.ToString("x2"))), "CN=demo-nas"));
     public async Task<Session> Login(Connection connection, string username, string password, string? otpCode, string? deviceToken)
@@ -116,7 +127,14 @@ internal sealed class DemoCore : IPhotosCore
         lock (_lock) _imported.Add(space);
         return new(space, total, total, true);
     }
-    public async Task<CrawlProgress> ReconcileDelta(Space space) { await Task.Delay(500); var n = AssetCount(space); return new(space, n, n, true); }
+    public async Task<CrawlProgress> ReconcileDelta(Space space) { await Task.Delay(500); AddNewPhoto(); var n = AssetCount(space); return new(space, n, n, true); }
+
+    private void AddNewPhoto()
+    {
+        if (!Asked("new-photo")) return;
+        File.Delete(Path.Combine(_cache, "new-photo"));
+        lock (_lock) _assets.Insert(0, _assets[0] with { id = 800_000, unitId = 800_000, cacheKey = "new", filename = "NEW_0001.JPG", mediaKind = MediaKind.Photo });
+    }
 
     private IEnumerable<Asset> Filter(Space space, MediaKind? kind, long? after, long? before, byte? rating) => In(space).Where(a =>
         (kind is null || a.mediaKind == kind) && (after is null || a.takenAt >= after) && (before is null || a.takenAt <= before) && (rating is null || a.rating >= rating));
@@ -126,14 +144,14 @@ internal sealed class DemoCore : IPhotosCore
         Locked(() => (ulong)Filter(space, mediaKind, takenAfter, takenBefore, minRating).Count());
     public Task<Asset[]> FilterItemsRemote(Space space, long? startTime, long? endTime, long? personId, long? geocodingId, uint offset, uint limit) =>
         Task.FromResult(Locked(() => Page(Filter(space, null, startTime, endTime, null).Where(a => a.id % 9 == (personId ?? geocodingId) % 9), offset, limit)));
-    public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => Task.FromResult(Locked(() => Page(Visible.Where(a => collection switch
+    public Task<Asset[]> FetchAssetsFor(DiscoveryCollection collection, uint offset, uint limit) => LaterPage(offset, () => Page(Visible.Where(a => collection switch
     {
         DiscoveryCollection.Favorites => _favorites.Contains(a.id), DiscoveryCollection.Album c => PhotosOf(c.id).Contains(a.id), DiscoveryCollection.Person c => a.id % 60 == c.id,
         DiscoveryCollection.Place c => a.id % 50 == c.id, DiscoveryCollection.Tag c => a.id % 70 == c.id, DiscoveryCollection.Subject c => a.id % 80 == c.id, _ => false,
-    }), offset, limit)));
+    }), offset, limit));
     public Task<Asset[]> SearchAssets(string keyword, uint offset, uint limit) => SearchAssetsFiltered(keyword, new(null, null), offset, limit);
     public Task<Asset[]> SearchAssetsFiltered(string keyword, SearchFilters filters, uint offset, uint limit) =>
-        Task.FromResult(Locked(() => Page(Filter(Space.Personal, null, filters.startTime, filters.endTime, null).Where(a => a.filename.Contains(keyword, StringComparison.OrdinalIgnoreCase)), offset, limit)));
+        LaterPage(offset, () => Page(Filter(Space.Personal, null, filters.startTime, filters.endTime, null).Where(a => a.filename.Contains(keyword, StringComparison.OrdinalIgnoreCase)), offset, limit));
 
     // Collections
     private static Task<T[]> Once<T>(uint offset, IEnumerable<T> items) => Task.FromResult<T[]>(offset == 0 ? [.. items] : []);
@@ -212,8 +230,9 @@ internal sealed class DemoCore : IPhotosCore
     public Task<RecycleBinStatus> RecycleBinStatus() => Task.FromResult(Interop.RecycleBinStatus.Enabled);
     private static RecycleItem Binned(Asset a) =>
         new($"/home/#recycle/Photos/{a.id}/{a.filename}", a.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), a.fileSize!.Value, a.mediaKind);
-    public Task DeleteAssets(Space space, long[] assetIds)
+    public async Task DeleteAssets(Space space, long[] assetIds)
     {
+        await HeldAsync("hold-changes");
         lock (_lock)
             foreach (var asset in In(space).Where(a => assetIds.Contains(a.id)).ToArray())
             {
@@ -221,20 +240,19 @@ internal sealed class DemoCore : IPhotosCore
                 _assets.Remove(asset);
                 _bin.Add((asset, Binned(asset)));
             }
-        return Task.CompletedTask;
     }
     public Task<Album> CreateAlbum(string name) => Task.FromResult(Locked(() =>
     {
         _albums.Add((_albums.Count == 0 ? 1 : _albums.Max(a => a.Id) + 1, name, []));
         return new Album(_albums[^1].Id, name, 0, null, null, false, false, Space.Personal);
     }));
-    public Task AddToAlbum(long albumId, long[] assetIds) { lock (_lock) PhotosOf(albumId).UnionWith(assetIds); return Task.CompletedTask; }
-    public Task RemoveFromAlbum(long albumId, long[] assetIds) { lock (_lock) PhotosOf(albumId).ExceptWith(assetIds); return Task.CompletedTask; }
-    public Task DeleteAlbum(long albumId) { lock (_lock) _albums.RemoveAll(a => a.Id == albumId); return Task.CompletedTask; }
-    public Task SetFavorite(long[] assetIds, bool favorite)
+    public async Task AddToAlbum(long albumId, long[] assetIds) { await HeldAsync("hold-changes"); lock (_lock) PhotosOf(albumId).UnionWith(assetIds); }
+    public async Task RemoveFromAlbum(long albumId, long[] assetIds) { await HeldAsync("hold-changes"); lock (_lock) PhotosOf(albumId).ExceptWith(assetIds); }
+    public async Task DeleteAlbum(long albumId) { await HeldAsync("hold-changes"); lock (_lock) _albums.RemoveAll(a => a.Id == albumId); }
+    public async Task SetFavorite(long[] assetIds, bool favorite)
     {
+        await HeldAsync("hold-changes");
         lock (_lock) if (favorite) _favorites.UnionWith(assetIds); else _favorites.ExceptWith(assetIds);
-        return Task.CompletedTask;
     }
     public Task<RecycleItem[]> FetchRecentlyDeleted(uint offset, uint limit) => Task.FromResult(Locked(() => _bin.Skip((int)offset).Take((int)limit).Select(b => b.Item).ToArray()));
     public Task RestoreRecentlyDeleted(string[] recyclePaths)
@@ -251,7 +269,7 @@ internal sealed class DemoCore : IPhotosCore
     public Task<byte[]> RecycleThumbnail(string recyclePath, string size) => Task.FromResult(Picture(100_000 + long.Parse(recyclePath.Split('/')[4]), 320, 240));
     public async Task SaveEditedPhoto(string filename, byte[] jpeg)
     {
-        if (File.Exists(Path.Combine(_cache, "end-session"))) throw new CoreException.Auth("The session ended."); // made by the UI test
+        if (Asked("end-session")) throw new CoreException.Auth("The session ended.");
         await File.WriteAllBytesAsync(Path.Combine(_cache, filename), jpeg);
         lock (_lock) _assets.Insert(0, _assets[0] with { id = 900_000 + _assets.Count, unitId = 900_000 + _assets.Count, cacheKey = filename, filename = filename });
     }

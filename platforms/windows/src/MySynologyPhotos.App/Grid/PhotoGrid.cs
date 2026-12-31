@@ -36,12 +36,16 @@ public sealed partial class PhotoGrid : UserControl
     private readonly TextBlock _pinnedDay = new() { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
     private readonly Border _pinned;
     private HashSet<int> _beforeMarquee = [];
+    /// <summary>The last "select all" while it looks for the end of the list.</summary>
+    private object? _selectingAll;
 
     public Selection Selection { get; }
     /// <summary>The list the selection was made on, see <see cref="PhotoSource.Generation"/>.</summary>
     public int SelectionGeneration { get; private set; }
     public event Action<int>? Opened;
     public event Action? DeleteRequested;
+    /// <summary>The end of the list could not be found, so nothing was selected.</summary>
+    public event Action? SelectAllFailed;
     /// <summary>Right click or the menu key, with the place to show the menu and whether it is about the selected photos.</summary>
     public event Action<FrameworkElement, Point, bool>? MenuRequested;
     /// <summary>Fills in what a drag of the selected photos carries. False stops the drag.</summary>
@@ -82,6 +86,7 @@ public sealed partial class PhotoGrid : UserControl
         _scroll.Loaded += (_, _) => { if (_scroll.ScrollPresenter is { } p) p.VerticalScrollController = _years.ScrollController; };
         _years.DetailLabelRequested += (_, e) => e.Content = MonthAt(e.ScrollOffset);
         Selection.Changed += UpdateStates;
+        Selection.Changed += StopSelectingAll;
         GotFocus += (_, _) => UpdateStates();
         LostFocus += (_, _) => UpdateStates();
         _canvas.PointerPressed += OnPressed;
@@ -381,10 +386,25 @@ public sealed partial class PhotoGrid : UserControl
             if (control) Selection.Toggle(Selection.Focus); else Opened?.Invoke(Selection.Focus);
         }
         else if (e.Key == VirtualKey.Delete && Selection.Count > 0) DeleteRequested?.Invoke();
-        else if (e.Key == VirtualKey.A && control) Selection.All(_layout.Count);
-        else if (e.Key == VirtualKey.Escape && Selection.Count > 0) Selection.Clear();
+        else if (e.Key == VirtualKey.A && control) SelectAll();
+        else if (e.Key == VirtualKey.Escape && (Selection.Count > 0 || _selectingAll is not null)) { StopSelectingAll(); Selection.Clear(); }
         else e.Handled = false;
     }
+
+    /// <summary>A list without a total loads to its end first. Whatever the user does with the photos meanwhile wins.</summary>
+    private async void SelectAll()
+    {
+        if (_source is null) return;
+        var (mine, generation) = (new object(), _source.Generation);
+        _selectingAll = mine;
+        var complete = await _source.LoadToEndAsync(); // at once for a list with a total
+        if (_selectingAll != mine) return;
+        _selectingAll = null;
+        if (generation != _source.Generation || !IsLoaded || !IsEnabled) return; // another list, another page, or the viewer is open
+        if (complete) Selection.All(_source.Count); else SelectAllFailed?.Invoke();
+    }
+
+    public void StopSelectingAll() => _selectingAll = null;
 
     /// <summary>The menu key and Shift+F10. The mouse and touch come through <see cref="OnRightTapped"/>.</summary>
     private void OnContext(UIElement sender, ContextRequestedEventArgs e)

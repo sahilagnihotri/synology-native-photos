@@ -39,6 +39,7 @@ public sealed partial class LibraryPage : UserControl
 
         Photos.Opened += i => Opened?.Invoke(i);
         Photos.DeleteRequested += Delete;
+        Photos.SelectAllFailed += () => _actions.Tell("Not all photos of this list could be loaded, so none were selected. Try again.", InfoBarSeverity.Warning);
         Photos.DragRequested = async data => _actions.CanDrag(Selection.Count) && await SelectedAsync() is { Count: > 0 } assets && _actions.Offer(data, _source.Query.Home, assets);
         Photos.MenuRequested += (element, point, onPhotos) =>
         {
@@ -181,6 +182,7 @@ public sealed partial class LibraryPage : UserControl
 
     private async Task<IReadOnlyList<Asset>?> SelectedAsync()
     {
+        Photos.StopSelectingAll(); // the action is about what is selected now
         var account = _services.Collections.Account;
         var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration, Selection.Shown);
         if (assets is null && account == _services.Collections.Account) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
