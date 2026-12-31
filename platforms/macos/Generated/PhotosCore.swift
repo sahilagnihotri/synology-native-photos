@@ -651,6 +651,13 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     func emptyRecentlyDeleted(recyclePaths: [String]) async throws 
     
     /**
+     * End a session other than the live one on the NAS, for example a
+     * remembered session that a new sign in replaced. Touches neither `Live`
+     * nor any cache. A session the NAS no longer knows counts as ended.
+     */
+    func endSession(connection: Connection, session: Session) async throws 
+    
+    /**
      * Lists albums (`SYNO.Foto.Browse.Album`), a live network call every
      * time: same discipline as `fetch_people`/`fetch_tags`/etc, there is no
      * local index for the live NAS album list in this pass. Personal space
@@ -1301,6 +1308,28 @@ open func emptyRecentlyDeleted(recyclePaths: [String])async throws   {
                 uniffi_photoscore_fn_method_photoscore_empty_recently_deleted(
                     self.uniffiClonePointer(),
                     FfiConverterSequenceString.lower(recyclePaths)
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_void,
+            completeFunc: ffi_photoscore_rust_future_complete_void,
+            freeFunc: ffi_photoscore_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * End a session other than the live one on the NAS, for example a
+     * remembered session that a new sign in replaced. Touches neither `Live`
+     * nor any cache. A session the NAS no longer knows counts as ended.
+     */
+open func endSession(connection: Connection, session: Session)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_end_session(
+                    self.uniffiClonePointer(),
+                    FfiConverterTypeConnection_lower(connection),FfiConverterTypeSession_lower(session)
                 )
             },
             pollFunc: ffi_photoscore_rust_future_poll_void,
@@ -2735,6 +2764,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_empty_recently_deleted() != 38051) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_photoscore_checksum_method_photoscore_end_session() != 59465) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_fetch_albums() != 62551) {

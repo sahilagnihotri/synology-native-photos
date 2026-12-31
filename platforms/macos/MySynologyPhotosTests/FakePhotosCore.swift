@@ -282,6 +282,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         try signOutResult.get()
     }
 
+    func endSession(connection: Connection, session: Session) async throws {}
+
     // MARK: - Capability
 
     func probeCapabilities() async throws -> [ApiCapability] {

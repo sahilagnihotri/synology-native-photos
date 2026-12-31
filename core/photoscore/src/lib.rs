@@ -356,6 +356,17 @@ impl PhotosCore {
         Ok(())
     }
 
+    /// End a session other than the live one on the NAS, for example a
+    /// remembered session that a new sign in replaced. Touches neither `Live`
+    /// nor any cache. A session the NAS no longer knows counts as ended.
+    pub async fn end_session(
+        &self,
+        connection: Connection,
+        session: Session,
+    ) -> Result<(), CoreError> {
+        synology_api::logout(&Transport::new(&connection)?, &session.sid).await
+    }
+
     /// Probe `SYNO.API.Info` over the live session and cache the discovered
     /// capability set into `Live.capabilities` for later version pinning
     /// (Tasks 36/37 read it via `pin_version`).
@@ -2839,6 +2850,50 @@ mod core_tests {
             core.live.lock().unwrap().is_none(),
             "sign_out must clear Live"
         );
+    }
+
+    /// Only the given session is logged out: the live one keeps working.
+    #[tokio::test]
+    async fn end_session_logs_out_that_session_and_keeps_the_live_one() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=login".into()))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{"sid":"SID-NEW"}}"#)
+            .create_async()
+            .await;
+        let logout = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("method".into(), "logout".into()),
+                mockito::Matcher::UrlEncoded("_sid".into(), "SID-OLD".into()),
+            ]))
+            .with_status(200)
+            .with_body(r#"{"success":true,"data":{}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let core = core_at("end-session");
+        let conn = Connection {
+            host: server.url(),
+            verify_tls: true,
+            pinned_cert_der: None,
+            allow_untrusted_tls: false,
+        };
+        let new = core
+            .login(conn.clone(), "photouser".into(), "pw".into(), None, None)
+            .await
+            .expect("login ok");
+        let old = Session {
+            sid: "SID-OLD".into(),
+            ..new
+        };
+
+        core.end_session(conn, old).await.expect("end_session ok");
+        logout.assert_async().await;
+        let live = core.live.lock().unwrap();
+        assert_eq!(live.as_ref().expect("still live").session.sid, "SID-NEW");
     }
 
     /// Asset ids are per NAS, so a local removal queued for one account must

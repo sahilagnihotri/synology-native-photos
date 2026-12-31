@@ -73,6 +73,7 @@ internal sealed class DemoCore : IPhotosCore
     }
     public Task<SessionState> RestoreSession(Connection connection, Session session) => Task.FromResult(SessionState.Valid);
     public Task SignOut() => Task.CompletedTask;
+    public Task EndSession(Connection connection, Session session) => Task.CompletedTask;
     public Task<ApiCapability[]> ProbeCapabilities() => Task.FromResult<ApiCapability[]>([]);
 
     // Library

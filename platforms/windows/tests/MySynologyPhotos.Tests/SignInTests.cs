@@ -229,6 +229,38 @@ public class SignInTests
         Assert.DoesNotContain(_store.Items.Keys, k => k.Contains("session"));
     }
 
+    [Theory, InlineData("other:5001", "me"), InlineData("nas:5001", "ben"), InlineData("nas:5001", "me")]
+    public async Task A_replaced_session_is_ended_on_its_own_NAS(string host, string user)
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _secrets.SaveCertificate("https://other:5001", OtherDer);
+        await Model().SubmitAsync();
+        var ended = new TaskCompletionSource<(Connection To, Session Old)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("RestoreSession", _ => throw new CoreException.Network("down"))
+             .On("Login", a => new Session("new", "token", (string)a[1]!, "device"))
+             .On("EndSession", a => { ended.TrySetResult(((Connection)a[0]!, (Session)a[1]!)); throw new CoreException.Network("down"); });
+        var m = Model();
+        await m.RestoreAsync();
+        (m.Host, m.Username) = (host, user);
+        await m.SubmitAsync();
+        Assert.Equal((SignInStage.SignedIn, null), (m.Stage, m.Message));
+        var (to, old) = await ended.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(("https://nas:5001", "sid", "me"), (to.host, old.sid, old.username));
+        Assert.Equal(Der, to.pinnedCertDer);
+        Assert.Equal("new", _secrets.LoadSession($"https://{host}", user)?.sid);
+    }
+
+    [Fact]
+    public async Task The_same_session_given_again_is_not_ended()
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        _fake.On("EndSession", _ => null);
+        await Model().SubmitAsync();
+        await Model().SubmitAsync(); // the NAS answers with the same session
+        await Task.Delay(200);
+        Assert.Equal(0, _fake.Count("EndSession"));
+    }
+
     [Fact]
     public async Task A_late_refusal_of_the_old_session_does_not_end_the_new_one()
     {

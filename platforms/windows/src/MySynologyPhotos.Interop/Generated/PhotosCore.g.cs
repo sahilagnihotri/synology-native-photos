@@ -833,6 +833,8 @@ static class _UniFFILib {
 
 
 
+
+
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
@@ -878,6 +880,10 @@ static class _UniFFILib {
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr uniffi_photoscore_fn_method_photoscore_empty_recently_deleted(IntPtr @ptr,RustBuffer @recyclePaths
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_end_session(IntPtr @ptr,RustBuffer @connection,RustBuffer @session
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -1257,6 +1263,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_end_session(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_fetch_albums(
     );
 
@@ -1436,6 +1446,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_empty_recently_deleted();
             if (checksum != 38051) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_empty_recently_deleted` checksum `38051`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_end_session();
+            if (checksum != 59465) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_end_session` checksum `59465`, library returned `{checksum}`");
             }
         }
         {
@@ -1920,6 +1936,13 @@ public interface IPhotosCore {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task EmptyRecentlyDeleted(string[] @recyclePaths);
+    /// <summary>
+    /// End a session other than the live one on the NAS, for example a
+    /// remembered session that a new sign in replaced. Touches neither `Live`
+    /// nor any cache. A session the NAS no longer knows counts as ended.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task EndSession(Connection @connection, Session @session);
     /// <summary>
     /// Lists albums (`SYNO.Foto.Browse.Album`), a live network call every
     /// time: same discipline as `fetch_people`/`fetch_tags`/etc, there is no
@@ -2616,6 +2639,29 @@ public class PhotosCore : IPhotosCore, IDisposable {
         // Get rust future
         CallWithPointer(thisPtr => {
             return _UniFFILib.uniffi_photoscore_fn_method_photoscore_empty_recently_deleted(thisPtr, FfiConverterSequenceString.INSTANCE.Lower(@recyclePaths));
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {_UniFFILib.ffi_photoscore_rust_future_complete_void(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_void(future),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
+    /// End a session other than the live one on the NAS, for example a
+    /// remembered session that a new sign in replaced. Touches neither `Live`
+    /// nor any cache. A session the NAS no longer knows counts as ended.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task EndSession(Connection @connection, Session @session) {await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_end_session(thisPtr, FfiConverterTypeConnection.INSTANCE.Lower(@connection), FfiConverterTypeSession.INSTANCE.Lower(@session));
         }),
         // Poll
         (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_void(future, continuation, data),

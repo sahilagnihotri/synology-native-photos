@@ -182,6 +182,7 @@ public sealed partial class SignInModel : ObservableObject
     private void Accept(string host, Session session)
     {
         // Only the settings know the session of the account before, for example after a start without the NAS.
+        EndReplaced(session.sid);
         if (_settings.Host.Length > 0 && (_settings.Host, _settings.Username) != (host, session.username))
             Try(() => _secrets.ClearSession(_settings.Host, _settings.Username));
         // Best effort: without the secrets the user signs in again next time, and ones that
@@ -204,6 +205,27 @@ public sealed partial class SignInModel : ObservableObject
         Password = OtpCode = "";
         ShowOtp = false;
         Stage = SignInStage.SignedIn;
+    }
+
+    /// <summary>
+    /// A remembered session that this sign in replaces would stay open on its NAS until it expires.
+    /// Best effort in the background: that NAS may be away, and the user should not wait for it.
+    /// </summary>
+    private void EndReplaced(string newSid)
+    {
+        if (_settings.Host.Length == 0 || HostProblem(_settings.Host) is not null) return;
+        var host = CleanHost(_settings.Host);
+        Session? old = null;
+        byte[]? pin = null;
+        Try(() => (old, pin) = (_secrets.LoadSession(host, _settings.Username), _secrets.LoadCertificate(host)));
+        if (old is null || pin is null || old.sid == newSid) return;
+        _ = EndAsync(Pinned(host, pin), old);
+    }
+
+    private async Task EndAsync(Connection connection, Session session)
+    {
+        try { await _client.Aside(c => c.EndSession(connection, session)); }
+        catch (Exception) { }
     }
 
     private async Task AskForCertificateAsync(string host, bool changed)

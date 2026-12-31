@@ -316,6 +316,11 @@ uint64_t uniffi_photoscore_fn_method_photoscore_download_original(void*_Nonnull 
 uint64_t uniffi_photoscore_fn_method_photoscore_empty_recently_deleted(void*_Nonnull ptr, RustBuffer recycle_paths
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_END_SESSION
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_END_SESSION
+uint64_t uniffi_photoscore_fn_method_photoscore_end_session(void*_Nonnull ptr, RustBuffer connection, RustBuffer session
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_FETCH_ALBUMS
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_FN_METHOD_PHOTOSCORE_FETCH_ALBUMS
 uint64_t uniffi_photoscore_fn_method_photoscore_fetch_albums(void*_Nonnull ptr, uint32_t offset, uint32_t limit
@@ -792,6 +797,12 @@ uint16_t uniffi_photoscore_checksum_method_photoscore_download_original(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_EMPTY_RECENTLY_DELETED
 #define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_EMPTY_RECENTLY_DELETED
 uint16_t uniffi_photoscore_checksum_method_photoscore_empty_recently_deleted(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_END_SESSION
+#define UNIFFI_FFIDEF_UNIFFI_PHOTOSCORE_CHECKSUM_METHOD_PHOTOSCORE_END_SESSION
+uint16_t uniffi_photoscore_checksum_method_photoscore_end_session(void
     
 );
 #endif

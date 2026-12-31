@@ -38,6 +38,9 @@ public sealed class PhotosClient(IPhotosCore core)
         return Task.Run(() => call(core));
     }
 
+    /// <summary>A call about another session than the live one. Its outcome says nothing about the live one.</summary>
+    public Task Aside(Func<IPhotosCore, Task> call) => Task.Run(() => call(core));
+
     /// <summary>
     /// A read of the local index. A sync holds the index for moments at a time
     /// and the core then answers with a storage error, so try again briefly.
