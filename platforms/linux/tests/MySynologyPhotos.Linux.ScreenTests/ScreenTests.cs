@@ -177,6 +177,22 @@ public class LibraryScreen
         await s.Text($"Delete \"{second}\"?*");
     });
 
+    /// <summary>Whichever of the two keys goes up first: only the pressing counts.</summary>
+    [Fact]
+    public Task Shift_and_F10_open_the_menu() => Screen.Run(async s =>
+    {
+        s.Click(s.Photos[1]);
+        s.Down(Key.F10, RawInputModifiers.Shift);
+        await s.Menu("Open");
+        await s.Find("Viewer.Close");
+        s.Up(Key.F10);
+        s.Down(Key.F10, RawInputModifiers.Shift);
+        await s.Menu("Show info");
+        await s.Until(() => (s.Now("Viewer.Info") as Avalonia.Controls.Primitives.ToggleButton)?.IsChecked == true, "the info");
+        s.Press(Key.Apps);
+        await s.Menu("Hide info");
+    });
+
     [Fact]
     public Task Search_follows_the_typing_and_an_empty_box_brings_the_filtered_view_back() => Screen.Run(async s =>
     {

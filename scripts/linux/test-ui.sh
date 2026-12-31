@@ -73,6 +73,10 @@ key Right; sleep .3; until_ok "The next photo is selected" still
 BEFORE="$(import -window root rgb:- | md5sum)" # without a menu Return would open the photo too
 key Menu; until_ok "The menu key opens the menu" bash -c "[ \"\$(import -window root rgb:- | md5sum)\" != '$BEFORE' ]"
 sleep .5; shot menu
+key Escape; sleep .5
+BEFORE="$(import -window root rgb:- | md5sum)"
+key shift+F10; until_ok "Shift+F10 opens it too" bash -c "[ \"\$(import -window root rgb:- | md5sum)\" != '$BEFORE' ]"
+sleep .5
 key Return
 until_ok "and its first item the next photo" originals_are 2
 SECOND="$(newest)" # which photo it is shows when it is dragged

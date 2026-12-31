@@ -100,6 +100,8 @@ public sealed class ViewerPage : UserControl
         Loaded += (_, _) => { Focus(); _ = ShowAsync(); };
         KeyDown += OnKey;
         _under.ContextRequested += OnMenu;
+        // From the keyboard it comes from what has the focus, which is mostly the page.
+        ContextRequested += (sender, e) => { if (!e.TryGetPosition(this, out _)) OnMenu(sender, e); };
     }
 
     /// <summary>Stops playback and ignores what is still loading.</summary>

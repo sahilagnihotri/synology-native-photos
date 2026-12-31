@@ -83,6 +83,7 @@ public sealed class MainWindow : Window
         _toastTimer.Tick += (_, _) => { _toast.IsVisible = false; _toastTimer.Stop(); };
         Activated += (_, _) => AutoSync(SyncModel.MinimumInterval);
         WatchHeldKeys();
+        KeyDown += OnMenuKeys;
         KeyDown += OnShortcut;
         ShowStage();
         _ = services.SignIn.RestoreAsync();
@@ -101,6 +102,14 @@ public sealed class MainWindow : Window
         AddHandler(KeyDownEvent, (_, e) => Ui.IsHeld = !down.Add(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyUpEvent, (_, e) => down.Remove(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
         Deactivated += (_, _) => down.Clear();
+    }
+
+    /// <summary>Shift+F10 opens the menu, as on every desktop. Avalonia knows only the menu key on Linux.</summary>
+    private static void OnMenuKeys(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F10 || e.KeyModifiers != KeyModifiers.Shift || Ui.IsHeld || e.Source is not Control at) return;
+        e.Handled = true;
+        at.RaiseEvent(new ContextRequestedEventArgs { RoutedEvent = ContextRequestedEvent, Source = at });
     }
 
     // Closing the window would throw an edit away without a word.
