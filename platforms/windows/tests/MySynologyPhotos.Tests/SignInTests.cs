@@ -279,6 +279,11 @@ public class SignInTests
             }
             store.Write("x", [1]);
             Assert.Equal([1], store.Read("x")!);
+            store.Write("x", new byte[9000]);
+            store.Write("xy", [3]);
+            store.Delete("x");
+            Assert.Null(store.Read("x"));
+            Assert.Equal([3], store.Read("xy")!); // a longer name is another value
 
             store.Write("y", new byte[6000]);
             other.Write("x", [2]);
@@ -290,7 +295,7 @@ public class SignInTests
         finally
         {
             other.DeleteAll();
-            store.Delete("x");
+            store.DeleteAll();
             var left = store.Read("x");
             turn.ReleaseMutex();
             Assert.Null(left);

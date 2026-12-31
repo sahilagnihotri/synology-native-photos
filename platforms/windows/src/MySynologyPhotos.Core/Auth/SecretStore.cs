@@ -73,28 +73,25 @@ public sealed class CredentialManagerStore(string prefix = "MySynologyPhotos") :
         catch { DeleteOnce(name); throw; }
     }
 
-    public void Delete(string name)
-    {
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            DeleteOnce(name);
-            if (ReadChunk(name, 0) is null) return;
-            Thread.Sleep(20);
-        }
-        throw new IOException("Windows Credential Manager did not remove the value.");
-    }
+    public void Delete(string name) => DeleteUntilGone(() =>
+        [.. Targets().Where(t => t == Target(name, 0) || t.StartsWith(Target(name, 0) + "#", StringComparison.Ordinal))]);
 
     /// <summary>Removes every entry of this app, for the uninstaller.</summary>
-    public void DeleteAll()
+    public void DeleteAll() => DeleteUntilGone(Targets);
+
+    /// <summary>An entry can show up again after a look that found nothing, so one such look is not enough.</summary>
+    private static void DeleteUntilGone(Func<List<string>> find)
     {
-        for (var attempt = 0; attempt < 5; attempt++)
+        var empty = 0;
+        for (var look = 0; look < 50; look++)
         {
-            var targets = Targets();
-            if (targets.Count == 0) return;
+            if (look > 0) Thread.Sleep(20);
+            var targets = find();
+            empty = targets.Count == 0 ? empty + 1 : 0;
+            if (empty == 5) return;
             foreach (var target in targets) CredDelete(target, Generic, 0);
-            Thread.Sleep(20);
         }
-        if (Targets().Count > 0) throw new IOException("Windows Credential Manager did not remove everything.");
+        throw new IOException("Windows Credential Manager did not remove the value.");
     }
 
     private List<string> Targets()
