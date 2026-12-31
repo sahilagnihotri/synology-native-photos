@@ -1,0 +1,426 @@
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using MySynologyPhotos.Desktop;
+using MySynologyPhotos.Desktop.Demo;
+
+namespace MySynologyPhotos.ScreenTests;
+
+/// <summary>Albums and favorites, from the grid, the viewer and the page with the albums.</summary>
+public class AlbumScreens
+{
+    // Helpers
+
+    private static Button? Tile(Screen s, string name) => s.Every<Button>().FirstOrDefault(b => b.Classes.Contains("quiet") && b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == name));
+
+    private static async Task Albums(Screen s)
+    {
+        await s.Click("Nav.Albums");
+        await s.Until(() => (s.Now("Title") as TextBlock)?.Text == "Albums", "the albums");
+        await s.Text("Album 12");
+    }
+
+    /// <summary>Opens an album from the page with all of them, and waits for its photos.</summary>
+    private static async Task OpenAlbum(Screen s, string name)
+    {
+        await Albums(s);
+        s.Click(await Screen.Until(() => Tile(s, name), () => name));
+        await s.Until(() => (s.Now("Title") as TextBlock)?.Text == name && s.Photos.Length > 0, $"photos of {name}");
+    }
+
+    private static string[] Names(Screen s) => [.. s.Photos.Select(p => p.Asset!.filename)];
+
+    /// <summary>What the open menu offers.</summary>
+    private static async Task<string[]> Offered(Screen s)
+    {
+        await s.Until(() => s.Every<MenuItem>().Any(), "a menu");
+        var items = s.Every<MenuItem>().Select(m => (string)m.Header!).ToArray();
+        s.Press(Key.Escape);
+        await s.Until(() => !s.Every<MenuItem>().Any(), "the menu closed");
+        return items;
+    }
+
+    private static async Task<string[]> OfferedByRightClick(Screen s, int photo = 0)
+    {
+        s.Click(s.Photos[photo], button: MouseButton.Right);
+        return await Offered(s);
+    }
+
+    private static async Task<uint> Count(Screen s, string album) => (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Single(a => a.name == album).itemCount;
+
+    /// <summary>A window on a made up NAS that a test can break or hold back.</summary>
+    private static Task RunOn(Func<string, Task>? before, Func<Screen, Task> test) => Screen.Run(async outer =>
+    {
+        var core = DispatchProxy.Create<IPhotosCore, Between>();
+        (((Between)(object)core).Library, ((Between)(object)core).Before) = (new DemoCore(outer.Services.Paths.Cache, false, false), before);
+        var services = new Services(core, new Secrets(), outer.Services.Paths);
+        var screen = new Screen { Services = services, Window = new MainWindow(services) };
+        screen.Window.Show();
+        try
+        {
+            await screen.SignIn();
+            await test(screen);
+        }
+        finally { screen.Window.CloseViewer(); screen.Window.Close(); }
+    }, signIn: false);
+
+    public class Between : DispatchProxy
+    {
+        internal IPhotosCore Library = null!;
+        internal Func<string, Task>? Before;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            object? Run() => method!.Invoke(Library, BindingFlags.DoNotWrapExceptions, null, args, null);
+            // Only the calls that the tests break: these three kinds of answers.
+            if (method!.ReturnType == typeof(Task)) return First(async () => { await (Task)Run()!; return true; });
+            if (method.ReturnType == typeof(Task<Album[]>)) return First(() => (Task<Album[]>)Run()!);
+            return Run();
+
+            async Task<T> First<T>(Func<Task<T>> run) { if (Before is not null) await Before(method.Name); return await run(); }
+        }
+    }
+
+    private sealed class Secrets : Auth.ISecretStore
+    {
+        private readonly Dictionary<string, byte[]> _items = [];
+        public byte[]? Read(string name) => _items.GetValueOrDefault(name);
+        public void Write(string name, byte[] value) => _items[name] = value;
+        public void Delete(string name) => _items.Remove(name);
+    }
+
+    // Grid and viewer
+
+    [Fact]
+    public Task Photos_go_into_a_new_album_and_out_again_and_stay_in_the_library() => Screen.Run(async s =>
+    {
+        var names = Names(s)[..2];
+        s.Click(s.Photos[0]);
+        s.Click(s.Photos[1], RawInputModifiers.Control);
+        await s.Click("More");
+        s.Shot("album-more");
+        await s.Menu("Add to album...");
+        await s.Text("Add to Album");
+        await s.Until(() => s.Every<ListBoxItem>().Any(i => AutomationProperties.GetName(i) == "Album 1, 500 items"), "the albums");
+        Assert.Same(await s.Find("Album.Name"), s.Focused);
+        await s.Enabled("Dialog.Action", false);
+        s.Window.KeyTextInput("   ");
+        await s.Enabled("Dialog.Action", false); // spaces are no name
+        s.Window.KeyTextInput("Summer ");
+        await s.Enabled("Dialog.Action");
+        s.Shot("album-dialog");
+        s.Press(Key.Enter);
+        await s.Text("Album \"Summer\" created with 2 items");
+        await s.Text("2 of 20,000 items selected"); // nothing here changed
+        Assert.IsType<PhotoGrid>(s.Focused);
+
+        await OpenAlbum(s, "Summer");
+        await s.Text("2 items");
+        Assert.Equal(names, Names(s));
+
+        s.Click(s.Photos[0]);
+        await s.Click("More");
+        await s.Menu("Remove from album");
+        await s.Text("1 item removed from the album, and still in your library");
+        await s.Text("1 item");
+        await s.Until(() => Names(s).SequenceEqual(names[1..]), "only the other photo");
+        Assert.Null(s.Now("Dialog"));
+        s.Click(s.Photos[0]);
+        s.Press(Key.Apps);
+        await s.Menu("Remove from album");
+        await s.Text("No photos");
+        await s.Text("To put photos here*");
+        s.Shot("album-empty");
+        await s.Click("Nav.Library");
+        await s.Text("20,000 items");
+        await s.Until(() => s.Photos.Length > 2, "photos");
+        Assert.Equal(names, Names(s)[..2]);
+    });
+
+    [Fact]
+    public Task An_album_from_the_list_takes_photos_and_a_name_takes_its_place() => Screen.Run(async s =>
+    {
+        s.Click(s.Photos[0], button: MouseButton.Right);
+        await s.Menu("Add to album...");
+        var list = await s.Find<ListBox>("Album.List");
+        // Not the smart one and not the shared one: nobody can or should put photos there.
+        Assert.Equal(["Album 1", "Album 10", "Album 11", "Album 12", "Album 4"], list.Items.OfType<Library.Tile>().Select(t => t.Name).Take(5));
+        await s.Enter("Album.Name", "Winter");
+        ListBoxItem Item(string name) => s.Every<ListBoxItem>().First(i => AutomationProperties.GetName(i)?.StartsWith(name + ",", StringComparison.Ordinal) == true);
+        s.Click(Item("Album 10"));
+        Assert.Equal("", (await s.Find<TextBox>("Album.Name")).Text);
+        await s.Enabled("Dialog.Action");
+        await s.Enter("Album.Name", "Winter");
+        Assert.Null(list.SelectedItem);
+        await s.Enter("Album.Name", "");
+        await s.Enabled("Dialog.Action", false);
+        // With the keys: into the list, to where it was left, one down, and done.
+        s.Press(Key.Tab);
+        s.Press(Key.Down);
+        Assert.Equal("Album 11", (list.SelectedItem as Library.Tile)?.Name);
+        s.Press(Key.Enter);
+        await s.Text("1 item added to \"Album 11\"");
+        Assert.Equal((500u, 501u), (await Count(s, "Album 10"), await Count(s, "Album 11")));
+        Assert.Equal(12, (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Length); // no "Winter"
+    });
+
+    [Fact]
+    public Task Letters_reach_the_name_box_and_Cancel_changes_nothing() => Screen.Run(async s =>
+    {
+        s.Click(s.Photos[0], button: MouseButton.Right);
+        await s.Menu("Add to album...");
+        await s.Until(() => s.Focused == s.Now("Album.Name"), "the name box has the keyboard");
+        // The window system writes the letter only when nobody took the key.
+        bool? taken = null;
+        s.Window.AddHandler(InputElement.KeyDownEvent, (_, e) => { if (e.Key == Key.W) taken = e.Handled; }, RoutingStrategies.Bubble, handledEventsToo: true);
+        s.Press(Key.W);
+        Assert.False(taken);
+        s.Window.KeyTextInput("Winter");
+        for (var i = 0; i < 8; i++) { s.Press(Key.Tab); Assert.True(s.Now("Dialog")!.IsKeyboardFocusWithin, $"Tab {i} left the dialog: {s.Focused}"); }
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+        await s.Text("1 of 20,000 items selected");
+        Assert.Equal(12, (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Length);
+        Assert.Null(s.Now("Toast"));
+        Assert.IsType<PhotoGrid>(s.Focused);
+    });
+
+    [Fact]
+    public Task A_favorite_comes_and_goes() => Screen.Run(async s =>
+    {
+        var (first, name) = (s.Photos[1], s.Photos[1].Asset!.filename); // the first one is a favorite already
+        s.Click(first);
+        Assert.DoesNotContain("Remove from Favorites", await OfferedByRightClick(s, 1));
+        await s.Click("More");
+        await s.Menu("Add to Favorites");
+        await s.Text("1 item added to Favorites");
+        await s.Click("Nav.Favorites");
+        await s.Until(() => s.Photos.Length > 2, "favorites");
+        Assert.Equal(name, Names(s)[1]);
+        s.Click(s.Photos[1]);
+        Assert.DoesNotContain("Add to Favorites", await OfferedByRightClick(s, 1));
+        await s.Click("More");
+        await s.Menu("Remove from Favorites");
+        await s.Text("1 item removed from Favorites");
+        await s.Until(() => s.Photos.Length > 2 && !Names(s).Contains(name), "without it");
+        Assert.Equal(0, s.Every<PhotoGrid>().Single().Selection.Count);
+        await s.Click("Nav.Library");
+        await s.Text("20,000 items");
+        await s.Until(() => s.Photos.Length > 2, "photos");
+        Assert.Equal(name, Names(s)[1]);
+    });
+
+    [Fact]
+    public Task Smart_and_shared_albums_do_not_let_photos_be_removed() => Screen.Run(async s =>
+    {
+        foreach (var (album, can) in new[] { ("Album 2", false), ("Album 3", false), ("Album 1", true) })
+        {
+            await OpenAlbum(s, album);
+            var offered = await OfferedByRightClick(s);
+            Assert.Contains("Add to album...", offered);
+            Assert.Equal(can, offered.Contains("Remove from album"));
+            await s.Click("More");
+            Assert.Equal(can, (await Offered(s)).Contains("Remove from album"));
+        }
+    });
+
+    [Fact]
+    public Task Shared_photos_offer_neither_albums_nor_favorites() => Screen.Run(async s =>
+    {
+        await s.Click("Nav.Shared");
+        await s.Text("500 items");
+        await s.Until(() => s.Photos.Length > 0, "photos");
+        s.Click(s.Photos[0]);
+        Assert.Equal(["Open", "Save a copy", "Delete"], await OfferedByRightClick(s));
+        await s.Find("SaveCopy");
+        Assert.Null(s.Now("More"));
+        s.Press(Key.Enter);
+        await s.Find("Viewer.Close");
+        Assert.Null(s.Now("Viewer.More"));
+        s.Click(s.Middle(await s.Find("Viewer.Name")), button: MouseButton.Right);
+        Assert.Equal(["Back", "Show info", "Save a copy", "Open in default app", "Delete"], await Offered(s));
+        s.Press(Key.Escape);
+        await s.Gone("Viewer");
+        await s.Click("Nav.Library"); // and the button comes back
+        await s.Until(() => s.Photos.Length > 0, "photos");
+        s.Click(s.Photos[0]);
+        await s.Find("More");
+    });
+
+    [Fact]
+    public Task The_viewer_adds_the_photo_on_screen_and_stays_open() => Screen.Run(async s =>
+    {
+        var name = Names(s)[1];
+        s.Click(s.Photos[0]);
+        s.Press(Key.Enter);
+        await s.Find("Viewer.Close");
+        s.Press(Key.Right);
+        await s.Until(() => (s.Now("Viewer.Name") as TextBlock)?.Text == name, name);
+        await s.Click("Viewer.More");
+        s.Shot("viewer-more");
+        await s.Menu("Add to Favorites");
+        await s.Text("1 item added to Favorites");
+        await s.Until(() => s.Now("Viewer")!.IsKeyboardFocusWithin, "the keys work in the viewer");
+        await s.Click("Viewer.More");
+        await s.Menu("Add to album...");
+        await s.Until(() => s.Focused == s.Now("Album.Name"), "the name box has the keyboard");
+        s.Window.KeyTextInput("Right");
+        s.Press(Key.Right); // moves in the text, not to the next photo
+        s.Press(Key.Enter);
+        await s.Text("Album \"Right\" created with 1 item");
+        Assert.Equal(name, (await s.Find<TextBlock>("Viewer.Name")).Text);
+        s.Press(Key.Left); // the keys go on
+        await s.Until(() => (s.Now("Viewer.Name") as TextBlock)?.Text != name, "the photo before");
+        s.Press(Key.Escape);
+        await s.Gone("Viewer");
+        await OpenAlbum(s, "Right");
+        Assert.Equal([name], Names(s));
+        await s.Click("Nav.Favorites");
+        await s.Until(() => s.Photos.Length > 2, "favorites");
+        Assert.Equal(name, Names(s)[1]);
+        s.Click(s.Photos[1]);
+        s.Press(Key.Enter);
+        await s.Click("Viewer.More");
+        Assert.Equal(["Add to album..."], await Offered(s));
+    });
+
+    [Fact]
+    public Task Everything_fits_in_the_smallest_window() => Screen.Run(async s =>
+    {
+        (s.Window.Width, s.Window.Height) = (s.Window.MinWidth, s.Window.MinHeight);
+        await s.Until(() => s.Window.Bounds.Width == s.Window.MinWidth, "the small window");
+        s.Frame();
+        s.Click(s.Photos[0]);
+        await s.Text("1 of 20,000 items selected");
+        s.Frame();
+        s.Shot("small-grid");
+        void Fits(params string[] ids)
+        {
+            s.Frame();
+            foreach (var id in ids)
+            {
+                var c = s.Now(id)!;
+                Assert.True(c.TranslatePoint(new Point(c.Bounds.Width, 0), s.Window)!.Value.X <= s.Window.Bounds.Width, $"{id} is cut off");
+            }
+        }
+        Fits("More", "SaveCopy", "Delete", "ClearSelection", "Filter", "Sync");
+        Assert.True((await s.Find("Status")).Bounds.Width > 60, $"{s.Now("Status")!.Bounds.Width} left for the status");
+        await s.Click("More");
+        await s.Menu("Add to album...");
+        await s.Find("Album.List");
+        Fits("Dialog.Action", "Dialog.Close");
+        s.Shot("small-dialog");
+        Assert.True(s.Middle(await s.Find("Dialog.Action")).Y < s.Window.Bounds.Height - 30, "the buttons are in the window");
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+        s.Press(Key.Enter);
+        await s.Find("Viewer.Close");
+        Fits("Viewer.More", "Viewer.Info", "Viewer.Delete");
+        s.Shot("small-viewer");
+    });
+
+    [Fact]
+    public Task A_sign_out_closes_the_dialog_and_changes_nothing() => Screen.Run(async s =>
+    {
+        s.Click(s.Photos[0]);
+        await s.Click("More");
+        await s.Menu("Add to album...");
+        await s.Find("Album.List");
+        s.Window.KeyTextInput("Late");
+        await s.Enabled("Dialog.Action");
+        s.Services.SignIn.SessionLost();
+        await s.Gone("Dialog");
+        await s.Text("Sign in to your NAS");
+        await Task.Delay(100);
+        Assert.Null(s.Now("Toast"));
+        Assert.Equal(12, (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Length);
+        // The next user finds everything working.
+        await s.Enter("Password", "secret");
+        s.Press(Key.Enter);
+        await s.Text("20,000 items");
+        await s.Until(() => s.Photos.Length > 10 && !s.Services.Sync.IsRunning, "photos");
+        s.Frame();
+        s.Click(s.Photos[0]);
+        await s.Click("More");
+        await s.Menu("Add to album...");
+        await s.Find("Dialog");
+    });
+
+    [Fact]
+    public Task A_change_that_ends_after_the_sign_out_says_nothing()
+    {
+        var (gate, asked) = (new TaskCompletionSource(), false);
+        return RunOn(call => { if (call != nameof(IPhotosCore.SetFavorite)) return Task.CompletedTask; asked = true; return gate.Task; }, async s =>
+        {
+            s.Click(s.Photos[1]);
+            await s.Click("More");
+            await s.Menu("Add to Favorites");
+            await s.Until(() => asked, "the change is under way");
+            s.Services.SignIn.SessionLost();
+            await s.Text("Sign in to your NAS");
+            gate.SetResult();
+            await Task.Delay(200);
+            Assert.Null(s.Now("Toast"));
+        });
+    }
+
+    [Fact]
+    public Task A_sync_that_ends_during_a_change_shows_its_photos_after_it()
+    {
+        var (gate, asked) = (new TaskCompletionSource(), false);
+        return RunOn(call => { if (call != nameof(IPhotosCore.SetFavorite)) return Task.CompletedTask; asked = true; return gate.Task; }, async s =>
+        {
+            var grid = s.Every<PhotoGrid>().Single();
+            s.Click(s.Photos[1]);
+            await s.Click("More");
+            await s.Menu("Add to Favorites");
+            await s.Until(() => asked, "the change is under way");
+            s.Press(Key.Escape);
+            await s.Text("20,000 items");
+            var generation = grid.SelectionGeneration;
+            await s.Services.Sync.SyncAsync();
+            Assert.Equal(generation, grid.SelectionGeneration); // not while photos are worked on
+            gate.SetResult();
+            await s.Until(() => grid.SelectionGeneration > generation, "loaded again");
+        });
+    }
+
+    [Fact]
+    public Task A_failure_is_told_and_the_photos_are_loaded_again()
+    {
+        var broken = true;
+        return RunOn(call => broken && call is (nameof(IPhotosCore.FetchAlbums) or nameof(IPhotosCore.RemoveFromAlbum))
+            ? Task.FromException(new CoreException.Network("The made up NAS is away.")) : Task.CompletedTask, async s =>
+        {
+            // The dialog says that the albums did not load, and a new album works all the same.
+            s.Click(s.Photos[0]);
+            await s.Click("More");
+            await s.Menu("Add to album...");
+            await s.Until(() => (s.Now("Album.Message") as TextBlock)?.Text is { Length: > 0 }, "a message");
+            Assert.Null(s.Now("Album.List"));
+            Assert.Null(s.Now("Album.Loading"));
+            s.Shot("album-error");
+            broken = false;
+            await s.Click("Album.Retry");
+            await s.Find("Album.List");
+            await s.Gone("Album.Retry");
+            s.Press(Key.Escape);
+            await s.Gone("Dialog");
+
+            await OpenAlbum(s, "Album 1");
+            s.Click(s.Photos[0]);
+            broken = true;
+            var generation = s.Every<PhotoGrid>().Single().SelectionGeneration;
+            await s.Click("More");
+            await s.Menu("Remove from album");
+            await s.Until(() => s.Every<NoticeBar>().Any(n => n is { Severity: Severity.Error }), "the error");
+            // A part can be done: what is on screen must come from the NAS again.
+            await s.Until(() => s.Every<PhotoGrid>().Single() is { Selection.Count: 0 } g && g.SelectionGeneration > generation, "loaded again");
+        });
+    }
+}

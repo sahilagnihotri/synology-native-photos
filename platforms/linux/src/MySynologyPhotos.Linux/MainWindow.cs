@@ -70,6 +70,7 @@ public sealed class MainWindow : Window
             _gone.ExceptWith(restored.Select(id => (Space.Personal, id))); // there is no undo for Shared
             if (_current == "Trash") _ = services.Trash.LoadAsync();
         };
+        _actions.Finished += () => { if (_reloadWaiting && IsIdle) Reload(); };
         _actions.LibraryChanged += (space, deleted) =>
         {
             _gone.UnionWith(deleted.Select(id => (space, id)));
@@ -125,31 +126,55 @@ public sealed class MainWindow : Window
     /// True when the user chose the action, false when not. Null when it could not be
     /// shown because another one is open. The keyboard starts on the harmless button.
     /// </summary>
-    public async Task<bool?> ShowDialogAsync(string title, string message, string? action, string close)
+    public Task<bool?> ShowDialogAsync(string title, string message, string? action, string close) =>
+        ShowDialogAsync(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }.Id("Dialog.Message"), action, close);
+
+    /// <summary>The same with something to fill in. The keyboard starts there, and the action is off until the form is complete.</summary>
+    public Task<bool?> ShowFormAsync(string title, DialogForm form, string action) => ShowDialogAsync(title, form, action, "Cancel");
+
+    private async Task<bool?> ShowDialogAsync(string title, Control content, string? action, string close)
     {
+        var form = content as DialogForm;
         if (_answer is not null) return null;
         var answer = _answer = new TaskCompletionSource<bool?>();
         var before = FocusManager?.GetFocusedElement() as Control;
-        var closeButton = Ui.Button(close, "Dialog.Close", () => answer.TrySetResult(false), accent: true);
+        var closeButton = Ui.Button(close, "Dialog.Close", () => answer.TrySetResult(false), accent: form is null);
         var buttons = Ui.Row(8);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        if (action is not null) buttons.Children.Add(Ui.Button(action, "Dialog.Action", () => answer.TrySetResult(true)));
+        if (action is not null)
+        {
+            var actionButton = Ui.Button(action, "Dialog.Action", () => answer.TrySetResult(true), accent: form is not null);
+            if (form is not null)
+            {
+                actionButton.IsEnabled = form.IsComplete;
+                form.Changed += () => actionButton.IsEnabled = form.IsComplete;
+            }
+            buttons.Children.Add(actionButton);
+        }
         buttons.Children.Add(closeButton);
         var card = new Border
         {
             MaxWidth = 460, MinWidth = 320, Margin = new Thickness(24), Padding = new Thickness(24), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             BoxShadow = BoxShadows.Parse("0 8 32 0 #60000000"),
-            Child = Ui.Column(16, Ui.Title(title).Id("Dialog.Title"), new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }.Id("Dialog.Message"), buttons),
+            Child = Ui.Column(16, Ui.Title(title).Id("Dialog.Title"), content, buttons),
         }.Paint(Border.BackgroundProperty, Ui.Card).Paint(Border.BorderBrushProperty, Ui.Line).Id("Dialog", title);
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
-        card.KeyDown += (_, e) => { if (e.Key == Key.Escape) answer.TrySetResult(false); e.Handled = e.Key != Key.Tab; };
+        // Also what a control took already: Enter in a list chooses the item, and then it is done. On a button it means that button.
+        card.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape) answer.TrySetResult(false);
+            else if (e.Key == Key.Enter && e.Source is not Button && form is { IsComplete: true }) answer.TrySetResult(true);
+            // A key that counts as handled writes nothing into a text box.
+            else if (e.Key == Key.Tab || e.Source is TextBox) return;
+            e.Handled = true;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         _question.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)) });
         _question.Children.Add(card);
         _question.IsVisible = true;
         // Covered is not enough: the keyboard and screen readers would still reach what is below.
         _main.IsEnabled = _overlay.IsEnabled = _signIn.IsEnabled = _toast.IsEnabled = false;
-        closeButton.Focus(NavigationMethod.Tab);
+        (form?.First ?? closeButton).Focus(NavigationMethod.Tab);
         var result = await answer.Task;
         _question.IsVisible = false;
         _question.Children.Clear();
@@ -308,7 +333,7 @@ public sealed class MainWindow : Window
             case "Settings": ShowPage(new SettingsPage(_services, this)); break;
             default:
                 ShowPage(new TilesPage(_services, Enum.Parse<TileKind>(tag), tile =>
-                    OpenFrom(tag, tile.Title, new PhotoQuery.Collection(tile.Collection!))));
+                    OpenFrom(tag, tile.Title, tile.Query)));
                 break;
         }
     }

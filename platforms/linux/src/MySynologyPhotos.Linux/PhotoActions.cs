@@ -13,7 +13,9 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
     /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
     public event Action<IReadOnlySet<long>>? Undone;
-    /// <summary>A delete is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
+    /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
+    public event Action? Finished;
+    /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy { get; private set; }
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
@@ -43,10 +45,48 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 default: return false;
             }
         }
-        finally { IsBusy = false; }
+        finally { End(); }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
         return true;
+    }
+
+    private void End()
+    {
+        IsBusy = false;
+        Finished?.Invoke();
+    }
+
+    // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
+
+    public Task<bool> SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite) => ChangeAsync(async account =>
+        await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null);
+
+    public Task<bool> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album) => ChangeAsync(async account =>
+        await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null);
+
+    /// <summary>Asks for an album, or for the name of a new one.</summary>
+    public Task<bool> AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos) => ChangeAsync(async account =>
+    {
+        if (await photos() is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+        var form = new AlbumForm(services, choose: true);
+        if (await window.ShowFormAsync("Add to Album", form, "Add") != true) return null;
+        if (form.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
+        return form.NewName is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
+    });
+
+    /// <summary>Carries out one change and tells how it went. True when something changed, or may have.</summary>
+    private async Task<bool> ChangeAsync(Func<int, Task<Change?>> run)
+    {
+        if (IsBusy) return false;
+        IsBusy = true;
+        try
+        {
+            if (await run(services.Collections.Account) is not { } change) return false;
+            window.ShowToast(change.Text, change.Done ? Severity.Success : Severity.Error);
+            return true;
+        }
+        finally { End(); }
     }
 
     /// <summary>The last delete can come back, also after its message is gone.</summary>

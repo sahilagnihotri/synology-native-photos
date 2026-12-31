@@ -108,7 +108,7 @@ internal static class Ui
         foreach (var (text, run) in items)
         {
             if (run is null) { menu.Items.Add(new Separator()); continue; }
-            var item = new MenuItem { Header = text };
+            var item = new MenuItem { Header = text }.Id($"Menu.{text}");
             item.Click += (_, _) => run();
             menu.Items.Add(item);
         }
@@ -158,6 +158,7 @@ internal static class Ui
         ["sound"] = "M4,9.5 V14.5 H8 L13,19 V5 L8,9.5 Z M16.5,9 C18,10.5 18,13.5 16.5,15",
         ["mute"] = "M4,9.5 V14.5 H8 L13,19 V5 L8,9.5 Z M16,9.5 L21,14.5 M21,9.5 L16,14.5",
         ["menu"] = "M4,6 H20 M4,12 H20 M4,18 H20",
+        ["more"] = "M4,12 A1,1 0 1 0 6,12 A1,1 0 1 0 4,12 M11,12 A1,1 0 1 0 13,12 A1,1 0 1 0 11,12 M18,12 A1,1 0 1 0 20,12 A1,1 0 1 0 18,12",
         ["check"] = "M5,12.5 L10,17.5 L19,7",
         ["close"] = "M6,6 L18,18 M18,6 L6,18",
         ["info"] = "M12,21 A9,9 0 1 0 12,3 A9,9 0 1 0 12,21 M12,11 V16.5 M12,7.5 V7.6",

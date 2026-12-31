@@ -34,7 +34,7 @@ public sealed class ViewerPage : UserControl
     private readonly PhotoView _picture = new PhotoView().Id("Viewer.Picture", "Photo");
     private readonly VideoPlayer _player = new();
     private readonly Slider _zoom = new Slider { Width = 140, Minimum = 1, Maximum = PhotoView.Largest, SmallChange = .1, LargeChange = 1, VerticalAlignment = VerticalAlignment.Center }.Id("Viewer.Zoom", "Zoom").Tip("Zoom (Ctrl and the mouse wheel)");
-    private readonly Button _editButton, _previousButton, _nextButton;
+    private readonly Button _editButton, _moreButton, _previousButton, _nextButton;
     private readonly ToggleButton _infoButton = new ToggleButton { Content = "Info" }.Id("Viewer.Info").Tip("Details (I)");
     private readonly Border _infoPanel;
     private readonly StackPanel _infoRows = Ui.Column(12);
@@ -58,6 +58,8 @@ public sealed class ViewerPage : UserControl
 
         _nameText.TextTrimming = _dateText.TextTrimming = TextTrimming.CharacterEllipsis;
         _editButton = Ui.Button("Edit", "Viewer.Edit", Edit);
+        _moreButton = Ui.IconButton("more", "More for this photo", "Viewer.More", () => Ui.ShowMenu(_moreButton!, false, CollectionItems()));
+        _moreButton.IsVisible = CollectionItems().Any();
         _infoButton.IsCheckedChanged += (_, _) => _infoPanel!.IsVisible = _infoButton.IsChecked == true;
         var names = Ui.Column(0, _nameText, _dateText);
         names.VerticalAlignment = VerticalAlignment.Center;
@@ -68,7 +70,7 @@ public sealed class ViewerPage : UserControl
             {
                 Ui.IconButton("back", "Close", "Viewer.Close", Close).Tip("Close (Esc)"), names.At(column: 1),
                 Ui.Row(8, _zoom, _editButton, Ui.Button("Save a copy", "Viewer.SaveCopy", SaveCopy), Ui.Button("Open in default app", "Viewer.Open", OpenExternal),
-                    Ui.Button("Delete", "Viewer.Delete", Delete).Tip("Delete (Del)"), _infoButton).At(column: 2),
+                    Ui.Button("Delete", "Viewer.Delete", Delete).Tip("Delete (Del)"), _infoButton, _moreButton).At(column: 2),
             },
         };
         Grid.SetColumnSpan(bar, 2);
@@ -229,8 +231,24 @@ public sealed class ViewerPage : UserControl
         Ui.ShowMenu(atPointer ? _under : _nameText, atPointer,
         [
             ("Back", Close), (_infoButton.IsChecked == true ? "Hide info" : "Show info", ToggleInfo),
-            ("Save a copy", SaveCopy), ("Open in default app", OpenExternal), ("", null), ("Delete", Delete),
+            ("Save a copy", SaveCopy), ("Open in default app", OpenExternal), .. CollectionItems(), ("", null), ("Delete", Delete),
         ]);
+    }
+
+    /// <summary>For personal photos only. Nothing here takes the photo out of the list that the viewer goes through.</summary>
+    private IEnumerable<(string, Action?)> CollectionItems()
+    {
+        if (Space != Space.Personal) yield break;
+        if (!_source.Query.IsFavorites) yield return ("Add to Favorites", () => Change(photo => _actions.SetFavoriteAsync(photo, true)));
+        yield return ("Add to album...", () => { _player.Pause(); Change(_actions.AddToAlbumAsync); });
+    }
+
+    private async void Change(Func<Func<Task<IReadOnlyList<Asset>?>>, Task<bool>> change)
+    {
+        if (!IsFree) return;
+        IReadOnlyList<Asset> photo = [_asset];
+        await change(() => Task.FromResult<IReadOnlyList<Asset>?>(photo));
+        if (!_stopped) Focus(); // the keys go on with the photos
     }
 
     private async void SaveCopy() => await _actions.SaveCopiesAsync(Space, [_asset]);

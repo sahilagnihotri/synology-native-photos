@@ -16,7 +16,7 @@ public sealed class LibraryPage : UserControl
     private readonly PhotoActions _actions;
 
     private readonly PhotoGrid _photos = new();
-    private readonly Button _backButton, _filterButton, _syncButton;
+    private readonly Button _backButton, _filterButton, _syncButton, _moreButton;
     private readonly TextBlock _titleText = Ui.Title().Id("Title"), _status = Ui.Caption().Id("Status");
     private readonly StackPanel _selectionTools;
     private readonly Slider _zoom = new Slider { Width = 120, Minimum = PhotoGrid.SmallestCell, Maximum = PhotoGrid.LargestCell, SmallChange = 10, LargeChange = 40, VerticalAlignment = VerticalAlignment.Center }.Id("ThumbnailSize", "Thumbnail size");
@@ -75,9 +75,8 @@ public sealed class LibraryPage : UserControl
         // The bar at the top
         _backButton = Ui.IconButton("back", "Back", "Back", () => _back?.Invoke());
         _backButton.Margin = new Thickness(0, 0, 8, 0);
-        // These buttons go away with the selection, so the keys go back to the photos.
-        Action FromPhotos(Action action) => () => { _photos.Focus(); action(); };
-        _selectionTools = Ui.Row(8, Ui.Button("Save a copy", "SaveCopy", FromPhotos(SaveCopy)), Ui.Button("Delete", "Delete", FromPhotos(Delete)),
+        _moreButton = Ui.IconButton("more", "More for the selected photos", "More", () => Ui.ShowMenu(_moreButton!, false, CollectionItems()));
+        _selectionTools = Ui.Row(8, _moreButton, Ui.Button("Save a copy", "SaveCopy", FromPhotos(SaveCopy)), Ui.Button("Delete", "Delete", FromPhotos(Delete)),
             Ui.Button("Clear selection", "ClearSelection", FromPhotos(Selection.Clear)));
         _filterButton = new Button { Content = "Filter", Flyout = _filter }.Id("Filter");
         _syncButton = Ui.IconButton("sync", "Sync", "Sync", async () => await _services.SyncOf(_query.Home).SyncAsync()).Tip("Check your NAS for changes");
@@ -85,6 +84,7 @@ public sealed class LibraryPage : UserControl
         (tools.Margin, tools.VerticalAlignment) = (new Thickness(8, 0, 0, 0), VerticalAlignment.Center);
         var names = Ui.Column(0, _titleText, _status);
         names.VerticalAlignment = VerticalAlignment.Center;
+        _status.TextTrimming = TextTrimming.CharacterEllipsis;
         var bar = new Grid { Margin = new Thickness(16, 10, 16, 8), ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Children = { _backButton, names.At(column: 1), tools.At(column: 2) } };
 
         var icon = new ContentControl { Content = Ui.Icon("photo", 56), HorizontalAlignment = HorizontalAlignment.Center }.Paint(ForegroundProperty, Ui.Text3);
@@ -117,6 +117,7 @@ public sealed class LibraryPage : UserControl
             _services.Settings.Save();
         };
         Selection.Changed += Update;
+        SizeChanged += (_, _) => Update();
         source.LayoutChanged += Update;
         services.Sync.PropertyChanged += (_, _) => Update();
         services.SharedSync.PropertyChanged += (_, _) => Update();
@@ -141,10 +142,25 @@ public sealed class LibraryPage : UserControl
                 items.Add(("Open", () => { if (generation == _photos.SelectionGeneration) Opened?.Invoke(index); }));
             }
             items.Add(("Save a copy", SaveCopy));
+            items.AddRange(CollectionItems());
             items.Add(("Delete", Delete));
         }
         if (_actions.CanUndo) items.Add(("Undo delete", _actions.Undo));
         Ui.ShowMenu(at, atPointer, items);
+    }
+
+    /// <summary>For buttons and menus that go away with the selection: the keys go back to the photos.</summary>
+    private Action FromPhotos(Action action) => () => { _photos.Focus(); action(); };
+
+    /// <summary>What can be done with the selected photos in albums and Favorites. The NAS has both for personal photos only.</summary>
+    private IEnumerable<(string, Action?)> CollectionItems()
+    {
+        var query = _source.Query;
+        if (query.Home != Space.Personal) yield break;
+        if (query.IsFavorites) yield return ("Remove from Favorites", FromPhotos(() => SetFavorite(false)));
+        else yield return ("Add to Favorites", FromPhotos(() => SetFavorite(true)));
+        yield return ("Add to album...", FromPhotos(AddToAlbum));
+        if (query.Album is { } album) yield return ("Remove from album", FromPhotos(() => RemoveFromAlbum(album)));
     }
 
     public void Show(string title, PhotoQuery query, Action? back)
@@ -212,6 +228,8 @@ public sealed class LibraryPage : UserControl
         _titleText.Text = isLibrary && filter.IsActive ? $"{_title}, filtered: {filter.Summary}" : _title;
         var selected = Selection.Count;
         _selectionTools.IsVisible = selected > 0;
+        _moreButton.IsVisible = _query.Home == Space.Personal;
+        _zoom.IsVisible = selected == 0 || Bounds.Width is 0 or > 720; // a narrow window has no room for both
         var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
         _status.Text = selected > 0 ? $"{selected:N0} of {count} selected"
             : sync.IsRunning ? sync.Status
@@ -230,6 +248,7 @@ public sealed class LibraryPage : UserControl
             PhotoQuery.Library { Space: Space.Shared } => ("No photos", "Photos in the Shared Space of Synology Photos appear here."),
             PhotoQuery.Library => ("No photos", "Photos that you add to Synology Photos on your NAS appear here."),
             PhotoQuery.Search q => ("No results", $"No photos found for \"{q.Keyword}\"{(filter.IsActive ? " between these dates" : "")}."),
+            { Album: not null } => ("No photos", "To put photos here, select them in your library and choose \"Add to album...\"."),
             _ => ("No photos", ""),
         };
         _filterButton.Content = filter.IsActive ? "Filter (on)" : "Filter";
@@ -260,6 +279,26 @@ public sealed class LibraryPage : UserControl
     {
         var space = _source.Query.Home;
         if (await SelectedAsync() is { Count: > 0 } assets) await _actions.SaveCopiesAsync(space, assets);
+    }
+
+    private async void SetFavorite(bool favorite)
+    {
+        if (await _actions.SetFavoriteAsync(SelectedAsync, favorite) && _source.Query.IsFavorites) Reload();
+    }
+
+    private async void AddToAlbum() => await _actions.AddToAlbumAsync(SelectedAsync);
+
+    private async void RemoveFromAlbum(long album)
+    {
+        // The user can be somewhere else by now.
+        if (await _actions.RemoveFromAlbumAsync(SelectedAsync, album) && _source.Query.Album == album) Reload();
+    }
+
+    /// <summary>The photos on screen are other ones now, also after a failure, which can come after a part was done.</summary>
+    private void Reload()
+    {
+        Selection.Clear();
+        _ = _source.ReloadAsync();
     }
 
     // Filter
