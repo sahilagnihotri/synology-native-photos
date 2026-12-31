@@ -45,7 +45,12 @@ public sealed partial class LibraryPage : UserControl
             void Add(string text, Action run) { var item = new MenuFlyoutItem { Text = text }; item.Click += (_, _) => run(); menu.Items.Add(item); }
             if (onPhotos)
             {
-                if (Selection.Count == 1) Add("Open", () => Opened?.Invoke(Selection.Items.Single()));
+                if (Selection.Count == 1)
+                {
+                    // The list can load again under the open menu, and then the place means another photo.
+                    var (index, generation) = (Selection.Items.Single(), Photos.SelectionGeneration);
+                    Add("Open", () => { if (generation == Photos.SelectionGeneration) Opened?.Invoke(index); });
+                }
                 Add("Save a copy", SaveCopy);
                 Add("Delete", Delete);
             }

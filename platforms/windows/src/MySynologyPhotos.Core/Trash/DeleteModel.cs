@@ -18,6 +18,9 @@ public sealed class DeleteRequest
     internal int Account { get; init; }
 }
 
+/// <summary>The end of an undo: a text for the user, or null when everything came back, and the photos that did.</summary>
+public sealed record UndoResult(string? Problem, IReadOnlySet<long> Restored);
+
 /// <summary>
 /// The everyday delete. It moves originals to the Synology recycle bin, so it
 /// is refused when that bin is off, and it always asks first.
@@ -91,46 +94,50 @@ public sealed class DeleteModel(PhotosClient client)
         _lastDeleted = [];
     }
 
-    /// <summary>Restores the last delete. Returns a text for the user, or null when everything came back.</summary>
-    public async Task<string?> UndoAsync()
+    /// <summary>Restores the last delete.</summary>
+    public async Task<UndoResult> UndoAsync()
     {
         var wanted = _lastDeleted;
-        if (wanted.Count == 0 || _undoing) return null;
+        var nothing = new HashSet<long>();
+        if (wanted.Count == 0 || _undoing) return new(null, nothing);
         _undoing = true;
         var account = Account;
         try
         {
             var bin = await RecycleBin.ListAsync(client);
-            if (account != Account) return null; // this bin may belong to someone else
-            var paths = Match(wanted, bin);
-            if (paths.Count > 0) await client.Remote(c => c.RestoreRecentlyDeleted([.. paths]));
+            if (account != Account) return new(null, nothing); // this bin may belong to someone else
+            var found = Match(wanted, bin);
+            if (found.Count > 0) await client.Remote(c => c.RestoreRecentlyDeleted([.. found.Values]));
             if (ReferenceEquals(_lastDeleted, wanted)) _lastDeleted = []; // not a delete made meanwhile
-            var missing = wanted.Count - paths.Count;
-            return missing == 0 ? null
+            var missing = wanted.Count - found.Count;
+            return new(missing == 0 ? null
                 : $"{(missing == 1 ? "1 item" : $"{missing:N0} items")} could not be matched with certainty. "
-                  + "Open Recently Deleted to restore by hand.";
+                  + "Open Recently Deleted to restore by hand.", found.Keys.ToHashSet());
         }
-        catch (Exception e) { return e.UserMessage("Could not undo the last delete."); }
+        catch (Exception e) { return new(e.UserMessage("Could not undo the last delete."), nothing); }
         finally { _undoing = false; }
     }
 
     /// <summary>
     /// The recycle bin knows files, not photo ids. Names repeat (every phone
     /// has an IMG_0001), so a file counts only when its name and size fit
-    /// exactly one entry and exactly one deleted photo.
+    /// exactly one entry and exactly one deleted photo. Returns the path of each.
     /// </summary>
-    internal static IReadOnlyList<string> Match(IReadOnlyList<Asset> deleted, IReadOnlyList<RecycleItem> bin)
+    internal static IReadOnlyDictionary<long, string> Match(IReadOnlyList<Asset> deleted, IReadOnlyList<RecycleItem> bin)
     {
         var entries = bin.ToLookup(i => (i.filename, i.fileSize));
-        return [.. deleted.Where(a => a.fileSize is not null)
+        return deleted.Where(a => a.fileSize is not null)
             .GroupBy(a => (a.filename, a.fileSize!.Value))
             .Where(g => g.Count() == 1 && entries[g.Key].Count() == 1)
-            .Select(g => entries[g.Key].Single().recyclePath)];
+            .ToDictionary(g => g.Single().id, g => entries[g.Key].Single().recyclePath);
     }
 }
 
-internal static class RecycleBin
+public static class RecycleBin
 {
+    /// <summary>A path in the recycle bin can be used again by another file, so the key of a picture has more than the path.</summary>
+    public static string PictureKey(this RecycleItem item) => $"recycled:{item.deletedAt}/{item.fileSize}/{item.recyclePath}";
+
     private const uint PageSize = 1000;
     internal const int Maximum = 10_000;
 

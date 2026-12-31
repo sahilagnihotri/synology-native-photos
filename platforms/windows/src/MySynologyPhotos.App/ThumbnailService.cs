@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Media.Imaging;
+using MySynologyPhotos.Trash;
 
 namespace MySynologyPhotos.Desktop;
 
@@ -28,9 +29,8 @@ public sealed class ThumbnailService(PhotosClient client, Func<long> limitBytes)
             }
         }, cancel);
 
-    /// <summary>A path in the recycle bin can be used again by another file, so the key has more than the path.</summary>
     public Task<BitmapImage?> LoadRecycledAsync(RecycleItem item, CancellationToken cancel) =>
-        LoadAsync($"recycled:{item.deletedAt}/{item.fileSize}/{item.recyclePath}", () => client.Remote(c => c.RecycleThumbnail(item.recyclePath, "medium")), cancel);
+        LoadAsync(item.PictureKey(), () => client.Remote(c => c.RecycleThumbnail(item.recyclePath, "medium")), cancel);
 
     /// <summary>The account signed out. Pictures still on their way are not kept.</summary>
     public void Clear() { _account++; _cache.Clear(); _order.Clear(); _bytes = 0; }

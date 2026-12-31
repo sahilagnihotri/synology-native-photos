@@ -35,8 +35,8 @@
                                 <ComboBox x:Name="RatingBox" x:FieldModifier="private" Header="Rating" HorizontalAlignment="Stretch" SelectionChanged="OnFilterChanged">
                                     <x:String>Any</x:String><x:String>1 star or more</x:String><x:String>2 stars or more</x:String><x:String>3 stars or more</x:String><x:String>4 stars or more</x:String><x:String>5 stars</x:String>
                                 </ComboBox>
-                                <ComboBox x:Name="PersonBox" x:FieldModifier="private" Header="Person" PlaceholderText="Anyone" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
-                                <ComboBox x:Name="PlaceBox" x:FieldModifier="private" Header="Place" PlaceholderText="Anywhere" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
+                                <ComboBox AutomationProperties.AutomationId="Filter.Person" x:Name="PersonBox" x:FieldModifier="private" Header="Person" PlaceholderText="Anyone" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
+                                <ComboBox AutomationProperties.AutomationId="Filter.Place" x:Name="PlaceBox" x:FieldModifier="private" Header="Place" PlaceholderText="Anywhere" HorizontalAlignment="Stretch" DisplayMemberPath="Label" SelectionChanged="OnFilterChanged" />
                                 <TextBlock x:Name="FilterHint" x:FieldModifier="private" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Text="Your NAS cannot combine a person or a place with type or rating." />
                                 <CalendarDatePicker x:Name="FromDate" x:FieldModifier="private" Header="From" HorizontalAlignment="Stretch" DateChanged="OnDateChanged" AutomationProperties.AutomationId="Filter.From" />

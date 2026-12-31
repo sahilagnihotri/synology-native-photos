@@ -68,7 +68,7 @@ public class DeleteTests
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
         _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 6, "old"), Make.Recycled("A.jpg", 5, "new") });
-        Assert.Null(await _model.UndoAsync());
+        Assert.Null((await _model.UndoAsync()).Problem);
         Assert.Equal(new[] { "/home/#recycle/Photos/new/A.jpg" }, _fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]);
         Assert.False(_model.CanUndo);
     }
@@ -83,10 +83,10 @@ public class DeleteTests
         await Delete(first);
         var undo = _model.UndoAsync();
         Assert.False(_model.CanUndo);
-        Assert.Null(await _model.UndoAsync()); // a second click does nothing
+        Assert.Null((await _model.UndoAsync()).Problem); // a second click does nothing
         await Delete(second);
         bin.SetResult([Make.Recycled("a.jpg"), Make.Recycled("b.jpg")]);
-        Assert.Null(await undo);
+        Assert.Null((await undo).Problem);
         Assert.Equal(["/home/#recycle/Photos/a/a.jpg"], (string[])_fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]!);
         Assert.True(_model.CanUndo); // the second delete
     }
@@ -96,7 +96,7 @@ public class DeleteTests
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
         _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 5, "x"), Make.Recycled("A.jpg", 5, "y") });
-        Assert.Contains("Recently Deleted", await _model.UndoAsync());
+        Assert.Contains("Recently Deleted", (await _model.UndoAsync()).Problem);
         Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
     }
 
@@ -178,6 +178,71 @@ public class DeleteTests
         first.SetResult([Make.Recycled("a.jpg")]);
         await loading;
         Assert.Empty(trash.Items);
+    }
+
+    [Fact]
+    public async Task A_failed_list_leaves_no_error_when_the_repeat_works()
+    {
+        var first = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchRecentlyDeleted", _ => first.Task);
+        var trash = new RecentlyDeletedModel(_client);
+        var loading = trash.LoadAsync();
+        while (_fake.Count("FetchRecentlyDeleted") == 0) await Task.Delay(1);
+        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("a.jpg") });
+        await trash.LoadAsync();
+        first.SetException(new CoreException.Network("gone"));
+        await loading;
+        Assert.Single(trash.Items);
+        Assert.Null(trash.Error);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_confirmed_permanent_delete_waits_for_a_running_list(bool signedOut)
+    {
+        var item = Make.Recycled("a");
+        _fake.On("FetchRecentlyDeleted", _ => new[] { item }).On("EmptyRecentlyDeleted", _ => null);
+        var trash = new RecentlyDeletedModel(_client);
+        await trash.LoadAsync();
+        var request = trash.RequestEmpty(trash.Items)!;
+        var slow = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("FetchRecentlyDeleted", _ => slow.Task);
+        var loading = trash.LoadAsync(); // behind the question
+        var confirmed = trash.ConfirmEmptyAsync(request);
+        Assert.Equal(0, _fake.Count("EmptyRecentlyDeleted"));
+        if (signedOut) trash.Forget();
+        slow.SetResult([item]);
+        await Task.WhenAll(loading, confirmed);
+        Assert.Equal(signedOut ? 0 : 1, _fake.Count("EmptyRecentlyDeleted"));
+        await trash.ConfirmEmptyAsync(request);
+        Assert.Equal(signedOut ? 0 : 1, _fake.Count("EmptyRecentlyDeleted"));
+    }
+
+    [Fact]
+    public async Task Undo_tells_which_photos_are_back()
+    {
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Enabled).On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null)
+            .On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("IMG_1.jpg") });
+        async Task Delete(params Asset[] assets) => await _model.ConfirmAsync(((DeleteCheck.Ask)(await _model.CheckAsync(Space.Personal, assets))!).Request);
+        await Delete(Make.Asset(1), Make.Asset(2));
+        var (problem, restored) = await _model.UndoAsync();
+        Assert.NotNull(problem); // the second one is not in the bin
+        Assert.Equal([1L], restored);
+
+        await Delete(Make.Asset(1));
+        _fake.On("RestoreRecentlyDeleted", _ => throw new CoreException.Network("gone"));
+        (problem, restored) = await _model.UndoAsync();
+        Assert.NotNull(problem);
+        Assert.Empty(restored);
+    }
+
+    [Fact]
+    public void Another_file_at_the_same_recycle_bin_path_gets_its_own_picture()
+    {
+        var item = Make.Recycled("a.jpg");
+        Assert.Equal(item.PictureKey(), (item with { }).PictureKey());
+        Assert.NotEqual(item.PictureKey(), (item with { deletedAt = item.deletedAt + 1 }).PictureKey());
+        Assert.NotEqual(item.PictureKey(), (item with { fileSize = item.fileSize + 1 }).PictureKey());
+        Assert.NotEqual(item.PictureKey(), Make.Recycled("a.jpg", folder: "b").PictureKey());
     }
 
     [Fact]

@@ -129,7 +129,10 @@ try {
     [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })
     (Get-Pattern (Get-Window) ([System.Windows.Automation.WindowPattern]::Pattern)).Close() # an edit is open, so the window asks first
     Assert-Text 'Your changes to this photo are not saved*'; Close-Dialog CloseButton
-    Invoke-Control Editor.Cancel; [void](Find-Id CloseButton); Close-Dialog PrimaryButton
+    Invoke-Control Editor.Cancel; Assert-Text 'Your changes to this photo are not saved*'
+    (Get-Pattern (Get-Window) ([System.Windows.Automation.WindowPattern]::Pattern)).Close() # a second question cannot open, and must not end the app or the edit
+    Start-Sleep -Milliseconds 500
+    Close-Dialog PrimaryButton
     Assert-Gone Editor.Save
     Invoke-Control Viewer.Close; Assert-Gone Viewer.Close
     Assert-Text '20,000 items'
@@ -175,8 +178,29 @@ try {
     Write-Step 'Settings and sign out'
     Invoke-Control SettingsItem; Assert-Text 'demo on *demo-nas'
     Assert-Text 'Now * file*'; Invoke-Control Cache.Clear; Assert-Text 'No originals are kept on this PC right now.'
+    Assert-Text '*Author: Sahil Agnihotri*'
     Invoke-Control SignOut; Assert-Text 'Sign in to your NAS'
     if ((Get-Pattern (Find-Id Username) ([System.Windows.Automation.ValuePattern]::Pattern)).Current.Value -ne 'demo') { throw 'The username is not kept after sign out.' }
+
+    Write-Step 'Another account, and a session that ends during an edit'
+    function Get-Person([string]$Name) { # in the open Filter panel
+        (Get-Pattern (Find-Id Filter.Person) ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+        $found = Wait-For "person $Name" { @(Find-All $element::NameProperty $Name) | Where-Object { Get-Pattern $_ ([System.Windows.Automation.SelectionItemPattern]::Pattern) } | Select-Object -First 1 }
+        $script:checks++; $found
+    }
+    Set-Text Username 'guest'; Set-Text Password 'secret'; Invoke-Control SignIn
+    Assert-Text 'Enter your two-factor code*'; Set-Text Otp '123456'; Invoke-Control SignIn
+    Assert-Text '20,000 items'
+    Invoke-Control Filter; [void](Get-Person 'guest 1')
+    if (@(Find-All $element::NameProperty 'Person 1').Count) { throw 'The Filter panel still names people of the other account.' }; $script:checks++
+    (Get-Pattern (Find-Id Filter.Person) ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)).Collapse()
+    Invoke-Control Filter
+    New-Item (Join-Path $data 'cache\end-session') -ItemType File -Force | Out-Null # the made up NAS ends the session at the next upload
+    Open-Photo 0; Invoke-Control Viewer.Edit; Invoke-Control Editor.Right
+    [void](Wait-For 'the turn' { (Find-Id Editor.Save).Current.IsEnabled })
+    Invoke-Control Editor.Save
+    Assert-Text 'You were signed out while your edit was being saved*'
+    Assert-Text 'Sign in to your NAS'
     $log = Join-Path $data 'last-error.txt'
     if (Test-Path $log) { throw "The app logged an error:`n$(Get-Content $log -Raw)" }
     Write-Step ("UI test passed: {0} checks in {1:0} s" -f $script:checks, $watch.Elapsed.TotalSeconds)

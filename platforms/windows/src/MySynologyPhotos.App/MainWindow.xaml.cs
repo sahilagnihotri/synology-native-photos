@@ -64,9 +64,9 @@ public sealed partial class MainWindow : Window
                 if (IsIdle) Reload(); else _reloadWaiting = true;
             };
         services.Trash.Restored += () => _ = services.Sync.SyncAsync();
-        _actions.Undone += () =>
+        _actions.Undone += restored =>
         {
-            _gone.Clear();
+            _gone.ExceptWith(restored.Select(id => (Space.Personal, id))); // there is no undo for Shared
             if (_current == "Trash") _ = services.Trash.LoadAsync();
         };
         _actions.LibraryChanged += (space, deleted) =>
@@ -356,6 +356,12 @@ public sealed partial class MainWindow : Window
         Nav.IsEnabled = true;
         AppTitleBar.Content = SearchBox;
         if (_reloadWaiting && IsIdle) Reload();
+    }
+
+    /// <summary>For work in the background: never in the place of an error or of an offer to undo.</summary>
+    public void ShowProgress(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
+    {
+        if (!Toast.IsOpen || (Toast.ActionButton is null && Toast.Severity != InfoBarSeverity.Error)) ShowToast(message, severity);
     }
 
     public void ShowToast(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? action = null, Action? run = null)

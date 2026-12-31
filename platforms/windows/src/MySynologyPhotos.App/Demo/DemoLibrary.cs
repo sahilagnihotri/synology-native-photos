@@ -30,6 +30,7 @@ internal static class DemoLibrary
 internal sealed class DemoCore : IPhotosCore
 {
     private readonly string _cache;
+    private string _user = "";
     private readonly Lock _lock = new();
     private readonly List<Asset> _assets = [], _shared = [];
     private readonly List<(Asset Asset, RecycleItem Item)> _bin = [];
@@ -67,6 +68,7 @@ internal sealed class DemoCore : IPhotosCore
     {
         await Task.Delay(300);
         if (deviceToken is null && otpCode != "123456") throw new CoreException.OtpRequired();
+        _user = username;
         return new Session("demo", null, username, "device");
     }
     public Task<SessionState> RestoreSession(Connection connection, Session session) => Task.FromResult(SessionState.Valid);
@@ -109,7 +111,7 @@ internal sealed class DemoCore : IPhotosCore
     private static Task<T[]> Once<T>(uint offset, IEnumerable<T> items) => Task.FromResult<T[]>(offset == 0 ? [.. items] : []);
     public Task<Album[]> FetchAlbums(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 12).Select(i => new Album(i, $"Album {i}", 500, $"{i}_x", 100_000 + i, i == 2, i == 3, Space.Personal)));
     public Album[] FetchLocalAlbums(Space space) => [];
-    public Task<Person[]> FetchPeople(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 9).Select(i => new Person(i, i == 9 ? "" : $"Person {i}", 333, 100_000 + i, true)));
+    public Task<Person[]> FetchPeople(uint offset, uint limit) => Once(offset, Enumerable.Range(1, 9).Select(i => new Person(i, i == 9 ? "" : _user == "demo" ? $"Person {i}" : $"{_user} {i}", 333, 100_000 + i, true)));
     public Task<Place[]> FetchPlaces(uint offset, uint limit) => Once(offset, Places.Select((p, i) => new Place(i + 1, p.Name, "", "", "", 400)));
     public Task<Subject[]> FetchSubjects(uint offset, uint limit) => Once(offset, new[] { new Subject(1, "Beach", 12), new Subject(2, "Dog", 40) });
     public Task<Tag[]> FetchTags(uint offset, uint limit) => Once(offset, new[] { new Tag(1, "family", 285), new Tag(2, "travel", 285) });
@@ -177,6 +179,7 @@ internal sealed class DemoCore : IPhotosCore
     public Task<byte[]> RecycleThumbnail(string recyclePath, string size) => Task.FromResult(Picture(100_000 + long.Parse(recyclePath.Split('/')[4]), 320, 240));
     public async Task SaveEditedPhoto(string filename, byte[] jpeg)
     {
+        if (File.Exists(Path.Combine(_cache, "end-session"))) throw new CoreException.Auth("The session ended."); // made by the UI test
         await File.WriteAllBytesAsync(Path.Combine(_cache, filename), jpeg);
         lock (_lock) _assets.Insert(0, _assets[0] with { id = 900_000 + _assets.Count, unitId = 900_000 + _assets.Count, cacheKey = filename, filename = filename });
     }

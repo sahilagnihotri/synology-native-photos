@@ -13,8 +13,8 @@ public sealed class PhotoActions(MainWindow window, Services services)
 {
     /// <summary>Photos were deleted, with their space and ids. Empty when it is not known which ones.</summary>
     public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
-    /// <summary>The last delete was undone, or a part of it.</summary>
-    public event Action? Undone;
+    /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
+    public event Action<IReadOnlySet<long>>? Undone;
     /// <summary>A delete is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy { get; private set; }
 
@@ -60,11 +60,11 @@ public sealed class PhotoActions(MainWindow window, Services services)
         if (!CanUndo) return;
         var account = services.Delete.Account;
         window.ShowToast("Restoring...");
-        var problem = await services.Delete.UndoAsync();
+        var (problem, restored) = await services.Delete.UndoAsync();
         if (account != services.Delete.Account) return;
         window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again.",
             problem is null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
-        Undone?.Invoke();
+        Undone?.Invoke(restored);
         await services.Sync.SyncAsync();
     }
 
@@ -109,7 +109,8 @@ public sealed class PhotoActions(MainWindow window, Services services)
         return false;
     }
 
-    private bool _fetching;
+    /// <summary>The account whose originals are being loaded.</summary>
+    private int? _fetching;
 
     /// <summary>
     /// Windows stops the other program, also Explorer, until it has the files of
@@ -118,22 +119,23 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// </summary>
     private async void FetchForDrag(Space space, IReadOnlyList<Asset> assets)
     {
-        if (_fetching) { window.ShowToast("Still loading the originals. Drag them when they are ready."); return; }
-        _fetching = true;
         var account = services.Delete.Account;
+        if (_fetching == account) { window.ShowToast("Still loading the originals. Drag them when they are ready."); return; }
+        _fetching = account;
+        window.ShowToast(assets.Count == 1 ? "Loading the original. Drag it again when it is ready." : $"Loading {assets.Count} originals. Drag them again when they are ready.");
         try
         {
             for (var i = 0; i < assets.Count; i++)
             {
-                window.ShowToast(assets.Count == 1 ? "Loading the original. Drag it again when it is ready." : $"Loading original {i + 1} of {assets.Count}. Drag them again when they are ready.");
+                if (i > 0) window.ShowProgress($"Loading original {i + 1} of {assets.Count}. Drag them again when they are ready.");
                 await services.Originals.GetAsync(space, assets[i]);
                 if (account != services.Delete.Account) return;
             }
-            if (services.Originals.AreHere(space, assets)) window.ShowToast(assets.Count == 1 ? "Ready to drag" : $"{assets.Count} originals are ready to drag", InfoBarSeverity.Success);
+            if (services.Originals.AreHere(space, assets)) window.ShowProgress(assets.Count == 1 ? "Ready to drag" : $"{assets.Count} originals are ready to drag", InfoBarSeverity.Success);
             else window.ShowToast("These originals need more space than Settings allows for downloads. Use \"Save a copy\" instead.", InfoBarSeverity.Warning);
         }
         catch (Exception e) { if (account == services.Delete.Account) window.ShowToast(e.UserMessage("Could not load the originals."), InfoBarSeverity.Error); }
-        finally { _fetching = false; }
+        finally { if (_fetching == account) _fetching = null; }
     }
 
     /// <summary>Offers the originals to another program. False when they have to be loaded first.</summary>

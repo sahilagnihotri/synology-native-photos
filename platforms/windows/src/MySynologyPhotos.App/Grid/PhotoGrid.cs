@@ -391,6 +391,7 @@ public sealed partial class PhotoGrid : UserControl
     {
         if (e.TryGetPosition(this, out _) || !_cells.TryGetValue(Selection.Focus, out var cell)) return;
         e.Handled = true;
+        if (!Selection.Contains(Selection.Focus)) Selection.Only(Selection.Focus); // the menu is about the photo it opens on
         MenuRequested?.Invoke(cell, new Point(cell.Width / 2, cell.Height / 2), Selection.Count > 0);
     }
 }
