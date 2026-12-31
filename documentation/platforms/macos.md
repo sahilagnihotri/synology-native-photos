@@ -11,7 +11,7 @@ platforms/macos/
   MySynologyPhotos.xcodeproj    generated from project.yml (tracked)
   MySynologyPhotos/             app sources
   MySynologyPhotosTests/        unit tests
-  MySynologyPhotosUITests/      UI tests (drive the app through System Events)
+  MySynologyPhotosUITests/      UI tests (only a smoke test so far)
   Generated/                    UniFFI Swift bindings and modulemap (tracked)
 build/macos/
   PhotosCore.xcframework        static core lib plus headers (gitignored)

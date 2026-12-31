@@ -9,6 +9,9 @@ search. It talks only to the NAS over the DSM Web API.
 - `platforms/windows/`: the Windows app (WinUI 3), see `documentation/platforms/windows.md`.
 - `platforms/linux/`: the Linux app (Avalonia), see `documentation/platforms/linux.md`.
 
+To work on the code, start with the developer guide in
+[`documentation/developer/`](documentation/developer/README.md): diagrams, what
+each file and class does, and how to build, test and release.
 See `documentation/architecture.md` for how the pieces fit, and
 `documentation/platforms/` for per platform build and test notes.
 

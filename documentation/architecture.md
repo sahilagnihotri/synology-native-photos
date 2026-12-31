@@ -1,7 +1,9 @@
 # Architecture
 
 One shared Rust core, one native app per platform. The core owns everything
-that is not UI; each app is a thin native shell over it.
+that is not UI; each app is a thin native shell over it. This is the one page
+overview; diagrams and the files and classes of every part are in the
+[developer guide](developer/README.md).
 
 ```
             +-----------------------------------------------+

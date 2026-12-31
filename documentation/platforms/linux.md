@@ -7,7 +7,7 @@ everything that touches the system are its own. Design and decisions:
 
 Like the Windows app it draws its own map without streets, and shows a
 certificate it does not know with its fingerprint. The keys are the same too,
-see `windows.md`.
+see `windows.md`, and Ctrl+F goes to the search box.
 
 ## Install
 

@@ -11,7 +11,7 @@ scripts/macos/setup.sh --verify   # doctor mode: check only, install nothing
 ```
 
 ```powershell
-pwsh scripts/windows/setup.ps1            # core toolchain only (UI is a future phase)
+pwsh scripts/windows/setup.ps1            # everything the core and the Windows app need
 pwsh scripts/windows/setup.ps1 -Verify    # doctor mode
 ```
 

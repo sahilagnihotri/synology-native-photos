@@ -19,6 +19,9 @@ Different from the Mac app on purpose:
 | Ctrl and plus or minus | larger or smaller thumbnails; zoom in the viewer |
 | Ctrl+Z | undo the last delete |
 | Ctrl+B | show or hide the sidebar |
+| Delete | delete the selected photos or the open one, after a question |
+| Ctrl+A, Esc in the grid | select all, select none |
+| I in the viewer | show or hide the details |
 | Arrows in the viewer | previous and next photo |
 | Esc or Space in the viewer | back to the grid |
 

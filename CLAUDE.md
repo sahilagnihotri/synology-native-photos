@@ -42,7 +42,7 @@ A native macOS app (Apple Photos-like: browse, view, edit, delete, albums, searc
 - `platforms/linux/`: the Linux app (Avalonia, C#), which shares `MySynologyPhotos.Core` and `.Interop` with Windows: a change there must build and pass on both. See `documentation/platforms/linux.md`.
 - `build/`: every build output (xcframework, GitVersion.swift, dmg), gitignored.
 - `scripts/shared`, `scripts/macos`, `scripts/windows`, `scripts/linux`; `scripts/test.sh core|macos|windows|linux|all`; `scripts/ci/ci.sh` is the local CI gate.
-- `documentation/architecture.md` has the one page overview.
+- `documentation/architecture.md` has the one page overview; `documentation/developer/` describes files, classes, build and release with diagrams. Update it with the code.
 
 ## Deferred / TODO (not in current scope)
 
