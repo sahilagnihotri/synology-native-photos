@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2026-12-31 (Windows app 1.0.0 with a signed installer; C# 112/0/0 in Debug and Release, UI test 45 checks, installer test pass on Windows. Mac gates owed, see WIN-4)
+Last Updated: 2026-12-31 (Windows app 1.0.0 has the features of the Mac app and was used with the real NAS; C# 128/0/0, UI test 66 checks. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -10,28 +10,30 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
 1.0.0, installer in `build/windows` only, not published. Open:
 
 - [ ] WIN-4: run `scripts/ci/ci.sh all` on the Mac. `3e0284e` and `884f6cf`
-  touched the shared core. The new behaviour is behind `#[cfg(windows)]`, but
-  the Mac build and the Swift tests cannot run on Windows.
-- [ ] WIN-5: use the Windows app against the real NAS. So far it ran with a
-  sample library only; the core DLL is tested through FFI without a NAS. Check
-  sign in with a two-factor code, the first crawl, a video, one delete with
-  undo, and one saved edit.
+  touched the shared core with the new behaviour behind `#[cfg(windows)]`.
+  `7439931` changes the shared sync for both apps: a changed photo is updated in
+  the index also when the NAS sends no version for it. The Mac build and the
+  Swift tests cannot run on Windows.
 - [ ] WIN-6 (low, both apps): day headings use UTC days, the time under a photo
   uses the time zone of the computer. A photo of 00:35 can sit under the day
   before. Find out on the NAS whether Synology's `time` is the camera's clock
   written as UTC; then both apps should show it in UTC.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
-- [ ] WIN-8 (low): drag photos from the grid to Explorer. "Save a copy" does
-  the job today.
+- [ ] WIN-8: try with a real mouse and keyboard what UI Automation cannot do:
+  drag photos to Explorer and to another program, Ctrl+Z, Ctrl+B, Ctrl with
+  plus and minus, Ctrl with arrows and Space, Space on a video, Shift+F10 and
+  the right click menus, and moving an enlarged photo with the mouse. The code
+  is written and reviewed, but nobody has used it by hand. The build PC was in
+  use at the time.
 - [ ] WIN-9: before the installer is given to others, add the license texts of
   the libraries in it (Win2D, CommunityToolkit, .NET, the Rust crates).
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
   and prices: `documentation/plans/2026-12-31-proper-signing-certificate.md`.
 
-- [ ] WIN-11: look at every page of the Windows app on a screen that is on. The
-  screen of the build PC was off, and Windows draws nothing then. The UI test
-  works through UI Automation and cannot see layout mistakes.
+- [ ] WIN-11 (low): look at the open Filter panel of the library and of a
+  search. It opens in a window of its own, so the screenshots of the pages did
+  not show it. All pages were looked at.
 - [ ] WIN-12 (low): fixes from the review of `085a03f` that no test covers,
   checked by reading only: closing the viewer while the next page loads, a
   second dialog, the picture key of a reused recycle bin path, people and place

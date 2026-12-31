@@ -2,6 +2,30 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2026-12-31: Windows app, the rest of the Mac features
+
+- WIN-5: used with the real NAS. Sign in with a two-factor code and again
+  without one, first import, HEIC, video, filters, search while typing, an edit
+  saved as a copy, delete, undo and delete again. The 183 photos from before
+  were unchanged afterwards. A Shared Space that is off is explained.
+- Added (`45fb2a2`): Shared Space in the library and on the map, search while
+  typing with dates, drag to other programs, thumbnails from 60 to 400, the day
+  that stays in view, zoom slider and mouse pan in the viewer, right click
+  menus, undo from the menu and with Ctrl+Z, refresh in Recently Deleted, and
+  cache usage, limits and API versions in Settings.
+- Two reviews of that commit, 15 findings fixed (`43afce0`). The serious ones:
+  after a failed delete, undo brought back an older one; a sign out during a
+  delete left its undo to the next account; a drag of photos that were not
+  downloaded could have stopped Explorer until they were. 25 mutations of the
+  core and 2 of the app, each caught by a test. One new test caught nothing at
+  first and was repaired (`818efdc`).
+- Favorites removed on Windows (`94819bd`), because the NAS ignores the filter
+  and the page showed every photo. The Mac app still has it, see FAV-1.
+- Sign out left credentials behind when Windows still listed old ones
+  (`1696682`): 33 of 80 rounds before, 0 of 30 after.
+- A changed photo without a version from the NAS was never updated in the index
+  (`7439931`, shared core, so for the Mac app too).
+
 ## Session 2026-12-31: Windows app 1.0.0 with a signed installer
 
 - Windows app (`519b217`, `048c4be`, `9ff0f6f`, `392d700`, `2ce7f00`): WinUI 3
