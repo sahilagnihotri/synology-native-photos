@@ -30,6 +30,12 @@ const EDITED_PHOTOS_FOLDER: &str = "/home/Photos/Edited";
 /// Subdirectory of `cache_dir` that holds downloaded originals.
 const ORIGINALS_DIR: &str = "originals";
 
+/// The thumbnails in the cache dir.
+const THUMBS_DIR: &str = "thumbs";
+
+/// How long a sign in waits for the list of API versions. It works without.
+const SIGN_IN_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Trivial cross-boundary smoke function. Returns the core crate version.
 /// Proves Swift can call into Rust over UniFFI before the full PhotosCore lands.
 #[uniffi::export]
@@ -200,6 +206,9 @@ impl PhotosCore {
         let reader = Store::open_at(&db_path)?;
         // Originals that old builds left in the system temp folder.
         temp_sweep::start(std::path::Path::new(&db_dir));
+        // Downloads that a crash cut off.
+        let cache = std::path::Path::new(&cache_dir);
+        temp_sweep::start_partial([cache.join(ORIGINALS_DIR), cache.join(THUMBS_DIR)]);
         Ok(Arc::new(PhotosCore {
             store: Mutex::new(Some(store)),
             reader: Mutex::new(reader),
@@ -252,6 +261,17 @@ impl PhotosCore {
             device_token.as_deref(),
         )
         .await?;
+        let capabilities = match tokio::time::timeout(
+            SIGN_IN_PROBE_LIMIT,
+            synology_api::probe_capabilities(&transport),
+        )
+        .await
+        {
+            Ok(Ok(capabilities)) => capabilities,
+            _ => Vec::new(),
+        };
+        // From here to the new `live` nothing may wait: the index already
+        // belongs to this account while the old session is still in place.
         let account = match self.bind_index_to_account(&transport, &username) {
             Ok(account) => account,
             Err(e) => {
@@ -260,9 +280,6 @@ impl PhotosCore {
                 return Err(e);
             }
         };
-        let capabilities = synology_api::probe_capabilities(&transport)
-            .await
-            .unwrap_or_default();
         let mut guard = self.live.lock().expect("live mutex poisoned");
         *guard = Some(Live {
             transport,
@@ -963,7 +980,7 @@ impl PhotosCore {
         cache_key: String,
         size: ThumbnailSize,
     ) -> Result<ThumbnailData, CoreError> {
-        let dir = std::path::Path::new(&self.cache_dir).join("thumbs");
+        let dir = std::path::Path::new(&self.cache_dir).join(THUMBS_DIR);
         let path = dir.join(format!(
             "{}.jpg",
             cache_digest(&[
@@ -1585,7 +1602,8 @@ impl CacheFile {
         static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_path = dir.join(format!(
-            ".tmp-{}-{}-{seq}",
+            "{}{}-{}-{seq}",
+            temp_sweep::PARTIAL_PREFIX,
             std::process::id(),
             cache_digest(&[&std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1932,7 +1950,7 @@ impl PhotosCore {
     /// downloaded originals. Local files only; best effort, a missing dir is
     /// fine.
     fn clear_account_caches(&self) {
-        for name in ["thumbs", ORIGINALS_DIR] {
+        for name in [THUMBS_DIR, ORIGINALS_DIR] {
             let dir = std::path::Path::new(&self.cache_dir).join(name);
             if dir.exists() {
                 clear_cache_dir(&dir);
@@ -2414,6 +2432,69 @@ mod core_tests {
             core.live.lock().unwrap().is_none(),
             "expired restore must not populate Live"
         );
+    }
+
+    /// A NAS that never answers the version list delays a sign in, no more. All
+    /// that time the index still belongs to the account that is signed in.
+    #[tokio::test]
+    async fn the_version_list_can_not_hold_up_or_split_a_sign_in() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let (asked, probe_started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buffer = [0; 65536];
+                let n = stream.read(&mut buffer).unwrap();
+                if String::from_utf8_lossy(&buffer[..n]).contains("query.cgi") {
+                    asked.send(()).unwrap();
+                } else {
+                    let body = r#"{"success":true,"data":{"sid":"SID-NEW"}}"#;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    );
+                    stream.write_all((head + body).as_bytes()).unwrap();
+                }
+                open.push(stream);
+            }
+        });
+        let core = core_at("slow-version-list");
+        let owner = |core: &PhotosCore| {
+            let guard = core.store.lock().unwrap();
+            guard.as_ref().unwrap().account_identity().unwrap()
+        };
+        let before = owner(&core);
+        let connection = Connection {
+            host,
+            verify_tls: true,
+            pinned_cert_der: None,
+            allow_untrusted_tls: false,
+        };
+        let signing_in = tokio::spawn({
+            let core = core.clone();
+            async move {
+                core.login(connection, "photouser".into(), "pw".into(), None, None)
+                    .await
+            }
+        });
+        tokio::task::spawn_blocking(move || {
+            probe_started.recv_timeout(std::time::Duration::from_secs(20))
+        })
+        .await
+        .unwrap()
+        .expect("the version list is asked for");
+        assert_eq!(owner(&core), before, "the index changed hands too early");
+        let limit = SIGN_IN_PROBE_LIMIT * 2;
+        tokio::time::timeout(limit, signing_in)
+            .await
+            .expect("the sign in goes on without the list")
+            .unwrap()
+            .expect("login ok");
+        assert_ne!(owner(&core), before);
+        assert!(core.live.lock().unwrap().is_some());
     }
 
     #[tokio::test]

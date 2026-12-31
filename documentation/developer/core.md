@@ -107,7 +107,7 @@ All files are in `core/sync-engine/src/`.
 | --- | --- |
 | `core/photoscore/src/lib.rs` | `PhotosCore`, `core_version`, `FfiCrawlObserver`, the file caches, and about 100 tests. The exported methods come first, the private helpers after them |
 | `core/photoscore/src/recycle_listing.rs` | `RecycleListing`: keeps one walk of the recycle bin for up to 30 seconds, so that paging does not walk it again. Only for display |
-| `core/photoscore/src/temp_sweep.rs` | Removes originals that old versions left in the system temp folder |
+| `core/photoscore/src/temp_sweep.rs` | At the start of the core: removes originals that old versions left in the system temp folder, and partial downloads (`.tmp-*`) older than a day from the cache |
 | `core/photoscore/src/bin/uniffi-bindgen.rs` | The generator for the Swift bindings |
 | `core/photoscore/uniffi.toml` | Names for the generated Swift and C# code |
 
@@ -163,7 +163,7 @@ sequenceDiagram
 - `Session.device_did` is the device token. Pass it as `device_token` next time and DSM asks for no code. If DSM no longer accepts it, the answer is `OtpRequired` again.
 - At the next start the app calls `restore_session`. It reads the API versions, then lists one photo to prove that the session still works. It returns `Valid` or `Expired`. A network error stays an error, so the app can keep the session and try later.
 - A code works once. So `login` first waits until no sync of another account holds the index (`wait_for_index`, up to 15 seconds), and only then sends it. The same account can sign in at any time.
-- If the NAS does not answer the question about versions, sign in still works, with the versions written in the code.
+- If the NAS does not answer the question about versions within 5 seconds, sign in still works, with the versions written in the code. The question comes before the index changes to the new account. After that change nothing may wait until the new session is in place.
 - `bind_index_to_account` compares the address and user name with those of the index. For another account it empties the index and the file caches.
 
 ### First crawl and later reconciles
@@ -229,6 +229,8 @@ sequenceDiagram
 ```
 
 - The file name is a hash made by `cache_digest`. No text from the NAS becomes part of a path. A new `cache_key` gives a new name, so an old picture is never shown for a changed photo.
+- An ordinary request may take 30 seconds. A download has no limit for the whole file, but fails after 30 seconds without a byte. An upload gets a minute and a second more for every 50 kB.
+- An error page is never taken for a file. `body_kind` in `envelope.rs` looks at the `Content-Type` and at the first bytes. An empty original is refused too.
 - `thumbnail` reads its cache first. `download_original` does **not**: every call downloads again. Keeping originals is the job of the app. For Windows and Linux see `OriginalsStore.cs`.
 - The core has no size limit for these folders. It empties both at sign out and when the account changes.
 - `video_playback_source` downloads the whole video and returns a local path. Streaming does not work, see section 8.

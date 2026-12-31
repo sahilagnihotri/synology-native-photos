@@ -8,7 +8,7 @@
 //! bytes (not a JSON envelope), and only falls back to the usual
 //! `{"success":false,"error":{...}}` JSON shape when the request itself
 //! fails (bad unit_id, bad cache_key, expired session, ...). Telling the
-//! two apart is done purely by `Content-Type`. That dual-mode handling
+//! two apart is done by `Content-Type` and the first bytes. That handling
 //! lives once in `envelope::map_binary_or_error` and is reused here rather
 //! than duplicated — this was flagged in the pre-flight scan as the dedup
 //! point shared with `thumbnail.rs`.
@@ -39,10 +39,13 @@
 //! larger than the memory. After an error the target may hold a part of the
 //! file, so the caller must throw it away.
 
-use crate::envelope::{is_binary, map_binary_or_error};
+use crate::envelope::{is_binary, map_binary_or_error, SNIFF_LEN};
 use crate::namespace::download_api;
 use crate::transport::Transport;
 use models::{CoreError, Space};
+
+/// An error answer is read up to about this size.
+const MAX_ERROR_LEN: usize = 1024 * 1024;
 
 /// `SYNO.Foto.Download` / `SYNO.FotoTeam.Download`, `method=download`.
 /// Fetches the ORIGINAL full-resolution file bytes for an asset. Space-aware:
@@ -77,44 +80,67 @@ pub async fn download_original(
     if let Some(token) = syno_token {
         request = request.header("X-SYNO-TOKEN", token);
     }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|e| crate::transport::network_error("download request failed", e))?;
+    let mut response = transport
+        .unless_silent(
+            "download request failed",
+            transport.file_download(request).send(),
+        )
+        .await?;
     let status = response.status();
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    if status.is_success() && is_binary(content_type.as_deref()) {
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| crate::transport::network_error("reading download body failed", e))?
-        {
-            target.write_all(&chunk).map_err(|e| CoreError::Storage {
-                message: e.to_string(),
-            })?;
+
+    // The start is held back until it is known to be a file.
+    let mut start = Vec::new();
+    while start.len() < SNIFF_LEN {
+        match next_chunk(transport, &mut response).await? {
+            Some(chunk) => start.extend_from_slice(&chunk),
+            None => break,
+        }
+    }
+    if status.is_success() && is_binary(content_type.as_deref(), &start) {
+        if start.is_empty() {
+            return Err(CoreError::UnexpectedResponse {
+                message: "download answered with an empty file".into(),
+            });
+        }
+        write(target, &start)?;
+        while let Some(chunk) = next_chunk(transport, &mut response).await? {
+            write(target, &chunk)?;
         }
         return Ok(());
     }
-    // An error answer, which is small.
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| crate::transport::network_error("reading download body failed", e))?;
-    if !status.is_success() {
-        // A non-2xx body is never the original: a proxy's "Service
-        // Unavailable" page must not reach duplicate-before-edit as file
-        // bytes. A DSM JSON error envelope keeps its specific mapping.
-        map_binary_or_error(content_type.as_deref(), &bytes)?;
-        return Err(CoreError::UnexpectedResponse {
-            message: format!("download failed (HTTP {})", status.as_u16()),
-        });
+
+    // An error answer, which is small: whatever is longer is not read.
+    while start.len() < MAX_ERROR_LEN {
+        match next_chunk(transport, &mut response).await? {
+            Some(chunk) => start.extend_from_slice(&chunk),
+            None => break,
+        }
     }
-    map_binary_or_error(content_type.as_deref(), &bytes)?;
+    // A DSM JSON error envelope keeps its specific mapping. Any other non-2xx
+    // body is never the original: a proxy's "Service Unavailable" page must not
+    // reach duplicate-before-edit as file bytes.
+    map_binary_or_error(content_type.as_deref(), &start)?;
     Err(CoreError::UnexpectedResponse {
-        message: "download answered without a file".into(),
+        message: format!("download failed (HTTP {})", status.as_u16()),
+    })
+}
+
+async fn next_chunk(
+    transport: &Transport,
+    response: &mut reqwest::Response,
+) -> Result<Option<impl std::ops::Deref<Target = [u8]>>, CoreError> {
+    transport
+        .unless_silent("reading download body failed", response.chunk())
+        .await
+}
+
+fn write(target: &mut (dyn std::io::Write + Send), bytes: &[u8]) -> Result<(), CoreError> {
+    target.write_all(bytes).map_err(|e| CoreError::Storage {
+        message: e.to_string(),
     })
 }

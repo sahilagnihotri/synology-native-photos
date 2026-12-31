@@ -55,11 +55,15 @@ fn opening_the_core_sweeps_the_temp_folder_unless_its_data_is_in_there() {
     let data = root.join("data");
     open_core(&data);
     let current = old_original(&data.join("cache/originals"));
+    let partial = data.join("cache/originals/.tmp-1-0123456789abcdef-0");
+    std::fs::rename(old_original(&data), &partial).unwrap();
+    open_core(&data);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while orphan.exists() && std::time::Instant::now() < deadline {
+    while (orphan.exists() || partial.exists()) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!orphan.exists(), "the old original is still there");
+    assert!(!partial.exists(), "the partial download is still there");
     assert!(
         current.exists(),
         "the current originals folder is not swept"

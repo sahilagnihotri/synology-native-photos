@@ -38,6 +38,7 @@
 use crate::envelope::decode_fs_write_success;
 use crate::transport::Transport;
 use models::CoreError;
+use std::time::Duration;
 
 /// Uploads `bytes` as a NEW file named `filename` into `dest_folder_path` via
 /// `SYNO.FileStation.Upload` (`method=upload`). ADD-ONLY: `overwrite=false` and
@@ -84,10 +85,14 @@ pub async fn upload_file(
         query.push(("SynoToken", token));
     }
 
+    // The limit of an ordinary request would cut off a large file. This one
+    // allows for a slow line: a minute, and a second for every 50 kB.
+    let limit = Duration::from_secs(60 + bytes.len() as u64 / 50_000);
     let mut request = transport
         .client()
         .post(transport.entry_url())
         .query(&query)
+        .timeout(limit)
         .multipart(form);
     if let Some(token) = syno_token {
         request = request.header("X-SYNO-TOKEN", token);

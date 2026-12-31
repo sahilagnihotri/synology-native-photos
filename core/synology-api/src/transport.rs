@@ -42,6 +42,13 @@ use std::time::{Duration, Instant};
 /// Minimum spacing between outbound requests made through a `Transport`.
 const MIN_REQUEST_GAP: Duration = Duration::from_millis(150);
 
+/// Longest wait for a whole answer. A file transfer has no such limit, because
+/// an original can take minutes: there it is the longest silence instead.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Longest file transfer. reqwest needs a number to replace `REQUEST_TIMEOUT`.
+const TRANSFER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The single CGI entry point every `SYNO.*` API call is dispatched through.
 pub const ENTRY_CGI_PATH: &str = "/webapi/entry.cgi";
 
@@ -153,8 +160,15 @@ fn bare_host(base_url: &str) -> &str {
 /// the pinned path runs and the insecure toggle is ignored, so a real pin can
 /// never be silently downgraded to "accept anything" by a leftover dev flag.
 pub fn build_client(connection: &Connection) -> Result<reqwest::Client, CoreError> {
+    build_client_with(connection, REQUEST_TIMEOUT)
+}
+
+fn build_client_with(
+    connection: &Connection,
+    timeout: Duration,
+) -> Result<reqwest::Client, CoreError> {
     let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(timeout)
         .connect_timeout(Duration::from_secs(10))
         // Never follow a redirect. A 307 or 308 would replay the POST body
         // (password, OTP, `_sid`) and the `X-SYNO-TOKEN` header to whatever
@@ -471,16 +485,47 @@ pub struct Transport {
     client: reqwest::Client,
     base_url: String,
     last_request: Mutex<Option<Instant>>,
+    timeout: Duration,
 }
 
 impl Transport {
     pub fn new(connection: &Connection) -> Result<Self, CoreError> {
-        let client = build_client(connection)?;
+        Self::with_timeout(connection, REQUEST_TIMEOUT)
+    }
+
+    /// `new` with another `REQUEST_TIMEOUT`, so that tests need not wait for it.
+    #[doc(hidden)]
+    pub fn with_timeout(connection: &Connection, timeout: Duration) -> Result<Self, CoreError> {
         Ok(Self {
-            client,
+            client: build_client_with(connection, timeout)?,
             base_url: normalize_host(&connection.host),
             last_request: Mutex::new(None),
+            timeout,
         })
+    }
+
+    /// Lifts the time limit of a request that fetches a file. Every step of it
+    /// must then go through `unless_silent`.
+    pub(crate) fn file_download(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> reqwest::RequestBuilder {
+        request.timeout(TRANSFER_LIMIT)
+    }
+
+    /// Runs one step of a file download, which fails when the NAS sends nothing
+    /// for the time an ordinary request may take.
+    pub(crate) async fn unless_silent<T>(
+        &self,
+        context: &str,
+        step: impl std::future::Future<Output = Result<T, reqwest::Error>>,
+    ) -> Result<T, CoreError> {
+        match tokio::time::timeout(self.timeout, step).await {
+            Ok(result) => result.map_err(|e| network_error(context, e)),
+            Err(_) => Err(CoreError::Network {
+                message: format!("{context}: the NAS stopped answering"),
+            }),
+        }
     }
 
     pub fn base_url(&self) -> &str {

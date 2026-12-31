@@ -208,3 +208,117 @@ async fn download_non_2xx_json_envelope_keeps_its_error_mapping() {
         .unwrap_err();
     assert!(matches!(err, models::CoreError::Auth { .. }), "got {err:?}");
 }
+
+const SHORT: std::time::Duration = std::time::Duration::from_secs(1);
+const HEAD_OF_600: &str = "HTTP/1.1 200 OK\r\nContent-Length: 600\r\n\r\n";
+
+/// A server for one request that sends each piece after its pause, and a
+/// transport whose ordinary requests may take `SHORT`.
+fn slow_server(pieces: Vec<(std::time::Duration, String)>) -> Transport {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 65536]).unwrap();
+        for (pause, piece) in pieces {
+            std::thread::sleep(pause);
+            // The client may have given up already.
+            let _ = stream.write_all(piece.as_bytes());
+        }
+        // Closing with a part of the request unread would reset the connection,
+        // and the answer would be lost.
+        while stream.read(&mut [0; 65536]).is_ok_and(|n| n > 0) {}
+    });
+    let connection = Connection {
+        host,
+        verify_tls: true,
+        pinned_cert_der: None,
+        allow_untrusted_tls: false,
+    };
+    Transport::with_timeout(&connection, SHORT).unwrap()
+}
+
+/// The time limit of an ordinary request made every original fail that took
+/// longer than that, however steadily it came in.
+#[tokio::test]
+async fn a_download_may_take_longer_than_an_ordinary_request() {
+    let pause = SHORT * 3 / 10;
+    let mut pieces = vec![(pause, HEAD_OF_600.to_string())];
+    pieces.extend((0..6).map(|_| (pause, "x".repeat(100))));
+    let t = slow_server(pieces);
+    let bytes = download(&t, "SID", Space::Personal, 1, "CK", 2, None)
+        .await
+        .expect("a steady download is not cut off");
+    assert_eq!(bytes.len(), 600);
+}
+
+#[tokio::test]
+async fn a_download_that_goes_silent_fails() {
+    let (none, long) = (std::time::Duration::ZERO, SHORT * 3);
+    let half = "x".repeat(300);
+    // Silent before the answer, and in the middle of the file.
+    for pieces in [
+        vec![(long, HEAD_OF_600.to_string())],
+        vec![
+            (none, HEAD_OF_600.to_string() + &half),
+            (long, half.clone()),
+        ],
+    ] {
+        let t = slow_server(pieces);
+        let answer = download(&t, "SID", Space::Personal, 1, "CK", 2, None);
+        let err = tokio::time::timeout(SHORT * 2, answer)
+            .await
+            .expect("gives up in time")
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Network { .. }), "got {err:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_error_answer_is_never_written_as_the_file() {
+    for (content_type, body) in [
+        ("text/plain", r#"{"success":false,"error":{"code":119}}"#),
+        (
+            "application/octet-stream",
+            r#"{"success":false,"error":{"code":119}}"#,
+        ),
+        ("Text/HTML", "<p>Service Unavailable"),
+        ("application/octet-stream", "<!DOCTYPE html><p>Sorry"),
+        ("application/octet-stream", ""),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let _m = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(Matcher::Any)
+            .with_header("content-type", content_type)
+            .with_body(body)
+            .create_async()
+            .await;
+        let mut written = Vec::new();
+        let t = transport_for(&server);
+        let err = download_original(&t, "S", Space::Personal, 1, "CK", 2, None, &mut written)
+            .await
+            .expect_err(content_type);
+        assert!(written.is_empty(), "{content_type}: wrote {written:?}");
+        assert_eq!(
+            matches!(err, CoreError::Auth { .. }),
+            body.starts_with('{'),
+            "{content_type}: {err:?}"
+        );
+    }
+}
+
+/// The same limit cut off the upload of an edited copy.
+#[tokio::test]
+async fn an_upload_may_take_longer_than_an_ordinary_request() {
+    let body = r#"{"success":true,"data":{"blSkip":false}}"#;
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let t = slow_server(vec![(SHORT * 3 / 2, answer)]);
+    synology_api::upload::upload_file(&t, "SID", None, "/home/Photos", "a.jpg", b"JPEG")
+        .await
+        .expect("a slow upload is not cut off");
+}

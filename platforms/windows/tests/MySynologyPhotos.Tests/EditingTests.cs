@@ -93,6 +93,21 @@ public sealed class OriginalsStoreTests : IDisposable
         Assert.True(File.Exists(await _store.GetAsync(Space.Personal, Make.Asset(9))));
     }
 
+    [Fact]
+    public async Task A_download_that_is_running_neither_goes_nor_counts()
+    {
+        _limit = 250;
+        var done = await _store.GetAsync(Space.Personal, Make.Asset(1));
+        var running = Path.Combine(Path.GetDirectoryName(done)!, ".tmp-1-0123456789abcdef-0");
+        File.WriteAllBytes(running, new byte[1000]);
+        File.SetLastWriteTimeUtc(done, DateTime.UtcNow.AddHours(-2));
+        _store.Prune();
+        Assert.True(File.Exists(running) && File.Exists(done));
+        File.SetLastWriteTimeUtc(running, DateTime.UtcNow.AddHours(-5));
+        _store.Prune();
+        Assert.True(File.Exists(running) && File.Exists(done));
+    }
+
     [Theory]
     [InlineData("a.HEIC", MediaKind.Photo, "", "heic"), InlineData("a.exe", MediaKind.Photo, "", "jpg"), InlineData("a.jpg.lnk", MediaKind.Photo, "", "jpg")]
     [InlineData("a.heic", MediaKind.Video, "", "mov"), InlineData("a.bat", MediaKind.Video, "mp4", "mp4"), InlineData("a", MediaKind.Video, "exe", "mov")]

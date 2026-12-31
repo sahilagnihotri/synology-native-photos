@@ -1,13 +1,17 @@
-//! Removes the originals that builds before `3478f2b` left behind.
+//! Removes files that nothing will ever use again: partial downloads that a
+//! crash left in the cache, and the originals of builds before `3478f2b`.
 //!
-//! Those builds wrote every downloaded original straight into the system temp
+//! The old builds wrote every downloaded original straight into the system temp
 //! folder as `syno-orig-` plus 16 lowercase hex digits (`cache_digest`), and
 //! nothing ever removed them. Current builds write the same names only into
 //! `<cache_dir>/originals`, which this never looks at. Local copies only: the
 //! photos themselves are on the NAS.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Starts the name of a file in the cache that is still being written.
+pub(crate) const PARTIAL_PREFIX: &str = ".tmp-";
 
 /// Younger files are left alone. An old build may still be open next to this
 /// one and be showing such a file; the next start after a day removes it.
@@ -30,15 +34,27 @@ pub(crate) fn start(db_dir: &Path) {
     // No thread, no sweep: the next start tries again.
     let _ = std::thread::Builder::new()
         .name("temp-sweep".into())
-        .spawn(move || sweep(&temp, MIN_AGE));
+        .spawn(move || sweep(&temp, MIN_AGE, is_old_original));
 }
 
-/// Deletes the regular files directly in `dir` that carry the exact old name
-/// and were last written at least `min_age` ago. Never a folder, never a link
+/// Sweeps the partial downloads in `dirs`, on a thread of its own as well. One
+/// that is still running, here or in another process, was written to recently.
+pub(crate) fn start_partial(dirs: [PathBuf; 2]) {
+    let _ = std::thread::Builder::new()
+        .name("cache-sweep".into())
+        .spawn(move || {
+            for dir in dirs {
+                sweep(&dir, MIN_AGE, |name| name.starts_with(PARTIAL_PREFIX));
+            }
+        });
+}
+
+/// Deletes the regular files directly in `dir` whose name `is_ours` accepts
+/// and that were last written at least `min_age` ago. Never a folder, never a link
 /// and never what a link points to. Every error is ignored.
-fn sweep(dir: &Path, min_age: Duration) {
+fn sweep(dir: &Path, min_age: Duration, is_ours: fn(&str) -> bool) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if !entry.file_name().to_str().is_some_and(is_old_original) {
+        if !entry.file_name().to_str().is_some_and(is_ours) {
             continue;
         }
         // `DirEntry::metadata` describes the entry itself, not a link target.
@@ -66,7 +82,6 @@ fn is_old_original(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use std::time::SystemTime;
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -119,13 +134,36 @@ mod tests {
             file(&dir, "my-syno-orig-0123456789abcdef", old),
             file(&dir, "holiday.jpg", old),
         ];
-        sweep(&dir, MIN_AGE);
+        sweep(&dir, MIN_AGE, is_old_original);
         for path in &gone {
             assert!(!path.exists(), "left behind: {path:?}");
         }
         for path in &kept {
             assert!(path.exists(), "wrongly removed: {path:?}");
         }
+    }
+
+    #[test]
+    fn removes_only_old_partial_downloads_from_the_cache() {
+        let (originals, thumbs) = (folder("originals"), folder("thumbs"));
+        let now = SystemTime::now();
+        let old = now - 2 * DAY;
+        let gone = [
+            file(&originals, ".tmp-12-0123456789abcdef-0", old),
+            file(&thumbs, ".tmp-12-0123456789abcdef-1", old),
+        ];
+        let kept = [
+            file(&originals, ".tmp-12-0123456789abcdef-2", now),
+            file(&originals, "syno-orig-0123456789abcdef", old),
+            file(&thumbs, "0123456789abcdef", old),
+        ];
+        start_partial([originals, thumbs]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while gone.iter().any(|p| p.exists()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone.iter().all(|p| !p.exists()), "left behind");
+        assert!(kept.iter().all(|p| p.exists()), "wrongly removed");
     }
 
     #[test]
@@ -137,7 +175,7 @@ mod tests {
         std::fs::create_dir(&full).unwrap();
         std::fs::create_dir(&empty).unwrap();
         let inside = file(&full, "syno-orig-0123456789abcdef", old);
-        sweep(&dir, Duration::ZERO);
+        sweep(&dir, Duration::ZERO, is_old_original);
         assert!(inside.exists() && empty.exists());
     }
 
@@ -163,7 +201,7 @@ mod tests {
             .unwrap()
             .status
             .success());
-        sweep(&dir, Duration::ZERO);
+        sweep(&dir, Duration::ZERO, is_old_original);
         assert!(link.symlink_metadata().is_ok(), "the link was removed");
         assert!(target.exists(), "the target was removed");
         #[cfg(windows)]
@@ -175,6 +213,10 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_ignored() {
-        sweep(&folder("missing").join("nothing-here"), Duration::ZERO);
+        sweep(
+            &folder("missing").join("nothing-here"),
+            Duration::ZERO,
+            is_old_original,
+        );
     }
 }

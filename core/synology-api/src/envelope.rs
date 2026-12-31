@@ -172,20 +172,16 @@ struct WriteData {
 /// Shared by every endpoint that answers with raw bytes on success but a
 /// JSON error envelope on failure (`SYNO.Foto(Team).Thumbnail`,
 /// `SYNO.Foto(Team).Download`, and any future binary-fetch endpoint).
-/// Synology signals which mode a response is in purely through
-/// `Content-Type`, never through the body shape alone, so the caller is
-/// responsible for extracting that header and passing it through here.
+/// Synology normally says which one it is in `Content-Type`, so the caller
+/// passes that header on. A proxy or a restarting DSM is less careful, so the
+/// start of the body is looked at too.
 ///
-/// `application/json` in `content_type` => decode `bytes` as a
-/// `SynoResponse` and map a failure to `CoreError` via `map_error_code`
-/// (a `success:true` JSON body is itself unexpected here — a binary
-/// endpoint has no legitimate JSON success shape — so it fails closed into
-/// `CoreError::UnexpectedResponse` rather than being treated as image data).
-/// Anything else is treated as the binary payload and returned as-is: this
-/// fails open on the "is it actually an image" question (we do not sniff
-/// magic bytes) but fails closed on the one case Synology actually uses to
-/// signal failure, which is what matters for never returning garbage bytes
-/// to a caller that will try to decode them as an image.
+/// JSON => decode `bytes` as a `SynoResponse` and map a failure to `CoreError`
+/// via `map_error_code`. A `success:true` JSON body is itself unexpected here
+/// (a binary endpoint has no JSON success shape), so it becomes
+/// `CoreError::UnexpectedResponse`. HTML and other text is refused as well.
+/// Anything else is the file and returned as it is; whether it really is an
+/// image is not checked.
 pub fn map_binary_or_error(content_type: Option<&str>, bytes: &[u8]) -> Result<Vec<u8>, CoreError> {
     map_binary_or_error_with(content_type, bytes, map_error_code)
 }
@@ -198,10 +194,43 @@ pub fn map_fs_binary_or_error(
     map_binary_or_error_with(content_type, bytes, map_file_station_error_code)
 }
 
-/// True when an answer with this `Content-Type` carries the file itself: the
-/// answers `map_binary_or_error` looks into are HTML and JSON.
-pub(crate) fn is_binary(content_type: Option<&str>) -> bool {
-    !content_type.is_some_and(|ct| ct.contains("text/html") || ct.contains("application/json"))
+/// How much of a body `is_binary` needs to see.
+pub(crate) const SNIFF_LEN: usize = 64;
+
+#[derive(Debug, PartialEq)]
+enum BodyKind {
+    File,
+    Json,
+    Text,
+}
+
+/// What a body is, by its `Content-Type` and its first bytes. No photo or video
+/// format starts like JSON or HTML.
+fn body_kind(content_type: Option<&str>, start: &[u8]) -> BodyKind {
+    let start = &start[..start.len().min(SNIFF_LEN)];
+    let start = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(start);
+    let start = start.trim_ascii_start().to_ascii_lowercase();
+    let content_type = content_type.unwrap_or_default().to_ascii_lowercase();
+    let is_json_start = start
+        .strip_prefix(b"{")
+        .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"\""));
+    if is_json_start || content_type.contains("json") {
+        BodyKind::Json
+    } else if content_type.trim_start().starts_with("text/")
+        || content_type.contains("html")
+        || start.starts_with(b"<!doctype")
+        || start.starts_with(b"<html")
+    {
+        BodyKind::Text
+    } else {
+        BodyKind::File
+    }
+}
+
+/// True when an answer carries the file itself. `start` is its first
+/// `SNIFF_LEN` bytes, or all of a shorter one.
+pub(crate) fn is_binary(content_type: Option<&str>, start: &[u8]) -> bool {
+    body_kind(content_type, start) == BodyKind::File
 }
 
 fn map_binary_or_error_with(
@@ -209,26 +238,18 @@ fn map_binary_or_error_with(
     bytes: &[u8],
     map_code: fn(i64) -> CoreError,
 ) -> Result<Vec<u8>, CoreError> {
-    // An HTML body from a binary endpoint is always an error page, never
-    // image/file bytes. Synology serves one (e.g. a 404 page) when a thumbnail
-    // is still being generated (`converting`) or the item is missing; returning
-    // those bytes as-is is exactly what produced blank cells and a
-    // `CGImageSourceCreateThumbnailAtIndex failed` in the UI. Fail closed here
-    // so the caller shows a placeholder and can retry once the NAS finishes,
-    // instead of caching an HTML page as if it were an image.
-    let is_html = content_type
-        .map(|ct| ct.contains("text/html"))
-        .unwrap_or(false);
-    if is_html {
-        return Err(CoreError::UnexpectedResponse {
-            message: "binary endpoint returned an HTML error page instead of image/file bytes (item missing, or its thumbnail is still being generated)".to_string(),
-        });
-    }
-    let is_json = content_type
-        .map(|ct| ct.contains("application/json"))
-        .unwrap_or(false);
-    if !is_json {
-        return Ok(bytes.to_vec());
+    match body_kind(content_type, bytes) {
+        BodyKind::File => return Ok(bytes.to_vec()),
+        // Synology serves an HTML page (e.g. a 404) when a thumbnail is still
+        // being generated (`converting`) or the item is missing. Returned as an
+        // image it gave blank cells and would stay in the cache. As an error the
+        // caller shows a placeholder and can retry once the NAS is done.
+        BodyKind::Text => {
+            return Err(CoreError::UnexpectedResponse {
+                message: "binary endpoint returned an HTML error page or text instead of image/file bytes (item missing, or its thumbnail is still being generated)".to_string(),
+            })
+        }
+        BodyKind::Json => {}
     }
     let parsed: SynoResponse<serde_json::Value> =
         serde_json::from_slice(bytes).map_err(|e| CoreError::Decode {
@@ -321,6 +342,32 @@ mod tests {
         let got = map_binary_or_error(Some("image/jpeg"), &jpeg_magic)
             .expect("binary body must pass through");
         assert_eq!(got, jpeg_magic);
+    }
+
+    #[test]
+    fn an_error_answer_is_recognised_whatever_its_content_type() {
+        let json = br#"{"success":false,"error":{"code":119}}"#;
+        for content_type in [None, Some("text/plain"), Some("application/octet-stream")] {
+            let err = map_binary_or_error(content_type, json).unwrap_err();
+            assert!(
+                matches!(err, CoreError::Auth { .. }),
+                "{content_type:?}: {err:?}"
+            );
+        }
+        for (content_type, body) in [
+            (Some("Text/HTML"), "error"),
+            (Some("text/plain"), "Service Unavailable"),
+            (None, "<!DOCTYPE html><p>error"),
+            (Some("image/jpeg"), "\u{feff}\r\n <HTML><p>error"),
+        ] {
+            let err = map_binary_or_error(content_type, body.as_bytes()).unwrap_err();
+            assert!(
+                matches!(err, CoreError::UnexpectedResponse { .. }),
+                "{content_type:?}: {err:?}"
+            );
+        }
+        // An opening brace alone is no JSON.
+        assert!(map_binary_or_error(None, b"{\x00\x01").is_ok());
     }
 
     #[test]

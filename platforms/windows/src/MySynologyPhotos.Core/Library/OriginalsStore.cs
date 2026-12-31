@@ -178,7 +178,8 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
     {
         try
         {
-            var files = new DirectoryInfo(_folder).GetFiles().OrderByDescending(f => f.LastWriteTimeUtc).ToArray();
+            // The core writes a running download under this name.
+            var files = new DirectoryInfo(_folder).GetFiles().Where(f => !f.Name.StartsWith(".tmp-", StringComparison.Ordinal)).OrderByDescending(f => f.LastWriteTimeUtc).ToArray();
             long total = 0;
             foreach (var file in files)
             {
