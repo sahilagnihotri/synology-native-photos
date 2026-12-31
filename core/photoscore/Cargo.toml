@@ -24,6 +24,7 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dev-dependencies]
 mockito = "1"
+rusqlite.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 rcgen = "0.14"
 rustls.workspace = true

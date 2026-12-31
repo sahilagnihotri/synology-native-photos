@@ -1379,11 +1379,21 @@ fn write_cache_file_atomically(
         });
     }
     drop(file);
-    std::fs::rename(&tmp_path, final_path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        CoreError::Storage {
-            message: e.to_string(),
-        }
+    let Err(e) = std::fs::rename(&tmp_path, final_path) else {
+        return Ok(());
+    };
+    let _ = std::fs::remove_file(&tmp_path);
+    // Windows refuses to replace a file another reader holds open (a video
+    // that is playing, an image being decoded). The name is a hash of the
+    // server's cache key, so a file already there with the same size is the
+    // same content: use it instead of failing the read.
+    let already_there =
+        std::fs::metadata(final_path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
+    if already_there {
+        return Ok(());
+    }
+    Err(CoreError::Storage {
+        message: e.to_string(),
     })
 }
 
@@ -1827,6 +1837,34 @@ mod tests {
 #[cfg(test)]
 mod core_tests {
     use super::*;
+
+    /// R2-11: on Windows a file held open without delete sharing cannot be
+    /// replaced. The same content is a hit; different content is an error.
+    #[cfg(windows)]
+    #[test]
+    fn a_cache_write_over_a_file_in_use_is_a_hit_only_for_the_same_size() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("photoscore-in-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("video");
+        write_cache_file_atomically(&dir, &target, b"frames").unwrap();
+        const FILE_SHARE_READ: u32 = 1;
+        let player = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&target)
+            .unwrap();
+
+        write_cache_file_atomically(&dir, &target, b"frames").expect("the open file is reused");
+        assert!(matches!(
+            write_cache_file_atomically(&dir, &target, b"other content"),
+            Err(CoreError::Storage { .. })
+        ));
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(left.len(), 1, "no temp file is left behind");
+        drop(player);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Concurrent atomic writes (the grid fetches many thumbnails at once)
     /// must never pick the same temp name: a collision makes `create_new`
@@ -4085,17 +4123,11 @@ mod core_tests {
             .join("photos.sqlite");
         let reopen_with = |sql: &str| {
             drop(core.store.lock().unwrap().take());
-            let cli = if std::path::Path::new("/usr/bin/sqlite3").exists() {
-                "/usr/bin/sqlite3"
-            } else {
-                "sqlite3"
-            };
-            let out = std::process::Command::new(cli)
-                .arg(&db)
-                .arg(sql)
-                .output()
-                .expect("the sqlite3 command line tool runs");
-            assert!(out.status.success(), "{out:?}");
+            // A second connection from rusqlite, not the `sqlite3` program,
+            // which Windows does not have.
+            rusqlite::Connection::open(&db)
+                .and_then(|c| c.execute_batch(sql))
+                .expect("the test SQL runs");
             Store::open_at(&db).expect("reopens")
         };
         let failing = reopen_with(
@@ -4379,17 +4411,11 @@ mod core_tests {
         // Only this test's own database file under the temp dir is touched.
         let reopen_with = |sql: &str| {
             drop(core.store.lock().unwrap().take());
-            let cli = if std::path::Path::new("/usr/bin/sqlite3").exists() {
-                "/usr/bin/sqlite3"
-            } else {
-                "sqlite3"
-            };
-            let out = std::process::Command::new(cli)
-                .arg(&db)
-                .arg(sql)
-                .output()
-                .expect("the sqlite3 command line tool runs");
-            assert!(out.status.success(), "{out:?}");
+            // A second connection from rusqlite, not the `sqlite3` program,
+            // which Windows does not have.
+            rusqlite::Connection::open(&db)
+                .and_then(|c| c.execute_batch(sql))
+                .expect("the test SQL runs");
             Store::open_at(&db).expect("reopens")
         };
         let failing = reopen_with(

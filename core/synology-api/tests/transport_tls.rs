@@ -30,6 +30,26 @@ struct TestTlsServer {
     cert_der: Vec<u8>,
 }
 
+/// Reads one request up to the end of its headers, then answers with an empty
+/// 200. The read matters: closing a socket that still holds unread data makes
+/// Windows abort the connection (os error 10053), and the client then reports
+/// a failed request even though the handshake under test succeeded.
+async fn answer_one_request(mut tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        match tls.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => request.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let _ = tls
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        .await;
+    let _ = tls.shutdown().await;
+}
+
 async fn start_server(subject_alt_names: Vec<String>) -> TestTlsServer {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(subject_alt_names).expect("self-signed cert generates");
@@ -66,14 +86,8 @@ async fn start_server(subject_alt_names: Vec<String>) -> TestTlsServer {
             };
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                if let Ok(mut tls) = acceptor.accept(stream).await {
-                    use tokio::io::AsyncWriteExt;
-                    let _ = tls
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                        )
-                        .await;
-                    let _ = tls.shutdown().await;
+                if let Ok(tls) = acceptor.accept(stream).await {
+                    answer_one_request(tls).await;
                 }
             });
         }
@@ -275,18 +289,10 @@ async fn dev_toggle_connects_despite_self_signed_cert_with_no_pin() {
     };
     let client = build_client(&connection).expect("client builds");
     let result = client.get(format!("https://{host}/")).send().await;
-    match result {
-        Ok(_) => {}
-        Err(e) => {
-            let msg = e.to_string().to_lowercase();
-            assert!(
-                !msg.contains("certificate")
-                    && !msg.contains("unknownissuer")
-                    && !msg.contains("invalid"),
-                "dev toggle must accept the self-signed cert; got: {msg}"
-            );
-        }
-    }
+    assert!(
+        result.is_ok(),
+        "dev toggle must accept the self-signed cert, got: {result:?}"
+    );
 }
 
 /// Starts a TLS listener like `start_server`, except the leaf certificate it
@@ -340,14 +346,8 @@ async fn start_server_with_ca_signed_leaf(
             };
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                if let Ok(mut tls) = acceptor.accept(stream).await {
-                    use tokio::io::AsyncWriteExt;
-                    let _ = tls
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                        )
-                        .await;
-                    let _ = tls.shutdown().await;
+                if let Ok(tls) = acceptor.accept(stream).await {
+                    answer_one_request(tls).await;
                 }
             });
         }
