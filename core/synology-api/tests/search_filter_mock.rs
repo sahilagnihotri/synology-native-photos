@@ -1,7 +1,29 @@
+mod common;
+
+use common::{exactly, page};
 use mockito::Matcher;
 use models::{Connection, SearchFilters};
 use synology_api::search_filter::search_facets;
 use synology_api::transport::Transport;
+
+fn facets_query() -> Matcher {
+    exactly(&[
+        ("api", "SYNO.Foto.Search.Filter"),
+        ("version", "1"),
+        ("method", "list"),
+        ("_sid", "SID"),
+    ])
+}
+
+fn search_for(keyword: &str, filters: &[(&str, &str)]) -> Matcher {
+    let params = [&[("keyword", keyword)], filters].concat();
+    page(
+        ("SYNO.Foto.Search.Search", "1", "list_item"),
+        ("0", "10"),
+        r#"["thumbnail","resolution"]"#,
+        &params,
+    )
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -21,10 +43,7 @@ async fn search_facets_decodes_full_real_response_shape() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Search.Filter".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-        ]))
+        .match_query(facets_query())
         .match_header("X-SYNO-TOKEN", "TOK")
         .with_status(200)
         .with_body(
@@ -81,7 +100,8 @@ async fn search_facets_omits_token_header_when_none() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(facets_query())
+        .match_header("X-SYNO-TOKEN", Matcher::Missing)
         .with_status(200)
         .with_body(r#"{"success":true,"data":{}}"#)
         .create_async()
@@ -105,7 +125,7 @@ async fn search_facets_decodes_empty_catalog_cleanly() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(facets_query())
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"camera":[],"aperture":[],"geocoding":[],"item_type":[]}}"#,
@@ -123,15 +143,16 @@ async fn search_facets_decodes_empty_catalog_cleanly() {
 #[tokio::test]
 async fn search_facets_maps_envelope_error() {
     let mut server = mockito::Server::new_async().await;
-    server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(facets_query())
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":100}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
     let err = search_facets(&t, "SID", None).await.unwrap_err();
+    m.assert_async().await;
     assert!(
         matches!(err, models::CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
@@ -144,10 +165,7 @@ async fn search_facets_reachable_through_facade() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.Foto.Search.Filter".into(),
-        ))
+        .match_query(facets_query())
         .with_status(200)
         .with_body(r#"{"success":true,"data":{}}"#)
         .create_async()
@@ -168,13 +186,10 @@ async fn search_filtered_sends_start_and_end_time_params() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Search.Search".into()),
-            Matcher::UrlEncoded("method".into(), "list_item".into()),
-            Matcher::UrlEncoded("keyword".into(), "IMG".into()),
-            Matcher::UrlEncoded("start_time".into(), "1400000000".into()),
-            Matcher::UrlEncoded("end_time".into(), "1500000000".into()),
-        ]))
+        .match_query(search_for(
+            "IMG",
+            &[("start_time", "1400000000"), ("end_time", "1500000000")],
+        ))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -192,19 +207,13 @@ async fn search_filtered_sends_start_and_end_time_params() {
 }
 
 /// A one-sided range (start_time only) must omit end_time entirely, not
-/// send it empty. mockito's query matcher has no direct "param absent"
-/// assertion, so this uses `match_request` to inspect the raw path/query
-/// mockito received and confirm "end_time" never appears in it.
+/// send it empty.
 #[tokio::test]
 async fn search_filtered_omits_end_time_when_only_start_given() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_request(|req| {
-            let pq = req.path_and_query();
-            pq.contains("start_time=1400000000") && !pq.contains("end_time")
-        })
+        .match_query(search_for("IMG", &[("start_time", "1400000000")]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -228,15 +237,7 @@ async fn search_filtered_with_default_filters_matches_plain_search() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_request(|req| {
-            let pq = req.path_and_query();
-            pq.contains("api=SYNO.Foto.Search.Search")
-                && pq.contains("method=list_item")
-                && pq.contains("keyword=IMG")
-                && !pq.contains("start_time")
-                && !pq.contains("end_time")
-        })
+        .match_query(search_for("IMG", &[]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -257,7 +258,7 @@ async fn search_filtered_decodes_real_row_shape() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(search_for("IMG", &[("start_time", "1480000000")]))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[

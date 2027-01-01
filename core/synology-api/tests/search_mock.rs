@@ -1,7 +1,19 @@
+mod common;
+
+use common::page;
 use mockito::Matcher;
 use models::{Connection, MediaKind, Space};
 use synology_api::browse::search;
 use synology_api::transport::Transport;
+
+fn search_for(keyword: &str) -> Matcher {
+    page(
+        ("SYNO.Foto.Search.Search", "1", "list_item"),
+        ("0", "10"),
+        r#"["thumbnail","resolution"]"#,
+        &[("keyword", keyword)],
+    )
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -21,11 +33,7 @@ async fn search_sends_list_item_method_and_keyword_param_with_token_header() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Search.Search".into()),
-            Matcher::UrlEncoded("method".into(), "list_item".into()),
-            Matcher::UrlEncoded("keyword".into(), "food".into()),
-        ]))
+        .match_query(search_for("food"))
         .match_header("X-SYNO-TOKEN", "TOK")
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[
@@ -60,7 +68,8 @@ async fn search_omits_token_header_when_none() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(search_for("food"))
+        .match_header("X-SYNO-TOKEN", Matcher::Missing)
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -81,10 +90,7 @@ async fn search_decodes_empty_result_cleanly() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "keyword".into(),
-            "zzzznosuchthing123".into(),
-        ))
+        .match_query(search_for("zzzznosuchthing123"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -106,7 +112,7 @@ async fn search_skips_malformed_rows_without_failing_the_page() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(search_for("food"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[
             {"id":1,"filename":"a.jpg","type":"photo","additional":{"thumbnail":{"cache_key":"CK1","unit_id":11}}},
@@ -132,7 +138,7 @@ async fn search_skips_rows_missing_cache_key() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(search_for("food"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -154,15 +160,16 @@ async fn search_skips_rows_missing_cache_key() {
 #[tokio::test]
 async fn search_maps_envelope_error() {
     let mut server = mockito::Server::new_async().await;
-    server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(search_for("food"))
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":100}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
     let err = search(&t, "SID", "food", 0, 10, 1, None).await.unwrap_err();
+    m.assert_async().await;
     assert!(
         matches!(err, models::CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
@@ -176,10 +183,7 @@ async fn search_reachable_through_facade() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.Foto.Search.Search".into(),
-        ))
+        .match_query(search_for("food"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()

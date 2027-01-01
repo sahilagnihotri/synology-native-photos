@@ -1,7 +1,21 @@
+mod common;
+
+use common::exactly;
 use mockito::Matcher;
 use models::{Connection, CoreError, Space};
 use synology_api::download::download_original;
 use synology_api::transport::Transport;
+
+fn original(api: &str, unit_id: &str, cache_key: &str) -> Matcher {
+    exactly(&[
+        ("api", api),
+        ("version", "2"),
+        ("method", "download"),
+        ("unit_id", unit_id),
+        ("cache_key", cache_key),
+        ("_sid", "SID"),
+    ])
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -42,10 +56,7 @@ async fn download_returns_original_bytes() {
     let payload = b"ORIGINAL-FILE-BYTES".to_vec();
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Download".into()),
-            Matcher::UrlEncoded("method".into(), "download".into()),
-        ]))
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(200)
         .with_header("content-type", "application/octet-stream")
         .with_body(payload.clone())
@@ -63,10 +74,7 @@ async fn download_shared_uses_fototeam_namespace() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.FotoTeam.Download".into(),
-        ))
+        .match_query(original("SYNO.FotoTeam.Download", "[7]", "CK7"))
         .with_status(200)
         .with_header("content-type", "application/octet-stream")
         .with_body(b"X")
@@ -82,9 +90,9 @@ async fn download_shared_uses_fototeam_namespace() {
 #[tokio::test]
 async fn download_json_error_maps_to_core_error() {
     let mut server = mockito::Server::new_async().await;
-    let _m = server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":401}}"#)
@@ -94,6 +102,7 @@ async fn download_json_error_maps_to_core_error() {
     let err = download(&t, "SID", Space::Personal, 101, "CK101", 2, None)
         .await
         .unwrap_err();
+    m.assert_async().await;
     assert!(matches!(err, models::CoreError::Auth { .. }), "got {err:?}");
 }
 
@@ -102,12 +111,7 @@ async fn download_sends_unit_id_and_cache_key_params() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("unit_id".into(), "[101]".into()),
-            Matcher::UrlEncoded("cache_key".into(), "CK101".into()),
-            Matcher::UrlEncoded("_sid".into(), "SID".into()),
-            Matcher::UrlEncoded("version".into(), "2".into()),
-        ]))
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(200)
         .with_header("content-type", "application/octet-stream")
         .with_body(b"BYTES")
@@ -126,7 +130,7 @@ async fn download_sends_syno_token_header_when_present() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", "TOK123")
-        .match_query(Matcher::Any)
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(200)
         .with_header("content-type", "application/octet-stream")
         .with_body(b"BYTES")
@@ -146,7 +150,7 @@ async fn download_omits_syno_token_header_when_absent() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", Matcher::Missing)
-        .match_query(Matcher::Any)
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(200)
         .with_header("content-type", "application/octet-stream")
         .with_body(b"BYTES")
@@ -171,9 +175,9 @@ async fn download_non_2xx_text_body_is_an_error_not_file_bytes() {
         (404, "nope"),
     ] {
         let mut server = mockito::Server::new_async().await;
-        let _m = server
+        let m = server
             .mock("GET", "/webapi/entry.cgi")
-            .match_query(Matcher::Any)
+            .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
             .with_status(status)
             .with_header("content-type", "text/plain")
             .with_body(body)
@@ -181,6 +185,7 @@ async fn download_non_2xx_text_body_is_an_error_not_file_bytes() {
             .await;
         let t = transport_for(&server);
         let result = download(&t, "SID", Space::Personal, 101, "CK101", 2, None).await;
+        m.assert_async().await;
         assert!(
             result.is_err(),
             "HTTP {status} must be an error, got Ok({:?})",
@@ -194,9 +199,9 @@ async fn download_non_2xx_text_body_is_an_error_not_file_bytes() {
 #[tokio::test]
 async fn download_non_2xx_json_envelope_keeps_its_error_mapping() {
     let mut server = mockito::Server::new_async().await;
-    let _m = server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
         .with_status(500)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":400}}"#)
@@ -206,6 +211,7 @@ async fn download_non_2xx_json_envelope_keeps_its_error_mapping() {
     let err = download(&t, "SID", Space::Personal, 101, "CK101", 2, None)
         .await
         .unwrap_err();
+    m.assert_async().await;
     assert!(matches!(err, models::CoreError::Auth { .. }), "got {err:?}");
 }
 
@@ -288,18 +294,28 @@ async fn an_error_answer_is_never_written_as_the_file() {
         ("application/octet-stream", ""),
     ] {
         let mut server = mockito::Server::new_async().await;
-        let _m = server
+        let m = server
             .mock("GET", "/webapi/entry.cgi")
-            .match_query(Matcher::Any)
+            .match_query(original("SYNO.Foto.Download", "[101]", "CK101"))
             .with_header("content-type", content_type)
             .with_body(body)
             .create_async()
             .await;
         let mut written = Vec::new();
         let t = transport_for(&server);
-        let err = download_original(&t, "S", Space::Personal, 1, "CK", 2, None, &mut written)
-            .await
-            .expect_err(content_type);
+        let err = download_original(
+            &t,
+            "SID",
+            Space::Personal,
+            101,
+            "CK101",
+            2,
+            None,
+            &mut written,
+        )
+        .await
+        .expect_err(content_type);
+        m.assert_async().await;
         assert!(written.is_empty(), "{content_type}: wrote {written:?}");
         assert_eq!(
             matches!(err, CoreError::Auth { .. }),

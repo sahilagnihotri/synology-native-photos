@@ -7,9 +7,21 @@
 //! `SYNO.API.Info` itself reports `path: "entry.cgi"` for every API it
 //! describes, but the Info query itself is issued at `/webapi/query.cgi`.
 
+mod common;
+
+use common::exactly;
 use models::{ApiCapability, Connection, CoreError};
 use synology_api::info::{pin_version, probe_capabilities};
 use synology_api::transport::Transport;
+
+fn every_api() -> mockito::Matcher {
+    exactly(&[
+        ("api", "SYNO.API.Info"),
+        ("version", "1"),
+        ("method", "query"),
+        ("query", "all"),
+    ])
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -36,7 +48,7 @@ async fn probe_parses_real_shape_fixture_into_capabilities() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/query.cgi")
-        .match_query(mockito::Matcher::Any)
+        .match_query(every_api())
         .with_status(200)
         .with_body(REAL_SHAPE_FIXTURE)
         .create_async()
@@ -83,7 +95,7 @@ async fn probe_ignores_unknown_extra_fields_per_api() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/query.cgi")
-        .match_query(mockito::Matcher::Any)
+        .match_query(every_api())
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{

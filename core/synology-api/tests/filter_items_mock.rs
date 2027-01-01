@@ -1,7 +1,19 @@
+mod common;
+
+use common::{page, ITEM_ADDITIONAL};
 use mockito::Matcher;
 use models::{Connection, MediaKind, Space};
 use synology_api::browse::filter_items;
 use synology_api::transport::Transport;
+
+fn items(limit: &str, filters: &[(&str, &str)]) -> Matcher {
+    page(
+        ("SYNO.Foto.Browse.Item", "2", "list"),
+        ("0", limit),
+        ITEM_ADDITIONAL,
+        filters,
+    )
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -24,22 +36,16 @@ async fn filter_items_sends_all_set_params_and_omits_type() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Browse.Item".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-            Matcher::UrlEncoded("person_id".into(), "42".into()),
-            Matcher::UrlEncoded("geocoding_id".into(), "768".into()),
-            Matcher::UrlEncoded("start_time".into(), "1400000000".into()),
-            Matcher::UrlEncoded("end_time".into(), "1500000000".into()),
-        ]))
+        .match_query(items(
+            "100",
+            &[
+                ("start_time", "1400000000"),
+                ("end_time", "1500000000"),
+                ("person_id", "42"),
+                ("geocoding_id", "768"),
+            ],
+        ))
         .match_header("X-SYNO-TOKEN", "TOK")
-        .match_request(|req| {
-            // The quirky `type` param is never sent (verified: type=photo
-            // returns everything on this NAS), and additional carries the
-            // enriched key set.
-            let pq = req.path_and_query();
-            !pq.contains("type=") && pq.contains("additional=")
-        })
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -82,15 +88,7 @@ async fn filter_items_geocoding_only_omits_the_unset_params() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_request(|req| {
-            let pq = req.path_and_query();
-            pq.contains("geocoding_id=768")
-                && !pq.contains("person_id")
-                && !pq.contains("start_time")
-                && !pq.contains("end_time")
-                && !pq.contains("type=")
-        })
+        .match_query(items("100", &[("geocoding_id", "768")]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -122,14 +120,7 @@ async fn filter_items_person_only_omits_the_unset_params() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_request(|req| {
-            let pq = req.path_and_query();
-            pq.contains("person_id=42")
-                && !pq.contains("geocoding_id")
-                && !pq.contains("start_time")
-                && !pq.contains("end_time")
-        })
+        .match_query(items("100", &[("person_id", "42")]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -162,17 +153,7 @@ async fn filter_items_with_no_params_is_a_plain_list() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_request(|req| {
-            let pq = req.path_and_query();
-            pq.contains("api=SYNO.Foto.Browse.Item")
-                && pq.contains("method=list")
-                && !pq.contains("person_id")
-                && !pq.contains("geocoding_id")
-                && !pq.contains("start_time")
-                && !pq.contains("end_time")
-                && !pq.contains("type=")
-        })
+        .match_query(items("100", &[]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -200,9 +181,9 @@ async fn filter_items_with_no_params_is_a_plain_list() {
 #[tokio::test]
 async fn filter_items_maps_envelope_error() {
     let mut server = mockito::Server::new_async().await;
-    server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("100", &[("person_id", "42")]))
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":100}}"#)
         .create_async()
@@ -223,6 +204,7 @@ async fn filter_items_maps_envelope_error() {
     )
     .await
     .unwrap_err();
+    m.assert_async().await;
     assert!(
         matches!(err, models::CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
@@ -236,10 +218,7 @@ async fn filter_items_reachable_through_facade() {
     let mut server = mockito::Server::new_async().await;
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.Foto.Browse.Item".into(),
-        ))
+        .match_query(items("10", &[("geocoding_id", "1")]))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()

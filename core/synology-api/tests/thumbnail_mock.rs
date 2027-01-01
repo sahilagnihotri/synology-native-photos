@@ -1,7 +1,23 @@
+mod common;
+
+use common::exactly;
 use mockito::Matcher;
 use models::{Connection, Space, ThumbnailSize};
 use synology_api::thumbnail::{fetch_thumbnail, size_param};
 use synology_api::transport::Transport;
+
+fn thumbnail(api: &str, unit_id: &str, cache_key: &str, size: &str) -> Matcher {
+    exactly(&[
+        ("api", api),
+        ("version", "2"),
+        ("method", "get"),
+        ("id", unit_id),
+        ("cache_key", cache_key),
+        ("type", "unit"),
+        ("size", size),
+        ("_sid", "SID"),
+    ])
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -27,13 +43,7 @@ async fn fetch_thumbnail_returns_binary_bytes() {
     let jpeg_magic = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Thumbnail".into()),
-            Matcher::UrlEncoded("method".into(), "get".into()),
-            Matcher::UrlEncoded("size".into(), "sm".into()),
-            Matcher::UrlEncoded("id".into(), "101".into()),
-            Matcher::UrlEncoded("cache_key".into(), "CK101".into()),
-        ]))
+        .match_query(thumbnail("SYNO.Foto.Thumbnail", "101", "CK101", "sm"))
         .with_status(200)
         .with_header("content-type", "image/jpeg")
         .with_body(jpeg_magic.clone())
@@ -67,11 +77,12 @@ async fn fetch_thumbnail_sends_unit_id_as_id_param_not_item_id() {
     let unit_id: i64 = 55805;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("id".into(), unit_id.to_string()),
-            Matcher::UrlEncoded("type".into(), "unit".into()),
-            Matcher::UrlEncoded("cache_key".into(), "55805_1483199977".into()),
-        ]))
+        .match_query(thumbnail(
+            "SYNO.Foto.Thumbnail",
+            "55805",
+            "55805_1483199977",
+            "sm",
+        ))
         .match_header("X-SYNO-TOKEN", "TOK123")
         .with_status(200)
         .with_header("content-type", "image/jpeg")
@@ -102,9 +113,9 @@ async fn fetch_thumbnail_sends_unit_id_as_id_param_not_item_id() {
 #[tokio::test]
 async fn fetch_thumbnail_json_error_maps_to_core_error() {
     let mut server = mockito::Server::new_async().await;
-    let _m = server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(thumbnail("SYNO.Foto.Thumbnail", "101", "CK101", "sm"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":400}}"#)
@@ -123,6 +134,7 @@ async fn fetch_thumbnail_json_error_maps_to_core_error() {
     )
     .await
     .unwrap_err();
+    m.assert_async().await;
     assert!(matches!(err, models::CoreError::Auth { .. }), "got {err:?}");
 }
 
@@ -132,10 +144,7 @@ async fn fetch_thumbnail_shared_uses_fototeam_namespace() {
     let jpeg_magic = vec![0xFF, 0xD8, 0xFF, 0xE0];
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.FotoTeam.Thumbnail".into(),
-        ))
+        .match_query(thumbnail("SYNO.FotoTeam.Thumbnail", "202", "CK202", "m"))
         .with_status(200)
         .with_header("content-type", "image/jpeg")
         .with_body(jpeg_magic.clone())
@@ -164,7 +173,7 @@ async fn fetch_thumbnail_sends_syno_token_header_when_present() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", "TOK123")
-        .match_query(Matcher::Any)
+        .match_query(thumbnail("SYNO.Foto.Thumbnail", "101", "CK101", "sm"))
         .with_status(200)
         .with_header("content-type", "image/jpeg")
         .with_body(jpeg_magic.clone())
@@ -194,7 +203,7 @@ async fn fetch_thumbnail_omits_syno_token_header_when_absent() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", Matcher::Missing)
-        .match_query(Matcher::Any)
+        .match_query(thumbnail("SYNO.Foto.Thumbnail", "101", "CK101", "sm"))
         .with_status(200)
         .with_header("content-type", "image/jpeg")
         .with_body(jpeg_magic.clone())

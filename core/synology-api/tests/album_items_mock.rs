@@ -1,7 +1,19 @@
+mod common;
+
+use common::{page, ITEM_ADDITIONAL};
 use mockito::Matcher;
 use models::{Connection, MediaKind, Space};
 use synology_api::browse::list_album_items;
 use synology_api::transport::Transport;
+
+fn album_page(api: &str, album_id: &str, page_of: (&str, &str)) -> Matcher {
+    page(
+        (api, "4", "list"),
+        page_of,
+        ITEM_ADDITIONAL,
+        &[("album_id", album_id)],
+    )
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -30,14 +42,7 @@ async fn list_album_items_sends_album_id_paging_and_token() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Browse.Item".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-            Matcher::UrlEncoded("album_id".into(), "4242".into()),
-            Matcher::UrlEncoded("offset".into(), "50".into()),
-            Matcher::UrlEncoded("limit".into(), "25".into()),
-            Matcher::Regex("additional=.*thumbnail.*resolution".into()),
-        ]))
+        .match_query(album_page("SYNO.Foto.Browse.Item", "4242", ("50", "25")))
         .match_header("X-SYNO-TOKEN", "TOK")
         .with_status(200)
         .with_body(REAL_SHAPE_PAGE)
@@ -64,7 +69,7 @@ async fn list_album_items_empty_album_is_empty_vec() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded("album_id".into(), "7".into()))
+        .match_query(album_page("SYNO.Foto.Browse.Item", "7", ("0", "100")))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -81,10 +86,7 @@ async fn list_album_items_uses_team_api_for_shared_space() {
     let mut server = mockito::Server::new_async().await;
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.FotoTeam.Browse.Item".into(),
-        ))
+        .match_query(album_page("SYNO.FotoTeam.Browse.Item", "1", ("0", "10")))
         .with_status(200)
         .with_body(REAL_SHAPE_PAGE)
         .create_async()
@@ -101,13 +103,15 @@ async fn list_album_items_uses_team_api_for_shared_space() {
 #[tokio::test]
 async fn list_album_items_missing_album_fails_closed() {
     let mut server = mockito::Server::new_async().await;
-    let _m = server
+    let m = server
         .mock("GET", "/webapi/entry.cgi")
+        .match_query(album_page("SYNO.Foto.Browse.Item", "999999", ("0", "10")))
         .with_status(200)
         .with_body(r#"{"error":{"code":609},"success":false}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
     let res = list_album_items(&t, "SID", Space::Personal, 999999, 0, 10, 4, None).await;
+    m.assert_async().await;
     assert!(res.is_err(), "success:false must be an error, got {res:?}");
 }

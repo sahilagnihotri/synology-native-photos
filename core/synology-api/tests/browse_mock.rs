@@ -1,9 +1,30 @@
+mod common;
+
+use common::{page, ITEM_ADDITIONAL};
 use mockito::Matcher;
 use models::{Connection, MediaKind, Space};
 use synology_api::browse::{
     list_albums, list_items, list_items_filtered, list_items_page, CollectionFilter,
 };
 use synology_api::transport::Transport;
+
+fn items(offset: &str, limit: &str) -> Matcher {
+    page(
+        ("SYNO.Foto.Browse.Item", "1", "list"),
+        (offset, limit),
+        ITEM_ADDITIONAL,
+        &[],
+    )
+}
+
+fn albums(offset: &str, limit: &str) -> Matcher {
+    page(
+        ("SYNO.Foto.Browse.Album", "1", "list"),
+        (offset, limit),
+        r#"["thumbnail"]"#,
+        &[],
+    )
+}
 
 fn transport_for(server: &mockito::ServerGuard) -> Transport {
     Transport::new(&Connection {
@@ -20,7 +41,7 @@ async fn list_items_personal_parses_assets_and_ignores_unknown_fields() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded("api".into(), "SYNO.Foto.Browse.Item".into()))
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -66,7 +87,7 @@ async fn list_items_decodes_unit_id_distinct_from_item_id() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -98,7 +119,7 @@ async fn list_items_missing_unit_id_defaults_to_zero_without_dropping_item() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -126,9 +147,11 @@ async fn list_items_shared_uses_fototeam_namespace() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.FotoTeam.Browse.Item".into(),
+        .match_query(page(
+            ("SYNO.FotoTeam.Browse.Item", "1", "list"),
+            ("0", "100"),
+            ITEM_ADDITIONAL,
+            &[],
         ))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
@@ -153,7 +176,7 @@ async fn live_photo_components_classify_by_live_type() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -197,7 +220,7 @@ async fn item_decodes_exif_description_and_rating() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -243,7 +266,7 @@ async fn video_decodes_video_meta() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -280,7 +303,7 @@ async fn item_missing_enrichment_blocks_defaults_gracefully() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -314,7 +337,7 @@ async fn item_decodes_gps_and_defaults_none_when_absent() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -353,7 +376,7 @@ async fn unknown_media_type_decodes_as_unknown_not_error() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -374,7 +397,7 @@ async fn extra_unknown_top_level_item_fields_still_decode() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -399,11 +422,7 @@ async fn list_items_sends_offset_and_limit() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("offset".into(), "40".into()),
-            Matcher::UrlEncoded("limit".into(), "20".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-        ]))
+        .match_query(items("40", "20"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -420,7 +439,7 @@ async fn list_albums_parses_albums() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded("api".into(), "SYNO.Foto.Browse.Album".into()))
+        .match_query(albums("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -454,10 +473,7 @@ async fn list_albums_detects_smart_and_shared_markers() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.Foto.Browse.Album".into(),
-        ))
+        .match_query(albums("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -502,7 +518,12 @@ async fn filtered_list_skips_a_malformed_item_others_still_decode() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(page(
+            ("SYNO.Foto.Browse.Item", "1", "list_with_filter"),
+            ("0", "100"),
+            ITEM_ADDITIONAL,
+            &[("favorite", "[true]")],
+        ))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -536,7 +557,7 @@ async fn item_missing_optional_filename_still_produces_usable_asset() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -564,7 +585,7 @@ async fn one_malformed_album_is_skipped_others_still_decode() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_query(albums("0", "100"))
         .with_status(200)
         .with_body(
             r#"{"success":true,"data":{"list":[
@@ -593,10 +614,7 @@ async fn list_albums_sends_offset_and_limit() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("offset".into(), "10".into()),
-            Matcher::UrlEncoded("limit".into(), "5".into()),
-        ]))
+        .match_query(albums("10", "5"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -614,7 +632,7 @@ async fn list_items_sends_syno_token_header_when_present() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", "TOK123")
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -633,7 +651,7 @@ async fn list_items_omits_syno_token_header_when_absent() {
     let _m = server
         .mock("GET", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", Matcher::Missing)
-        .match_query(Matcher::Any)
+        .match_query(items("0", "100"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"list":[]}}"#)
         .create_async()
@@ -667,7 +685,7 @@ async fn strict_list_items_with_an_undecodable_element_fails_naming_it() {
         let mut server = mockito::Server::new_async().await;
         let _m = server
             .mock("GET", "/webapi/entry.cgi")
-            .match_query(Matcher::Any)
+            .match_query(items("0", "3"))
             .with_status(200)
             .with_body(body)
             .create_async()
@@ -699,12 +717,7 @@ fn three_item_page(middle: &str) -> String {
 async fn serve_page(server: &mut mockito::ServerGuard, body: String) -> mockito::Mock {
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Browse.Item".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-            Matcher::UrlEncoded("offset".into(), "0".into()),
-            Matcher::UrlEncoded("limit".into(), "3".into()),
-        ]))
+        .match_query(items("0", "3"))
         .with_status(200)
         .with_body(body)
         .create_async()
