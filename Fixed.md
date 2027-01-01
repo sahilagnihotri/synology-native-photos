@@ -873,10 +873,15 @@ Report: `.superpowers/sdd/feature-discovery-browse-report.md`.
 
 ## Session 2026-07-24/25: real-NAS bring-up, fixes, hardening
 
+Note: the history was rewritten after this session (author names), so 31 hashes from
+here to the end of the file no longer exist in the repository and cannot be looked up.
+They stay as a record of the order of the work. The list is in
+`documentation/reviews/2026-11-26-full-repo-review/fixes/fd-scripts-docs.md`.
+
 - Test pollution of real UserDefaults diagnosed: test suite wrote fixture host/username into `.standard` because `LoginPreferencesStore.save()` used `.standard`. Real prefs cleared; injection fix tracked in TODO. (in progress)
 - Crawl errors now surface in the UI with a Try Again button instead of an infinite "Importing..." spinner (`0a0b34c`). Closes the gap that hid the error-119 bug.
 - Signing team applied project-wide so the test bundle loads; whole suite runs again (`dea8221`). The "remember-me test failure" was this team mismatch, not a logic bug.
-- Sign with the Agnihotri AS Apple Developer team (`5W67TF3579`) + bundle identifiers moved to `se.agnihotri.synologyphotos.*` (`0137ded`). Stable signature ends the repeated keychain prompt.
+- Sign with the Agnihotri AS Apple Developer team (`5W67TF3579`) + bundle identifiers moved to `se.agnihotri.synologyphotos.*` (`0137ded`). They are `se.agnihotri.mysynologyphotos` today. Stable signature ends the repeated keychain prompt.
 - All commit authors rewritten to `Sahil Agnihotri <sahilagnihotri@ymail.com>` and force-pushed (verified zero content change).
 - Repeated keychain prompt fixed: public cert-pin moved out of Keychain to Application Support with one-time migration; stable dev signing (`eeabc83`).
 - Continuous idle grid thumbnail flicker fixed: guard duplicate `applySnapshot`, no-op re-configure of the same asset, nonisolated memory-cache peek (`9f0cd36`).
