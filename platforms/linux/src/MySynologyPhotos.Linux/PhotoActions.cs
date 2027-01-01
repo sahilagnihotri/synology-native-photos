@@ -86,23 +86,41 @@ public sealed class PhotoActions(MainWindow window, Services services)
         }
         finally { End(turn, account); }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
-        LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
+        LibraryChanged?.Invoke(space, Ids(assets));
         return true;
     }
 
     // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
 
-    public Task<bool> SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite) => ChangeAsync(async account =>
+    /// <returns>Whether something changed, or may have, and the photos that left Favorites: none, or null when some may have and it is not known which.</returns>
+    public async Task<(bool Changed, IReadOnlySet<long>? Left)> SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite)
     {
-        ShowRunning(account, favorite ? "Adding..." : "Removing...");
-        return await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
-    });
+        var left = favorite ? new HashSet<long>() : null;
+        return (await ChangeAsync(async account =>
+        {
+            ShowRunning(account, favorite ? "Adding..." : "Removing...");
+            if (await photos() is not { Count: > 0 } assets) return null;
+            var change = await services.Collections.SetFavoriteAsync(account, assets, favorite);
+            if (!favorite && change is { Done: true }) left = Ids(assets);
+            return change;
+        }), left);
+    }
 
-    public Task<bool> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album) => ChangeAlbumAsync(async account =>
+    /// <returns>Whether something changed, or may have, and the photos that left the album, or null when it is not known which.</returns>
+    public async Task<(bool Changed, IReadOnlySet<long>? Left)> RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album)
     {
-        ShowRunning(account, "Removing...");
-        return await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
-    });
+        HashSet<long>? left = null;
+        return (await ChangeAlbumAsync(async account =>
+        {
+            ShowRunning(account, "Removing...");
+            if (await photos() is not { Count: > 0 } assets) return null;
+            var change = await services.Collections.RemoveAsync(account, album, assets);
+            if (change is { Done: true }) left = Ids(assets);
+            return change;
+        }), left);
+    }
+
+    private static HashSet<long> Ids(IReadOnlyList<Asset> assets) => [.. assets.Select(a => a.id)];
 
     /// <summary>Asks for an album, or for the name of a new one.</summary>
     public Task<bool> AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos) => ChangeAlbumAsync(async account =>

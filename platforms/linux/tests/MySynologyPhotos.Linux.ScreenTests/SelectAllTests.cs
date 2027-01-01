@@ -74,7 +74,7 @@ public partial class AlbumScreens
     public Task Select_all_takes_the_whole_album_and_no_place_without_a_photo() => Screen.Run(async s =>
     {
         await OpenAlbumWithKeys(s);
-        await s.Text("201 items"); // so far
+        await s.Text("200+ items"); // so far
         s.Press(Key.A, RawInputModifiers.Control);
         await s.Text("500 of 500 items selected");
         s.Press(Key.Escape);
@@ -163,6 +163,56 @@ public partial class AlbumScreens
         });
     }
 
+    /// <summary>The NAS tells no total for an album or for Favorites, so the number claims no more than is known.</summary>
+    [Theory]
+    [InlineData("album", "1 item removed from the album, and still in your library")]
+    [InlineData("favorites", "1 item removed from Favorites")]
+    [InlineData("delete", "1 item deleted")]
+    public Task The_number_of_photos_says_what_is_known(string what, string done)
+    {
+        var broken = false;
+        return RunOn(call => broken && call is (nameof(IPhotosCore.SetFavorite) or nameof(IPhotosCore.RemoveFromAlbum))
+            ? Task.FromException(new CoreException.Network("The made up NAS is away.")) : Task.CompletedTask, async s =>
+        {
+            var favorites = what == "favorites";
+            async Task Open()
+            {
+                if (favorites) await s.Click("Nav.Favorites"); else await OpenAlbum(s, "Album 1");
+                await s.Until(() => (s.Now("Title") as TextBlock)?.Text == (favorites ? "Favorites" : "Album 1") && s.Photos.Length > 2, "the photos");
+                s.Every<PhotoGrid>().Single().Focus();
+            }
+            async Task Remove(int photo) // another one each time, or two clicks would open it
+            {
+                s.Frame();
+                s.Click(s.Photos[photo]);
+                if (what == "delete") { s.Press(Key.Delete); await s.Click("Dialog.Action"); return; }
+                await s.Click("More");
+                await s.Menu(favorites ? "Remove from Favorites" : "Remove from album");
+            }
+            await Open();
+            await s.Text("200+ items");
+            s.Click(s.Photos[0]);
+            await s.Text("1 of 200+ items selected");
+            s.Press(Key.A, RawInputModifiers.Control);
+            await s.Until(() => Selected(s).Count > 200, "all of them");
+            var total = Selected(s).Count;
+            s.Press(Key.Escape);
+            await s.Text($"{total:N0} items");
+            await Remove(1);
+            await s.Text(done);
+            await s.Text($"About {total - 1:N0} items");
+            s.Click(s.Photos[0]);
+            await s.Text($"1 of about {total - 1:N0} items selected");
+            if (what == "delete") return;
+
+            // A failure can come after a part was done, so nobody knows which photos left.
+            broken = true;
+            await Remove(1);
+            await s.Until(() => s.Every<NoticeBar>().Any(n => n.Severity == Severity.Error), "the error");
+            await s.Text($"About {total - 1:N0} items");
+        });
+    }
+
     [Fact]
     public Task When_the_end_cannot_be_found_nothing_is_selected_and_the_user_is_told()
     {
@@ -172,7 +222,7 @@ public partial class AlbumScreens
             await OpenAlbumWithKeys(s);
             s.Press(Key.A, RawInputModifiers.Control);
             await s.Text("The whole list could not be loaded, so nothing was selected. Try again.");
-            await s.Text("401 items"); // and no longer "Finding all items..."
+            await s.Text("400+ items"); // and no longer "Finding all items..."
             Assert.Equal(0, Selected(s).Count);
             broken = false;
             s.Press(Key.A, RawInputModifiers.Control);

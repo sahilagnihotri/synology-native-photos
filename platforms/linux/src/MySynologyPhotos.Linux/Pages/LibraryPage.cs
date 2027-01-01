@@ -236,11 +236,11 @@ public sealed class LibraryPage : UserControl
         _selectionTools.IsVisible = selected > 0;
         _moreButton.IsVisible = _query.Home == Space.Personal;
         _zoom.IsVisible = selected == 0 || Bounds.Width is 0 or > 720; // a narrow window has no room for both
-        var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
+        var count = _source.CountText;
         _status.Text = _photos.IsFindingEnd ? "Finding all items..."
             : selected > 0 ? $"{selected:N0} of {count} selected"
             : sync.IsRunning ? sync.Status
-            : _source.IsReady ? count : "Loading...";
+            : _source.IsReady ? char.ToUpper(count[0]) + count[1..] : "Loading...";
         _syncButton.IsEnabled = !sync.IsRunning;
         _import.IsVisible = sync.IsRunning && sync.Progress is not null;
         _import.Value = sync.Progress ?? 0;
@@ -291,7 +291,8 @@ public sealed class LibraryPage : UserControl
 
     private async void SetFavorite(bool favorite)
     {
-        if (await _actions.SetFavoriteAsync(SelectedAsync, favorite) && _source.Query.IsFavorites) Reload();
+        var (changed, left) = await _actions.SetFavoriteAsync(SelectedAsync, favorite);
+        if (changed && _source.Query.IsFavorites) Reload(left);
     }
 
     private async void AddToAlbum()
@@ -303,15 +304,15 @@ public sealed class LibraryPage : UserControl
 
     private async void RemoveFromAlbum(long album)
     {
-        // The user can be somewhere else by now.
-        if (await _actions.RemoveFromAlbumAsync(SelectedAsync, album) && _source.Query.Album == album) Reload();
+        var (changed, left) = await _actions.RemoveFromAlbumAsync(SelectedAsync, album);
+        if (changed && _source.Query.Album == album) Reload(left); // the user can be somewhere else by now
     }
 
     /// <summary>The photos on screen are other ones now, also after a failure, which can come after a part was done.</summary>
-    private void Reload()
+    private void Reload(IReadOnlySet<long>? left)
     {
         Selection.Clear();
-        _ = _source.ReloadAsync();
+        _ = _source.ReloadAsync(left);
     }
 
     // Filter

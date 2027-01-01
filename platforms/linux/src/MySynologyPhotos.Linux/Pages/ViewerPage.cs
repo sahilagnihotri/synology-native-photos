@@ -261,7 +261,7 @@ public sealed class ViewerPage : UserControl
         yield return ("Add to album...", () => { _player.Pause(); Change(_actions.AddToAlbumAsync); });
     }
 
-    private async void Change(Func<Func<Task<IReadOnlyList<Asset>?>>, Task<bool>> change)
+    private async void Change(Func<Func<Task<IReadOnlyList<Asset>?>>, Task> change)
     {
         if (!CanStart()) return;
         IReadOnlyList<Asset> photo = [_asset];
