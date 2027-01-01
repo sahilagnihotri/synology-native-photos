@@ -599,5 +599,4 @@ mod tests {
         assert_eq!(media_kind_from_filename("noextension"), MediaKind::Photo);
         assert_eq!(media_kind_from_filename(""), MediaKind::Photo);
     }
-
 }
