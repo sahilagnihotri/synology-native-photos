@@ -38,6 +38,13 @@ public sealed partial class PhotoGrid : UserControl
     private HashSet<int> _beforeMarquee = [];
     /// <summary>The last "select all" while it looks for the end of the list.</summary>
     private object? _selectingAll;
+    /// <summary>The scroll to the top that the scroll view has not carried out yet, or -1.</summary>
+    private int _toTop = -1;
+    /// <summary>
+    /// Where the view is, or is about to be after <see cref="ScrollToTop"/>. The scroll view tells its old place
+    /// for some frames more, and a new list that arrives meanwhile would load its photos there.
+    /// </summary>
+    private double Offset => _toTop >= 0 ? 0 : _scroll.VerticalOffset;
 
     public Selection Selection { get; }
     /// <summary>The list the selection was made on, see <see cref="PhotoSource.Generation"/>.</summary>
@@ -81,6 +88,7 @@ public sealed partial class PhotoGrid : UserControl
         AutomationProperties.SetAutomationId(this, "PhotoGrid");
 
         _scroll.ViewChanged += (_, _) => Realize();
+        _scroll.ScrollCompleted += (_, e) => { if (e.CorrelationId == _toTop) { _toTop = -1; Realize(); } }; // also when the user scrolled meanwhile
         _scroll.SizeChanged += (_, _) => Relayout(keepPlace: true);
         // The scroll view has a template that must exist before the bar can drive it.
         _scroll.Loaded += (_, _) => { if (_scroll.ScrollPresenter is { } p) p.VerticalScrollController = _years.ScrollController; };
@@ -129,25 +137,28 @@ public sealed partial class PhotoGrid : UserControl
     public event Action? CellSizeChanged;
     public const double SmallestCell = 60, LargestCell = 400, ZoomStep = 1.15;
 
-    public void ScrollToTop() => ScrollTo(0);
+    public void ScrollToTop() => _toTop = ScrollTo(0);
 
     public void BringIntoView(int index)
     {
         if (index < 0 || index >= _layout.Count) return;
         var r = _layout.RectOf(index);
-        var (top, height) = (_scroll.VerticalOffset, _scroll.ViewportHeight);
+        var (top, height) = (Offset, _scroll.ViewportHeight);
         if (r.Y - GridLayout.HeaderHeight < top) ScrollTo(r.Y - GridLayout.HeaderHeight);
         else if (r.Y + r.Size > top + height) ScrollTo(r.Y + r.Size + GridLayout.Gap - height);
     }
 
-    private void ScrollTo(double y) =>
-        _scroll.ScrollTo(0, Math.Max(0, y), new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+    private int ScrollTo(double y)
+    {
+        _toTop = -1;
+        return _scroll.ScrollTo(0, Math.Max(0, y), new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+    }
 
     private void Relayout(bool keepPlace)
     {
         if (_source is null || _scroll.ViewportWidth <= 0) return;
         // Keep the first visible photo where it is when the window or the zoom changes.
-        var top = _scroll.VerticalOffset;
+        var top = Offset;
         var anchor = keepPlace && top > 0 && _layout.Count > 0 ? _layout.Visible(top, top + 1).First : -1;
         var offset = anchor >= 0 ? _layout.RectOf(anchor).Y - top : 0;
 
@@ -173,7 +184,7 @@ public sealed partial class PhotoGrid : UserControl
     {
         if (_source is null) return;
         var height = _scroll.ViewportHeight;
-        var (top, bottom) = (_scroll.VerticalOffset - height / 2, _scroll.VerticalOffset + height * 1.5);
+        var (top, bottom) = (Offset - height / 2, Offset + height * 1.5);
         var (first, last) = _layout.Count == 0 ? (0, -1) : _layout.Visible(Math.Max(0, top), bottom);
 
         foreach (var (index, cell) in _cells.Where(c => c.Key < first || c.Key > last).ToArray())
@@ -219,7 +230,7 @@ public sealed partial class PhotoGrid : UserControl
     /// <summary>The day of the first row stays readable after its heading scrolled away, until the next heading arrives.</summary>
     private void PinDay()
     {
-        var top = _scroll.VerticalOffset;
+        var top = Offset;
         var show = false;
         if (_layout.Days.Count > 0 && _layout.Count > 0)
         {
@@ -329,9 +340,9 @@ public sealed partial class PhotoGrid : UserControl
         Canvas.SetLeft(_marquee, left);
         Canvas.SetTop(_marquee, top);
         Selection.Replace(_beforeMarquee.Concat(_layout.Count == 0 ? [] : _layout.Inside(left, top, left + width, top + height)));
-        var y = to.Y - _scroll.VerticalOffset;
-        if (y > _scroll.ViewportHeight - 24) ScrollTo(_scroll.VerticalOffset + 24);
-        else if (y < 24) ScrollTo(_scroll.VerticalOffset - 24);
+        var y = to.Y - Offset;
+        if (y > _scroll.ViewportHeight - 24) ScrollTo(Offset + 24);
+        else if (y < 24) ScrollTo(Offset - 24);
     }
 
     private void OnReleased(object sender, PointerRoutedEventArgs e)
