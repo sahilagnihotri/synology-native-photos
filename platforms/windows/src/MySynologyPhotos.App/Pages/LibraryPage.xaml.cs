@@ -143,10 +143,10 @@ public sealed partial class LibraryPage : UserControl
         var selected = Selection.Count;
         SelectionTools.Visibility = selected > 0 ? Visibility.Visible : Visibility.Collapsed;
         MoreButton.Visibility = Show(CanCollect);
-        var count = _source.Count == 1 ? "1 item" : $"{_source.Count:N0} items";
+        var count = _source.CountText;
         Status.Text = selected > 0 ? $"{selected:N0} of {count} selected"
             : sync.IsRunning ? sync.Status
-            : _source.IsReady ? count : "Loading...";
+            : _source.IsReady ? char.ToUpper(count[0]) + count[1..] : "Loading...";
         SyncButton.IsEnabled = !sync.IsRunning;
         Import.Visibility = sync.IsRunning && sync.Progress is not null ? Visibility.Visible : Visibility.Collapsed;
         Import.Value = sync.Progress ?? 0;

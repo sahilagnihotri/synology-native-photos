@@ -138,6 +138,95 @@ public class PhotoSourceTests
         Assert.Equal(15, _source.Count);
     });
 
+    private Task RemoveAsync(params long[] ids)
+    {
+        var left = Enumerable.Range(0, _total).Select(i => Make.Asset(i)).Where(a => !ids.Contains(a.id)).ToArray();
+        _fake.On("FetchAssetsFor", a => left.Skip((int)(uint)a[1]!).Take((int)(uint)a[2]!).ToArray());
+        return _source.ReloadAsync(ids.ToHashSet());
+    }
+
+    [Fact]
+    public void The_number_says_more_may_follow_until_the_end_is_loaded() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        Assert.Equal((true, "25 items"), (_source.IsCountFinal, _source.CountText)); // the index knows
+        await _source.ShowAsync(Favorites);
+        Assert.Equal((false, "10+ items"), (_source.IsCountFinal, _source.CountText));
+        await _source.EnsureAsync(10, 10);
+        Assert.Equal("20+ items", _source.CountText);
+        await _source.EnsureAsync(20, 20);
+        Assert.Equal((true, "25 items"), (_source.IsCountFinal, _source.CountText));
+        foreach (var (total, text) in new[] { (1, "1 item"), (0, "0 items"), (10, "10+ items") })
+        {
+            _total = total;
+            await _source.ShowAsync(Favorites);
+            Assert.Equal(text, _source.CountText);
+        }
+        await _source.LoadToEndAsync();
+        Assert.Equal("10 items", _source.CountText);
+    });
+
+    [Fact]
+    public void After_a_removal_the_number_is_lower_at_once_and_not_called_exact() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        await _source.LoadToEndAsync();
+        await RemoveAsync(1, 2, 22, 900); // 900 was never in this list
+        Assert.Equal((22, "about 22 items", 4), (_source.Count, _source.CountText, _fake.Count("FetchAssetsFor"))); // one page, as for any reload
+        await _source.ReloadAsync(); // a sync
+        Assert.Equal("about 22 items", _source.CountText);
+        await _source.LoadToEndAsync();
+        Assert.Equal("22 items", _source.CountText);
+    });
+
+    [Fact]
+    public void A_removal_before_the_end_was_known_claims_no_total() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(Favorites);
+        await _source.EnsureAsync(10, 10);
+        await RemoveAsync(3);
+        Assert.Equal((20, "19+ items"), (_source.Count, _source.CountText)); // 20 were seen, and one left
+        await _source.LoadToEndAsync();
+        Assert.Equal("24 items", _source.CountText);
+    });
+
+    [Fact]
+    public void More_photos_than_expected_void_the_number_from_before() => UiThread.Run(async () =>
+    {
+        _total = 12;
+        await _source.ShowAsync(Favorites);
+        await _source.LoadToEndAsync();
+        _total = 25;
+        await _source.ReloadAsync(new HashSet<long> { 1 });
+        Assert.Equal("about 11 items", _source.CountText);
+        await _source.EnsureAsync(10, 10);
+        Assert.Equal("20+ items", _source.CountText);
+        await _source.ShowAsync(Favorites);
+        Assert.Equal("10+ items", _source.CountText);
+    });
+
+    [Fact]
+    public void A_list_looks_empty_only_when_the_NAS_says_so() => UiThread.Run(async () =>
+    {
+        _total = 3;
+        await _source.ShowAsync(Favorites);
+        var counts = new List<int>();
+        _source.Restarted += () => counts.Add(_source.Count);
+        _source.LayoutChanged += () => counts.Add(_source.Count);
+        await RemoveAsync(0, 1, 2);
+        Assert.Equal([1, 0], counts);
+    });
+
+    [Fact]
+    public void A_list_with_a_total_is_counted_by_the_index_alone() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        await _source.EnsureAsync(0, 5);
+        await _source.ReloadAsync(new HashSet<long> { 1 });
+        Assert.Equal((25, "25 items"), (_source.Count, _source.CountText));
+        Assert.NotNull(_source[3]); // the old pictures stay meanwhile
+    });
+
     /// <summary>What happens while the page loads decides whether the viewer moves (WIN-12).</summary>
     [Theory]
     [InlineData("nothing", true), InlineData("closed", false), InlineData("other list", false), InlineData("failed", false)]

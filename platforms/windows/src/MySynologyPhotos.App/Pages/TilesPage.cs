@@ -60,7 +60,7 @@ internal sealed partial class TilesPage : UserControl
         _ = LoadAsync(kind);
     }
 
-    private void OnAlbumsChanged(long? album, bool removed) => _ = LoadAsync(TileKind.Albums);
+    private void OnAlbumsChanged(long? album, IReadOnlySet<long>? left) => _ = LoadAsync(TileKind.Albums);
 
     /// <summary>Right click, the menu key and Shift+F10. A smart or shared album has no menu.</summary>
     private void OnMenu(UIElement sender, ContextRequestedEventArgs e)

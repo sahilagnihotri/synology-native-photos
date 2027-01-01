@@ -72,13 +72,13 @@ public sealed partial class MainWindow : Window
         };
         _actions.Finished += () => { if (_reloadWaiting && IsIdle) Reload(); };
         // Compared by what is shown: the user can leave a list and open it again while a change runs.
-        _actions.AlbumsChanged += (album, removed) => { if (_source.Query.Album is { } open && (album ?? open) == open) ReloadChanged(removed); };
-        _actions.FavoritesChanged += removed => { if (_source.Query.IsFavorites) ReloadChanged(removed); };
+        _actions.AlbumsChanged += (album, left) => { if (_source.Query.Album is { } open && (album ?? open) == open) ReloadChanged(left); };
+        _actions.FavoritesChanged += left => { if (_source.Query.IsFavorites) ReloadChanged(left); };
         _actions.LibraryChanged += (space, deleted) =>
         {
             _gone.UnionWith(deleted.Select(id => (space, id)));
             if (_source.Query is PhotoQuery.Fixed list && list.Space == space && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
-            else Reload();
+            else Reload(space == _source.Query.Home ? deleted : null);
         };
         AppWindow.Closing += OnClosing;
         _timer.Tick += (_, _) => AutoSync(SyncModel.AutomaticInterval);
@@ -208,17 +208,19 @@ public sealed partial class MainWindow : Window
         if (_space == Space.Shared) _ = _services.SharedSync.SyncIfDueAsync(interval);
     }
 
-    private void Reload()
+    /// <param name="left">Photos that are known to have left the list.</param>
+    private void Reload(IReadOnlySet<long>? left = null)
     {
         _reloadWaiting = false;
         if (_services.SignIn.Stage != SignInStage.SignedIn) return;
-        if (_source.Query is not PhotoQuery.Fixed) _ = _source.ReloadAsync();
+        if (_source.Query is not PhotoQuery.Fixed) _ = _source.ReloadAsync(left);
     }
 
     /// <summary>At once when photos left the list, which also clears the selection. New ones wait until the user is done with the selected photos.</summary>
-    private void ReloadChanged(bool removed)
+    /// <param name="left">None, or null when some may have left and it is not known which.</param>
+    private void ReloadChanged(IReadOnlySet<long>? left)
     {
-        if (removed || IsIdle) Reload(); else _reloadWaiting = true;
+        if (left is not { Count: 0 } || IsIdle) Reload(left); else _reloadWaiting = true;
     }
 
     // Navigation

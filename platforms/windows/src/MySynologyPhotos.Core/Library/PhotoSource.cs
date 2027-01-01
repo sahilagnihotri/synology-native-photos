@@ -79,7 +79,19 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     public int Generation => _generation;
 
     public PhotoQuery Query { get; private set; } = new PhotoQuery.Library(Space.Personal);
+    /// <summary>How many places to show. Not always how many photos there are, see <see cref="IsCountFinal"/>.</summary>
     public int Count { get; private set; }
+    /// <summary>False while the end of a list without a total is not loaded.</summary>
+    public bool IsCountFinal => !Query.GrowsWhilePaging || Count == 0 || _loaded.Contains((Count - 1) / pageSize);
+    /// <summary>The number was right before the list loaded again, and no more photos than that were found since.</summary>
+    private bool _wasFinal;
+    /// <summary>The number of photos for the user, which claims no more than is known: "499 items", "about 499 items" or "200+ items".</summary>
+    public string CountText => (IsCountFinal, _wasFinal) switch
+    {
+        (true, _) => Count == 1 ? "1 item" : $"{Count:N0} items",
+        (_, true) => Count == 1 ? "about 1 item" : $"about {Count:N0} items",
+        _ => $"{Count - 1:N0}+ items", // the last place stands for what may follow
+    };
     public IReadOnlyList<DayCount> Days { get; private set; } = [];
     /// <summary>False until the first answer, so the view can tell "empty" from "not known yet".</summary>
     public bool IsReady { get; private set; }
@@ -108,8 +120,15 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     }
 
     /// <summary>Reads the same query again. The old photos stay visible until the new ones arrive.</summary>
-    public Task ReloadAsync()
+    /// <param name="gone">Photos that are known to have left the list. Without a total only this tells how many are left.</param>
+    public Task ReloadAsync(IReadOnlySet<long>? gone = null)
     {
+        if (Query.GrowsWhilePaging)
+        {
+            _wasFinal |= IsReady && IsCountFinal;
+            // Not down to none: only the NAS can say that the list is empty.
+            if (gone is not null) Count = Math.Max(Math.Min(Count, 1), Count - _items.Values.Count(a => gone.Contains(a.id)));
+        }
         foreach (var (index, asset) in _items) _stale[index] = asset;
         return StartAsync();
     }
@@ -185,8 +204,9 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     public async Task<bool> LoadToEndAsync()
     {
         var generation = _generation;
-        while (Query.GrowsWhilePaging && Count > 0 && (Count - 1) / pageSize is var last && !_loaded.Contains(last))
+        while (!IsCountFinal)
         {
+            var last = (Count - 1) / pageSize;
             await LoadPageAsync(last);
             if (generation != _generation || _failed.Contains(last)) return false;
         }
@@ -232,6 +252,7 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     {
         var end = offset + rows;
         _stale = []; // without a total there is no telling whether the old rows still fit
+        if (rows == pageSize && end + 1 > Count) _wasFinal = false;
         // An empty page only tells that the end is not after its start: a page before it may have ended sooner.
         Count = rows == pageSize ? Math.Max(Count, end + 1) : rows == 0 ? Math.Min(Count, end) : end;
         IsReady = true;

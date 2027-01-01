@@ -15,10 +15,10 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<Space, IReadOnlySet<long>>? LibraryChanged;
     /// <summary>The last delete was undone, or a part of it. With the photos that are known to be back.</summary>
     public event Action<IReadOnlySet<long>>? Undone;
-    /// <summary>An album was made, filled, emptied or deleted, or a part of that was done. With its id, or null when it is not known, and whether photos may have left it.</summary>
-    public event Action<long?, bool>? AlbumsChanged;
-    /// <summary>With whether photos may have left Favorites.</summary>
-    public event Action<bool>? FavoritesChanged;
+    /// <summary>An album was made, filled, emptied or deleted, or a part of that was done. With its id, or null when it is not known, and the photos that left it: none, or null when some may have and it is not known which.</summary>
+    public event Action<long?, IReadOnlySet<long>?>? AlbumsChanged;
+    /// <summary>With the photos that left Favorites: none, or null when some may have and it is not known which.</summary>
+    public event Action<IReadOnlySet<long>?>? FavoritesChanged;
     /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
     public event Action? Finished;
 
@@ -56,7 +56,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         finally { End(turn, account); }
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", InfoBarSeverity.Success,
             CanUndo ? "Undo" : null, Undo);
-        LibraryChanged?.Invoke(space, assets.Select(a => a.id).ToHashSet());
+        LibraryChanged?.Invoke(space, Ids(assets));
         return true;
     }
 
@@ -77,24 +77,35 @@ public sealed class PhotoActions(MainWindow window, Services services)
         await services.Sync.SyncAsync();
     }
 
+    private static readonly IReadOnlySet<long> None = new HashSet<long>();
+    private static IReadOnlySet<long> Ids(IReadOnlyList<Asset> assets) => assets.Select(a => a.id).ToHashSet();
+
     // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
 
     public async Task SetFavoriteAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos, bool favorite)
     {
+        var left = favorite ? None : null;
         if (await ChangeAsync(async account =>
             {
                 window.ShowWorking(favorite ? "Adding to Favorites..." : "Removing from Favorites...");
-                return await photos(default) is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
-            })) FavoritesChanged?.Invoke(!favorite);
+                if (await photos(default) is not { Count: > 0 } assets) return null;
+                var change = await services.Collections.SetFavoriteAsync(account, assets, favorite);
+                if (!favorite && change is { Done: true }) left = Ids(assets);
+                return change;
+            })) FavoritesChanged?.Invoke(left);
     }
 
     public async Task RemoveFromAlbumAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos, long album)
     {
+        IReadOnlySet<long>? left = null;
         if (await ChangeAsync(async account =>
             {
                 window.ShowWorking("Removing from the album...");
-                return await photos(default) is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
-            })) AlbumsChanged?.Invoke(album, true);
+                if (await photos(default) is not { Count: > 0 } assets) return null;
+                var change = await services.Collections.RemoveAsync(account, album, assets);
+                if (change is { Done: true }) left = Ids(assets);
+                return change;
+            })) AlbumsChanged?.Invoke(album, left);
     }
 
     /// <summary>Asks for an album, or for the name of a new one.</summary>
@@ -110,7 +121,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 changed = (ask.Album?.Collection as DiscoveryCollection.Album)?.id;
                 if (ask.Album is { } album) return await services.Collections.AddAsync(account, album, assets);
                 return ask.Name is { } name ? await services.Collections.CreateAsync(account, name, assets) : null;
-            })) AlbumsChanged?.Invoke(changed, false);
+            })) AlbumsChanged?.Invoke(changed, None);
     }
 
     /// <summary>Asks for a name and makes an empty album.</summary>
@@ -122,7 +133,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary || ask.Name is not { } name) return null;
                 window.ShowWorking("Creating the album...");
                 return await services.Collections.CreateAsync(account, name, []);
-            })) AlbumsChanged?.Invoke(null, false);
+            })) AlbumsChanged?.Invoke(null, None);
     }
 
     /// <summary>Always asks first.</summary>
@@ -133,7 +144,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 if (!await AskAsync("Delete Album", Collections.DeleteQuestion(album), "Delete")) return null;
                 window.ShowWorking("Deleting the album...");
                 return await services.Collections.DeleteAsync(account, album);
-            })) AlbumsChanged?.Invoke((album.Collection as DiscoveryCollection.Album)?.id, true);
+            })) AlbumsChanged?.Invoke((album.Collection as DiscoveryCollection.Album)?.id, null);
     }
 
     /// <summary>Carries out one change and tells how it went. True when something changed, or may have: a failed one can be done in part.</summary>

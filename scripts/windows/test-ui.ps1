@@ -349,6 +349,13 @@ try {
     Set-Demo fail-pages -Off; Send-SelectAll; Assert-Text '500 of 500 items selected'
     Open-Tile 'Album 1'; Set-Focus; Select-Photo 0; Send-Key 0x23 -Shift; Assert-Text '500 of 500 items selected' # Shift+End
 
+    Write-Step 'The number of photos in an album of more than one page'
+    Open-Tile 'Album 1'; Open-Tile 'Album 1'; Assert-Text '200+ items'; Set-Focus; Send-SelectAll; Assert-Text '500 of 500 items selected'; Clear-Selection; Assert-Text '500 items' # opened twice: after a list that was scrolled to its end the first one loads more than it needs
+    Start-Change (Get-Name 0) Selected.RemoveFromAlbum; Assert-Toast '1 item removed from the album*'; Assert-Text 'About 499 items' # its end is not loaded again yet
+    Set-Focus; Send-SelectAll; Assert-Text '499 of 499 items selected'; Clear-Selection; Assert-Text '499 items'
+    Select-Named (Get-Name 0); Invoke-Control Delete; [void](Find-Id CloseButton); Close-Dialog PrimaryButton; Assert-Text 'About 498 items'
+    Invoke-Control Toast.Action; Assert-Toast 'Restored*'; Invoke-Control Nav.Library; Assert-Text '20,000 items'
+
     Write-Step 'A change that takes long'
     $wait = 'Another change is still running*'
     Invoke-Control Nav.Library; Assert-Text '20,000 items'
