@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2027-01-01 (albums and favorites can be changed in the Windows and Linux apps; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
+Last Updated: 2027-01-01 (small open items closed, see `Fixed.md`; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
 
 ## 2026-12-31: Linux app 1.0.0
 
@@ -21,42 +21,28 @@ Developer guide: `documentation/developer/`. Open:
 - [ ] LNX-6 (low): when the keyring asks for its password longer than two
   minutes, the app gives up but the question stays open, and a late answer still
   finishes the call. Cancelling it crashed GNOME Keyring 40.
-- [ ] LNX-7 (low): HEIC colours given only as nclx (no ICC profile) are treated
-  as sRGB.
-- [ ] LNX-8 (low): Fedora without RPM Fusion has no HEVC decoder. HEIC photos
-  should then show the preview of the NAS (read in the code, not run), and HEVC
-  videos do not play. `documentation/platforms/linux.md` names the two packages.
-- [ ] LNX-9 (low): every `scripts/linux/docker.sh` run downloads the pinned Rust
-  again, because the image has only the stable one.
+- [ ] LNX-7 (low, remainder): HDR photos (PQ and HLG) are shown without
+  conversion, so their colours can look wrong. Display P3 and BT.2020 are right.
 - [ ] ALB-1: the Mac app cannot change albums or favorites yet. The core and the
   Swift bindings have the calls (`6c123bf`), see section 5 of
   `documentation/developer/core.md`.
 - [ ] ALB-2 (low): not measured on the real NAS: `set_favorite` with
   `favorite=false`, and adding a photo that is in the album already (the apps
   say "1 item added" then too).
-- [ ] ALB-3 (low): the NAS gives no total for an album, so after a removal from
-  one with more than 200 photos the count is too high until the last page loads.
 - [ ] ALB-4 (low): shared and smart albums cannot be changed in the apps, on
   purpose: a shared one would show the photos to other people. Drag to an album
   is missing.
-- [ ] ALB-5 (low): after a click opened an album nothing has the keyboard on
-  Linux, so Ctrl+A works only after a click in the grid. The grid cannot simply
-  take it, because the same code runs while somebody types in the search box.
-- [ ] ALB-6 (low): the check of the recycle bin before a delete, and loading many
-  selected photos before the album dialog, show no progress on Windows. Linux
-  does. Not tested on Windows: a list that got photos while some are selected.
-- [ ] TEST-1 (low): the real window test on Linux does not cover albums and
-  favorites, only the headless screen tests do. The UI test on Windows stops now
-  and then at a menu when the PC is busy; Windows closes menus when the focus
-  moves.
-- [ ] CORE-3 (low): a download over plain http without a length that is cut off
-  looks complete. Over TLS, which the apps always use, it is an error.
+- [ ] TEST-2 (low): not tested: signing out on Windows while the save window is
+  open or while copies are saved (`ea23981`, Linux has tests for the second), and
+  that no further page is asked for after a sign out on Linux. The UI test on
+  Windows opens a menu again that another program closed, but no test takes the
+  focus away on purpose.
+- [ ] ALB-7 (low): when a change of an album fails half way, the count says
+  "about" the old number until the list is loaded to its end. On purpose, because
+  nobody knows which photos left.
 - [ ] MAC-1: on the Mac nothing calls `forgetPin`, so after the certificate of
   the NAS changes its file has to be deleted by hand. Found by reading. Unused
   too: `markExpired`, `PathMonitor`, `HostSelector`, `PhotoGridScreen`.
-- [ ] REPO-1: `CLAUDE.md` and a comment in `KeychainSID.swift` name the address
-  of the NAS, and the repository is public. Sahil decides whether to replace it
-  with a placeholder. The history keeps it in any case.
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -83,6 +69,10 @@ Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
   `d939b6c` and `a8f4f27` change the shared core once more: reading while a sync
   runs, sign in while a sync is busy, time limits, and downloads written straight
   to disk. `6c123bf` adds the album and favorite calls to the Swift bindings.
+  `ed099b2` (an empty list of photos to keep removes nothing from the index) and
+  `e43b218` (a download over http without a length is refused) change the core
+  again. `CacheSettingsStoreTests.swift` has three `let` instead of `var`, to end
+  three warnings, written without a compiler.
   Try on the Mac: browse during a Refresh, open a large video, sign out and in.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
@@ -126,14 +116,12 @@ Dispatch state and owned paths are in `tasks.md`.
   ever needs the dylib on macOS, set `strip = false` for the whole release
   profile and measure the app size change first.
 - [ ] REV-2026-11 (open remainder): the review reported 72 findings against
-  `1c2c107`. 53 are fixed (counting R6-4), most with a test that failed first; the
-  exceptions are in `Fixed.md` and VF-1.
-  The 19 below were not fixed in this pass. Reports with evidence and suggested
-  fixes: `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
-  - [ ] R1-12 (low): Most mock tests do not assert the session or the parameters actually sent.
+  `1c2c107`. Those below are open, the others are in `Fixed.md` or VF-1. Reports
+  with evidence and suggested fixes:
+  `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
+  - [ ] R1-12 (low, remainder): the tests in `recycle`, `file_station`, `session_expiry` and `redirect` still accept any parameters. The others check what is sent (`2c62856`).
   - [ ] R2-9 (medium): the Mac app downloads an original again each time it plays a video. The part about memory is fixed in the core (`d939b6c`).
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
-  - [ ] R3-9 (low): tests that cannot fail or pin the hazard.
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
   - [ ] R4-8 (medium): Session expiry during use never routes back to login (`markExpired` has no callers).
   - [ ] R4-9 (medium): Edited copy loses colour profile and metadata, and the decode path may upscale small originals.
@@ -146,7 +134,6 @@ Dispatch state and owned paths are in `tasks.md`.
   - [ ] R5-13 (low): A failed count read replaces the library with "No photos", and a failed page read is invisible.
   - [ ] R5-14 (low): The periodic and activation sync clears the user's selection and shifts the photo shown in an open detail viewer.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
-  - [ ] R6-3 (low): 32 commit hashes in Fixed.md no longer exist. The list of 32 dead hashes is in `documentation/reviews/2026-11-26-full-repo-review/fixes/fd-scripts-docs.md`. They predate the author rewrite, and `Fixed.md` has no commit subjects to re-map them by.
 - [ ] REV-F1: session expiry (DSM codes 106, 107, 119) now surfaces as an auth
   error (`e942def`), but nothing signs in again with the saved device token, and
   the app never routes back to login (same root as R4-8).
@@ -159,10 +146,9 @@ Dispatch state and owned paths are in `tasks.md`.
   pick an arbitrary stored session (login does not clear the others). Single
   account assumed.
 - [ ] REV-F5: a sync refused because its session belongs to the previous
-  account (`07c86b4`) returns a storage error, and the app shows its generic
-  storage message for it.
-- [ ] REV-F6 (remainder): `Fixed.md` records the old bundle ids
-  `se.agnihotri.synologyphotos.*` (the project uses `se.agnihotri.mysynologyphotos`).
+  account (`07c86b4`) shows the right reason, but with "Local storage problem" in
+  front. A better one needs a new error in the bindings, so also in Swift: do it
+  on the Mac.
 - [ ] REV-F7: none of the Mac app fixes (13 commits covering 16 IDs) of 2026-11-26 has been exercised in
   the running app or against the real NAS, only through unit tests. The UI test
   target was not run. A switch of account or NAS, and the first launch after
@@ -314,14 +300,12 @@ Bigger bets:
 
 ## Build infra
 
-- [ ] Three `var store` never mutated warnings in `CacheSettingsStoreTests.swift` (test only).
 - [ ] xcodegen and `xcresulttool` must run outside the agent sandbox (temp file writes); regenerating the project from a sandboxed worker fails.
 
 ## Security (before real use)
 
-- [ ] HIGH: change the DSM password. It was exposed in chat and committed in plain text to this PUBLIC repo in `db2a439` (removed from the file 2026-10-16, still in git history). Rotating it is the only fix.
+- [ ] HIGH: change the DSM password.
 - [ ] Switch the app from the main DSM account to a dedicated least-privilege `photosclient` user (Photos-only). Main account used during dev only. Steps in `documentation/phase0-probe-results.md`.
-- [ ] Tailscale host and IP appear in tracked files (`CLAUDE.md`, docs, tests). The repo is PUBLIC; low risk, consider placeholders. The public `synology.me` name of the NAS, the employer and the data of one real photo were removed from the files in `68865f7`, `cb0caa0` and `58b88ad`, but stay in the git history.
 
 ## Empirical NAS probes
 

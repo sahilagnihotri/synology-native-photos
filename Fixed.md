@@ -2,6 +2,45 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2027-01-01: the small open items
+
+- Core: CORE-3 a download over http whose end cannot be known is an error
+  (`e43b218`); R1-12 in part, the mock tests check what is sent (`2c62856`); R3-9
+  17 tests that could not fail are gone, and an empty list of photos to keep
+  removes nothing from the index (`ed099b2`).
+- Windows: ALB-6 progress with Cancel before a delete, Save a copy and the album
+  dialog (`3e1d103`, `8094285`); ALB-3 the count of an album claims only what is
+  known (`1b32284`); TEST-1 menus in the UI test (`feb3319`). Found on the way: a
+  list opened after one that was scrolled down loaded all its pages (`50a5910`).
+- Linux: ALB-5 the keyboard after opening an album (`b5a2eef`); TEST-1 albums and
+  favorites in the window test (`6e87bad`); LNX-7 HEIC colours given as numbers,
+  not HDR (`96a57ba`); LNX-8 Fedora without a HEVC decoder, run with real files
+  (`bca69a1`); LNX-9 the pinned Rust in the image (`2f9a7b4`); ALB-3 (`d859e7e`);
+  Cancel while photos load (`5cc0f47`, `f6797e7`). Found on the way: stretched
+  videos (`6922ac2`), and no picture behind the message about a video that cannot
+  be played (`08cae7b`).
+- Both: a sign out while copies are saved ends it, and the next user sees no
+  message of it (`ea23981`, `cdbf7cd`).
+- REPO-1: the address of the NAS is a placeholder in every file (`660ae4b`). The
+  history still has it. R6-3 and REV-F6: notes about old hashes and bundle ids
+  (`05f73dd`). `TLDR.md` is new (`4784883`).
+- Every new test was seen failing without its change. Without a test: the sign
+  out during Save a copy on Windows (TEST-2), and on Linux the first of its two
+  checks, which only repeats what `OriginalsStore` does.
+- Gates, nothing failed or skipped except one core test that needs a real NAS:
+  core 517 passed (fewer than before, see R3-9); Windows app 193 in Debug and in
+  Release, UI test 411 checks, installer test; Linux shared 177 and pieces 72,
+  both in Debug and in Release, screens 111, real window 54 checks; package test
+  27 checks each on Ubuntu 22.04 and 24.04, Debian 12 and 13, 31 each on
+  Fedora 44 and 45, lint 3. Nothing was built or run on a Mac (WIN-4).
+- SHA-256, replaces the ones below:
+  - `MySynologyPhotos-Setup-1.0.0.exe`
+    `B57EAEB65C560030D25152980252F0F63F005DA0B7048981CD8F155B3E4428F8`
+  - `mysynologyphotos_1.0.0_amd64.deb`
+    `97d08fe426c04caa9ca8edb8ac21e0d2c686c71be829d7281df5415d45e650a9`
+  - `mysynologyphotos-1.0.0-1.x86_64.rpm`
+    `1f009751153781ac36536a6253d7d1b738e85247e5c853d04b183620885b8b30`
+
 ## Session 2026-12-31 to 2027-01-01: albums, favorites, Fedora package, core
 
 - Albums and favorites in the Windows and Linux apps: make and delete albums, add
