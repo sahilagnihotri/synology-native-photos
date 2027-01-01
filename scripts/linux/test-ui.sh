@@ -181,6 +181,80 @@ until_ok "Two selected photos arrive together" dropped 2 IMG_9998.jpg "$SECOND" 
 until_ok "The originals are still here" originals_are 4
 kill "$TARGET"
 
+# Albums and favorites. Only the window shows what is in them. Every photo of the
+# made up library has other colours, so its middle tells which one it is. The
+# second point is near the lower edge.
+look() { local y; for y in "$2" $(($2 + 65)); do import -window "$WINDOW" -crop "1x1+$1+$y" -depth 8 rgb:- | od -An -tu1; done | xargs; }
+looks() { # <x> <y> <look>: nearly the same colours
+  local now i; read -ra now <<< "$(look "$1" "$2")"; read -ra was <<< "$3"
+  [ ${#now[@]} = 6 ] && [ ${#was[@]} = 6 ] || return 1
+  for i in 0 1 2 3 4 5; do [ $((now[i] - was[i])) -ge -6 ] && [ $((now[i] - was[i])) -le 6 ] || return 1; done
+}
+gone_at() { ! picture_at "$1" "$2"; }
+# menu_item <x> <y> <n>: the item with this number in the menu of the right mouse button at this place.
+menu_item() { click "$1" "$2" 3; sleep .7; xdotool mousemove_relative 40 $((18 + 28 * ($3 - 1))); sleep .3; xdotool click 1; }
+# In the list on the left, the new album, and the first three places in an album, which has no days.
+LIBRARY=67 ALBUMS=200 FAVORITES=370 ALBUM="309 621" FIRST="303 211" SECOND_ONE="468 211" THIRD="634 211"
+FIFTH="$(look 634 453)" SEVENTH="$(look 966 453)" EIGHTH="$(look 1131 453)"
+
+click 634 453; sleep .3
+xdotool keydown ctrl; click 966 453; xdotool keyup ctrl; sleep .3
+menu_item 966 453 3 # Add to album... Two photos have no Open.
+sleep 1; until_ok "The album is asked for" still
+shot album-new
+write Window; key Return; sleep 1
+click 70 $ALBUMS; sleep .5
+until_ok "The new album is the last one, with its first photo" looks $ALBUM "$FIFTH"
+until_ok "The albums are shown" still
+shot albums
+click $ALBUM
+until_ok "A click opens it: the first photo" looks $FIRST "$FIFTH"
+until_ok "the second one" looks $SECOND_ONE "$SEVENTH"
+until_ok "and no third" gone_at $THIRD
+until_ok "The album is shown" still
+shot album
+key Right; sleep .3; key Return
+until_ok "The keyboard is in the photos: an arrow and Enter open one" originals_are 5
+key Escape; sleep .5
+menu_item $FIRST 5 # Remove from album
+until_ok "The first photo is removed and the other one left" looks $FIRST "$SEVENTH"
+until_ok "and no second" gone_at $SECOND_ONE
+shot album-removed
+click 70 $ALBUMS; sleep .5
+until_ok "All albums are shown again, with the photo that is left" looks $ALBUM "$SEVENTH"
+until_ok "and quiet" still
+menu_item $ALBUM 2; sleep 1 # Delete album
+until_ok "A question comes first" still
+shot album-delete
+key Return; sleep 1 # Cancel has the keyboard
+until_ok "Enter alone deletes no album" looks $ALBUM "$SEVENTH"
+menu_item $ALBUM 2; sleep 1
+key shift+Tab; key Return
+until_ok "The album is deleted" gone_at $ALBUM
+until_ok "and the one before is still there" picture_at 1179 405
+shot album-deleted
+click 70 $LIBRARY; sleep .5
+until_ok "Its photos are still in the library" looks 634 453 "$FIFTH"
+until_ok "both of them" looks 966 453 "$SEVENTH"
+
+click 70 $FAVORITES; sleep .5
+until_ok "The favorites are shown, not yet with this photo" eval "picture_at $SECOND_ONE && ! looks $SECOND_ONE '$EIGHTH'"
+until_ok "and quiet" still
+NEXT="$(look $SECOND_ONE)"
+click 70 $LIBRARY; sleep .5
+until_ok "The library is shown" looks 1131 453 "$EIGHTH"
+menu_item 1131 453 3 # Add to Favorites
+sleep 1; click 70 $FAVORITES
+until_ok "The new favorite is there, in its place" looks $SECOND_ONE "$EIGHTH"
+until_ok "with the next one after it" looks $THIRD "$NEXT"
+shot favorites
+menu_item $SECOND_ONE 3 # Remove from Favorites
+until_ok "It is no favorite any more" looks $SECOND_ONE "$NEXT"
+shot favorite-removed
+click 70 $LIBRARY; sleep .5
+until_ok "and still in the library" looks 1131 453 "$EIGHTH"
+until_ok "which is quiet" still
+
 # A second start hands over to the first one and ends.
 xdotool windowminimize "$WINDOW"
 until_ok "The window is minimised" bash -c "! xdotool search --onlyvisible --name '^MySynology Photos\$'"
