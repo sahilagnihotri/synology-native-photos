@@ -3,10 +3,12 @@
 # Ubuntu, the .rpm on Fedora. Each system is a container of its own, all at the
 # same time: install, libraries, start, install over the running app, remove. One
 # more container checks the .deb with lintian, appstreamcli and desktop-file-validate.
+# On Fedora a HEIC photo and HEVC videos are opened too, first without a decoder
+# and then with the one of RPM Fusion, by the class HevcScreen of the screen tests.
 # Runs on the host and needs only Docker. Without packages it builds them.
 # Logs: build/linux/out/test-package/<system>.log
 # Usage: scripts/linux/test-package.sh [--no-window] [--only <system>] [<package.deb or .rpm>]
-#   --no-window   do not start the app
+#   --no-window   do not start the app, and open no photos and videos
 #   --only        ubuntu:22.04, ubuntu:24.04, debian:12, debian:13, fedora:44, fedora:45 or lint
 # With a package named, only the systems that it is for.
 set -euo pipefail
@@ -91,6 +93,17 @@ rpm_fusion() {
   local release; release="$(rpm -E %fedora)"
   install_only "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$release.noarch.rpm" &&
     install_only libheif-freeworld libavcodec-freeworld
+}
+# hevc <missing|present>: the screen tests for it, with the libraries of this system.
+hevc() {
+  local output code=0
+  # No sound card here. Without one VLC would play no sound at all.
+  echo 'pcm.!default { type null }' > /home/tester/.asoundrc
+  output="$(as_user env HEVC="$1" timeout 400 /screens/MySynologyPhotos.Linux.ScreenTests -noColor -class '*HevcScreen' 2>&1)" || code=$?
+  rm /home/tester/.asoundrc
+  grep -vE '^ALSA|^ +at ' <<<"$output"
+  # Not one of them left out, so that an empty run does not pass.
+  [ "$code" = 0 ] && grep -q 'Total: 3, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0' <<<"$output"
 }
 video_decoder() { ls "$LIBS/vlc/plugins/codec/libavcodec_plugin.so"; }
 wrong_modes() {
@@ -229,8 +242,10 @@ inside_system() {
   fi
 
   if [ "$SUFFIX" = rpm ]; then
+    [ "$with_window" = no ] || check "without a decoder HEIC shows the preview and HEVC a message" hevc missing
     check "the addition for HEIC and HEVC in linux.md installs" rpm_fusion
     check "HEIC photos can be decoded with it" heic_decoder
+    [ "$with_window" = no ] || check "HEIC and HEVC open with it" hevc present
   fi
 
   before="$(home_state)"
@@ -302,13 +317,23 @@ LOGS=build/linux/out/test-package
 mkdir -p "$LOGS"
 info "Testing ${DEB##*/} ${RPM##*/} on ${SYSTEMS[*]}"
 
+SCREENS=()
+if [ "$WINDOW" = yes ] && [[ " ${SYSTEMS[*]}" == *" fedora:"* ]]; then
+  info "Building the screen tests"
+  scripts/linux/docker.sh bash -c 'set -e; scripts/linux/build.sh core-debug
+    dotnet build platforms/linux/tests/MySynologyPhotos.Linux.ScreenTests -c Debug -v quiet -nologo
+    rm -rf /out/test-package/screens
+    cp -r build/linux/dotnet/bin/MySynologyPhotos.Linux.ScreenTests/debug* /out/test-package/screens'
+  SCREENS=(-v "$HERE/$LOGS/screens:/screens:ro")
+fi
+
 pids=()
 for system in "${SYSTEMS[@]}"; do
   image="$system"; [ "$system" != lint ] || image=debian:13
   package="$(package_for "$system")"
   if have cygpath; then package="$(cygpath -m "$package")"; fi
   MSYS_NO_PATHCONV=1 docker run --rm --init --cpus 2 -v "$package:/package:ro" \
-    -v "$HERE/scripts/linux/test-package.sh:/test-package.sh:ro" \
+    -v "$HERE/scripts/linux/test-package.sh:/test-package.sh:ro" "${SCREENS[@]}" \
     "$image" bash /test-package.sh --inside "$system" "$WINDOW" >"$LOGS/${system/:/-}.log" 2>&1 &
   pids+=($!)
 done

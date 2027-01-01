@@ -13,6 +13,8 @@
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
     <ProjectReference Include="../../src/MySynologyPhotos.Linux/MySynologyPhotos.Linux.csproj" />
+    <None Include="Files/*.mov" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MySynologyPhotos.Linux.Tests/Files/turned.heic" Link="Files/turned.heic" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
     <Using Include="MySynologyPhotos.Interop" />
   </ItemGroup>

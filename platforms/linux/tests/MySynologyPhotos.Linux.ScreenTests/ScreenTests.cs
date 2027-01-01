@@ -613,7 +613,7 @@ public class ViewerScreen
             """);
         Assert.Equal("mp4", VideoPlayer.Reader(path));
         var (player, failed) = (new VideoPlayer(), false);
-        player.Failed += () => failed = true;
+        player.Failed += _ => failed = true;
         player.Play(path);
         await s.Until(() => failed || server.Pending(), "the player gave up");
         player.Stop();

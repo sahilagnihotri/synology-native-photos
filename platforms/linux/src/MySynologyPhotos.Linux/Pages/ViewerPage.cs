@@ -100,7 +100,12 @@ public sealed class ViewerPage : UserControl
 
         _picture.ZoomChanged += () => _zoom.Value = _picture.Zoom;
         _zoom.ValueChanged += (_, e) => { if (Math.Abs(e.NewValue - _picture.Zoom) > .001) _picture.Zoom = e.NewValue; };
-        _player.Failed += () => Tell("This video could not be played here. Try \"Open in default app\". If VLC is not installed, install the package vlc.", Severity.Warning);
+        _player.Failed += format =>
+        {
+            (_picture.IsVisible, _player.IsVisible) = (true, false); // the small picture of it is better than nothing
+            Tell(format is null ? "This video could not be played here. Try \"Open in default app\". If VLC is not installed, install the package vlc."
+                : $"This video cannot be played here, because your system has no decoder for its format: {format}. Install one, or try \"Open in default app\".", Severity.Warning);
+        };
         // After a click on the picture the keys go on working. The buttons and sliders keep what they need.
         _picture.PointerPressed += (_, _) => Focus();
         _player.PointerPressed += (_, _) => Focus();
@@ -197,7 +202,12 @@ public sealed class ViewerPage : UserControl
         if (await _source.LoadAtAsync(to, () => IsFree) is not { } asset) return;
         (_index, _asset) = (to, asset);
         await ShowAsync();
-        // A disabled button loses the keyboard, at the first and the last photo.
+        FocusIfLost(); // at the first and the last photo
+    }
+
+    /// <summary>A button that is turned off loses the keyboard.</summary>
+    private void FocusIfLost()
+    {
         if (!_stopped && Editor is null && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null) Focus();
     }
 
@@ -306,6 +316,7 @@ public sealed class ViewerPage : UserControl
         {
             _editLoading = false;
             if (!_stopped) _editButton.IsEnabled = true;
+            FocusIfLost(); // the button was off
         }
         if (!IsFree || asset != _asset) return;
         _busy.IsVisible = false;

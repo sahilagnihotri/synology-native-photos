@@ -17,6 +17,8 @@ public class SlowCore : DispatchProxy
     public ConcurrentDictionary<uint, bool> Waiting { get; } = [];
     /// <summary>The unit ids of the photos whose preview or original was asked for.</summary>
     public ConcurrentQueue<long> Loaded { get; } = [];
+    /// <summary>What every original is instead of a made up picture.</summary>
+    public byte[]? Original { get; set; }
 
     internal static (IPhotosCore Core, SlowCore Slow) Around(IPhotosCore library)
     {
@@ -38,7 +40,15 @@ public class SlowCore : DispatchProxy
         }
         if (method.Name == nameof(IPhotosCore.DownloadOriginal) || (method.Name == nameof(IPhotosCore.Thumbnail) && (ThumbnailSize)args![3]! == ThumbnailSize.Xl))
             Loaded.Enqueue((long)args![1]!);
+        if (method.Name == nameof(IPhotosCore.DownloadOriginal) && Original is not null) return OtherAsync((Task<string>)method.Invoke(_library, args)!);
         return method.Invoke(_library, BindingFlags.DoNotWrapExceptions, null, args, null);
+    }
+
+    private async Task<string> OtherAsync(Task<string> download)
+    {
+        var path = await download;
+        await File.WriteAllBytesAsync(path, Original!);
+        return path;
     }
 
     internal sealed class Secrets : ISecretStore

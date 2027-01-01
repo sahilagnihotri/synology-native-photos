@@ -73,8 +73,8 @@ internal sealed unsafe class VideoPlayer : UserControl
         return Marks(0, 188) || Marks(4, 192);
     }
 
-    /// <summary>VLC is missing or cannot play this file.</summary>
-    public event Action? Failed;
+    /// <summary>VLC is missing or cannot play this file. With the name of the format when the system has no decoder for it.</summary>
+    public event Action<string?>? Failed;
 
     public VideoPlayer()
     {
@@ -106,9 +106,9 @@ internal sealed unsafe class VideoPlayer : UserControl
     public void Play(string path)
     {
         Stop();
-        if (Reader(path) is not { } reader) { Failed?.Invoke(); return; }
+        if (Reader(path) is not { } reader) { Failed?.Invoke(null); return; }
         try { _playing = new Playing(this, path, reader); }
-        catch (Exception e) when (e is DllNotFoundException or VLCException or TypeInitializationException or TargetInvocationException) { Failed?.Invoke(); return; }
+        catch (Exception e) when (e is DllNotFoundException or VLCException or TypeInitializationException or TargetInvocationException) { Failed?.Invoke(null); return; }
         _playing.Player.Volume = (int)_volume.Value;
         _playing.Player.Mute = _isMuted;
         Start(_playing);
@@ -119,7 +119,7 @@ internal sealed unsafe class VideoPlayer : UserControl
     private void Start(Playing p)
     {
         if (p.IsAtEnd) { p.IsAtEnd = false; p.Player.Stop(); } // VLC does not play on after the end without this
-        if (!p.Player.Play()) Failed?.Invoke();
+        if (!p.Player.Play()) Failed?.Invoke(null);
     }
 
     public void PlayOrPause()
@@ -174,6 +174,9 @@ internal sealed unsafe class VideoPlayer : UserControl
         private byte* _work, _ready;
         private int _width, _height;
         private bool _isPosted, _isEnded;
+        /// <summary>A decoder made its first picture.</summary>
+        private volatile bool _hasPictures;
+        private long? _started;
         private WriteableBitmap? _bitmap;
 
         public MediaPlayer Player { get; }
@@ -187,14 +190,27 @@ internal sealed unsafe class VideoPlayer : UserControl
             (_format, _cleanup, _lockPicture, _display) = (Format, Cleanup, LockPicture, Display);
             Player.SetVideoFormatCallbacks(_format, _cleanup);
             Player.SetVideoCallbacks(_lockPicture, null, _display);
-            Player.Playing += (_, _) => Post(() => _owner.ShowPlaying(true));
+            Player.Playing += (_, _) => Post(() => { _started ??= Environment.TickCount64; _owner.ShowPlaying(true); });
             Player.Paused += (_, _) => Post(() => _owner.ShowPlaying(false));
-            Player.EndReached += (_, _) => Post(() => { IsAtEnd = true; _owner.ShowPlaying(false); Follow(Player.Length, 1); });
-            Player.EncounteredError += (_, _) => Post(() => _owner.Failed?.Invoke());
-            Player.TimeChanged += (_, e) => Post(() => { if (!IsAtEnd) Follow(e.Time, Player.Position); });
+            Player.EndReached += (_, _) => Post(() => { if (!CheckPictures(atEnd: true)) return; IsAtEnd = true; _owner.ShowPlaying(false); Follow(Player.Length, 1); });
+            Player.EncounteredError += (_, _) => Post(() => _owner.Failed?.Invoke(null));
+            Player.TimeChanged += (_, e) => Post(() => { if (!IsAtEnd && CheckPictures()) Follow(e.Time, Player.Position); });
         }
 
         private void Post(Action run) => Dispatcher.UIThread.Post(() => { if (_owner._playing == this) run(); });
+
+        /// <summary>
+        /// Without a decoder VLC reports no error: it plays the sound, or nothing, up to
+        /// the end. So no picture after a while means that there is none.
+        /// </summary>
+        private bool CheckPictures(bool atEnd = false)
+        {
+            if (_hasPictures || !atEnd && !(Environment.TickCount64 - _started > 3000)) return true;
+            var format = _media.Tracks.Where(t => t.TrackType == TrackType.Video).Select(t => _media.CodecDescription(TrackType.Video, t.Codec)).FirstOrDefault();
+            _owner.Stop();
+            _owner.Failed?.Invoke(format);
+            return false;
+        }
 
         private void Follow(long time, double position)
         {
@@ -208,6 +224,7 @@ internal sealed unsafe class VideoPlayer : UserControl
         private uint Format(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
         {
             if (width == 0 || height == 0) return 0;
+            _hasPictures = true;
             "RV32"u8.CopyTo(new Span<byte>((void*)chroma, 4)); // blue, green, red, nothing
             if (Math.Max(width, height) is var longest and > MaxSide)
                 (width, height) = (Math.Max(2, width * MaxSide / longest) & ~1u, Math.Max(2, height * MaxSide / longest) & ~1u);
