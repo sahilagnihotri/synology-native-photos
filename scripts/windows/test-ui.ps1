@@ -444,22 +444,50 @@ try {
     [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Filling, 2 items').Count }); $script:checks++
 
     Write-Step 'Progress before a question, and Cancel'
+    function Select-Unloaded { # a sync loads the list again, so its pages are missing again
+        Set-Demo hold-pages; Invoke-Control Sync; Start-Sleep -Seconds 1; [void](Wait-For 'the sync' { (Find-Id Sync).Current.IsEnabled }); Set-Focus; Send-SelectAll; Assert-Text '20,000 of 20,000 items selected'
+    }
+    function Find-Picker { foreach ($in in $element::RootElement, (Get-Window)) { $in.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, '#32770')) | Where-Object { $_.Current.ProcessId -eq $app.Id } | Select-Object -First 1 } }
+    function Assert-NoPicker { if (Find-Picker) { throw 'Windows asks where to save.' }; $script:checks++ }
     $file = { param($Photo) $Photo -replace '^\w+ ([^,]+),.*', '$1' }
     Invoke-Control Nav.Library; Assert-Text '20,000 items'; $asked, $other = (Get-Name 0), (Get-Name 2)
     Select-Named $asked; Set-Demo hold-bin
-    Invoke-Control Delete; Assert-Toast 'Checking the recycle bin...'; Assert-Missing PrimaryButton
+    Invoke-Control Delete; Assert-Toast 'Preparing to delete...'; Assert-Missing PrimaryButton
     Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-bin -Off; Start-Sleep -Seconds 1 # the answer comes, and nobody wants it any more
     Assert-Missing PrimaryButton; Assert-Text '1 of 20,000 items selected'; Assert-Photo $asked
-    Set-Demo hold-bin; Invoke-Control Delete; Assert-Toast 'Checking the recycle bin...'
-    Invoke-Control Delete; Assert-Toast $wait; Start-Sleep -Seconds 13; Assert-Toast 'Checking the recycle bin...' # back after the other message
+    Set-Demo hold-bin; Invoke-Control Delete; Assert-Toast 'Preparing to delete...'
+    Invoke-Control Delete; Assert-Toast $wait; Start-Sleep -Seconds 13; Assert-Toast 'Preparing to delete...' # back after the other message
     Clear-Selection; Select-Named $other; Set-Demo hold-bin -Off # the question is about what was selected when the user asked
     Assert-Text "Delete ""$(& $file $asked)""?*"; Assert-Missing Toast; Close-Dialog CloseButton; Assert-Photo $asked; Assert-Photo $other
     Clear-Selection; Set-Focus; Send-SelectAll; Assert-Text '20,000 of 20,000 items selected'; Set-Demo hold-pages
     Use-More More Selected.AddToAlbum; Assert-Toast 'Loading the selected photos...'; Assert-Missing Album.Name
     Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-pages -Off; Start-Sleep -Seconds 1; Assert-Missing Album.Name; Assert-Missing Toast
-    Set-Demo hold-pages; Clear-Selection; Invoke-Control Sync; Start-Sleep -Seconds 1; Set-Focus; Send-SelectAll # a sync loads the list again, so its pages are missing again
+    Clear-Selection; Select-Unloaded
     Use-More More Selected.AddToAlbum; Assert-Toast 'Loading the selected photos...'
     Set-Demo hold-pages -Off; Assert-Text 'Add 20,000 items to an album'; Assert-Missing Toast; Close-Dialog CloseButton; Clear-Selection
+    Select-Unloaded; Set-Demo hold-bin; Invoke-Control Delete; Assert-Toast 'Preparing to delete...' # while the photos load
+    Set-Demo hold-pages -Off; Start-Sleep -Seconds 3; if (-not (Find-Text 'Preparing to delete...')) { throw 'The message is gone while the recycle bin is checked.' }; $script:checks++; Assert-Missing PrimaryButton
+    Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-bin -Off; Start-Sleep -Seconds 1; Assert-Missing PrimaryButton; Clear-Selection
+    Select-Unloaded; Invoke-Control Delete; Assert-Toast 'Preparing to delete...'
+    Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-pages -Off; Start-Sleep -Seconds 2; Assert-Missing PrimaryButton; Assert-Missing Toast; Clear-Selection
+    Select-Unloaded; Invoke-Control Delete; Assert-Toast 'Preparing to delete...'; Clear-Selection; Select-Named $other
+    Set-Demo hold-pages -Off; Assert-Text 'Delete 20,000 items?*'; Assert-Missing Toast; Close-Dialog CloseButton; Clear-Selection; Assert-Text '20,000 items'
+    Select-Unloaded; Invoke-Control SaveCopy; Assert-Toast 'Loading the selected photos...'
+    Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-pages -Off; Start-Sleep -Seconds 2; Assert-NoPicker; Assert-Missing Toast; Clear-Selection
+    Select-Unloaded; Invoke-Control SaveCopy; Assert-Toast 'Loading the selected photos...'; Clear-Selection
+    Set-Demo hold-changes; Start-Change $asked Selected.Favorite; Assert-Toast 'Adding to Favorites...' # a change can run beside it
+    Set-Demo hold-pages -Off; $picker = Wait-For 'the question where to save' { Find-Picker }; $script:checks++
+    Assert-Toast 'Adding to Favorites...' # the end of the loading takes only its own message away
+    (Get-Pattern $picker ([System.Windows.Automation.WindowPattern]::Pattern)).Close(); [void](Wait-For 'the question to close' { -not (Find-Picker) })
+    Set-Demo hold-changes -Off; Assert-Toast '1 item added to Favorites'; Clear-Selection
+
+    Write-Step 'A sign out while the photos for a delete load'
+    Select-Unloaded; Invoke-Control SaveCopy; Assert-Toast 'Loading the selected photos...'; Invoke-Control Delete; Assert-Toast 'Preparing to delete...'
+    Invoke-Control SettingsItem; Invoke-Control SignOut; Assert-Text 'Sign in to your NAS'
+    Set-Text Password 'secret'; Invoke-Control SignIn # the device is known, so without a code
+    Assert-Text '20,000 items'; Assert-Missing Toast; Set-Demo hold-pages -Off; Start-Sleep -Seconds 3
+    Assert-Missing PrimaryButton; Assert-NoPicker; Assert-Missing Toast; Assert-Text '20,000 items'
+    Open-Photo 0; Start-Sleep -Seconds 2; Invoke-Control Viewer.Close; Assert-Gone Viewer.Close # the sign out removed the originals, and the next step wants one
 
     Write-Step 'A list that receives a photo while another one is selected'
     Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 })

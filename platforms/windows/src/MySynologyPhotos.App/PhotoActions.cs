@@ -27,13 +27,14 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public bool IsBusy => _turns.IsBusy;
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
-    public async Task<bool> DeleteAsync(Space space, IReadOnlyList<Asset> assets)
+    public async Task<bool> DeleteAsync(Space space, Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos)
     {
         if (Start() is not { } turn) return false;
         var account = services.Delete.Account;
+        IReadOnlyList<Asset> assets = [];
         try
         {
-            switch (await BeforeAskingAsync(account, _ => services.Delete.CheckAsync(space, assets), "Checking the recycle bin..."))
+            switch (await BeforeAskingAsync(account, CheckAsync, "Preparing to delete..."))
             {
                 case DeleteCheck.Refuse refuse:
                     await TellAsync(refuse.Title, refuse.Message);
@@ -58,6 +59,13 @@ public sealed class PhotoActions(MainWindow window, Services services)
             CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(space, Ids(assets));
         return true;
+
+        async Task<DeleteCheck?> CheckAsync(CancellationToken cancel)
+        {
+            if (await photos(cancel) is not { Count: > 0 } found || cancel.IsCancellationRequested || account != services.Delete.Account) return null;
+            assets = found;
+            return await services.Delete.CheckAsync(space, found);
+        }
     }
 
     /// <summary>The last delete can come back, also after its message is gone.</summary>
@@ -114,7 +122,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         long? changed = null;
         if (await ChangeAsync(async account =>
             {
-                if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+                if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets) return null;
                 var ask = new AlbumDialog(window, services.Collections, assets.Count);
                 if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary) return null;
                 window.ShowWorking("Adding to the album...");
@@ -170,16 +178,16 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     /// <summary>
     /// For what has to be known before the user can be asked. Says so only when it takes more than a moment,
-    /// and can be cancelled: nothing was changed yet. Null then, and an answer that still comes is not used.
+    /// and can be cancelled: nothing was changed yet. Null then and after a sign out, and an answer that still comes is not used.
     /// </summary>
     private async Task<T?> BeforeAskingAsync<T>(int account, Func<CancellationToken, Task<T?>> load, string text) where T : class
     {
         var cancel = new CancellationTokenSource();
         var task = load(cancel.Token);
-        if (await Task.WhenAny(task, Task.Delay(300)) != task && account == services.Delete.Account) window.ShowWorking(text, "Cancel", cancel.Cancel);
+        if (await Task.WhenAny(task, Task.Delay(300)) != task && account == services.Delete.Account) window.ShowWorking(text, "Cancel", cancel.Cancel, owner: cancel);
         await Task.WhenAny(task, Task.Delay(Timeout.Infinite, cancel.Token));
-        if (account == services.Delete.Account) window.EndWorking();
-        return cancel.IsCancellationRequested ? null : await task;
+        window.EndWorking(cancel);
+        return cancel.IsCancellationRequested || account != services.Delete.Account ? null : await task;
     }
 
     private void End(IDisposable turn, int account)
@@ -196,11 +204,12 @@ public sealed class PhotoActions(MainWindow window, Services services)
         return IsBusy;
     }
 
-    public async Task SaveCopiesAsync(Space space, IReadOnlyList<Asset> assets)
+    public async Task SaveCopiesAsync(Space space, Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos)
     {
-        if (assets.Count == 0) return;
+        var account = services.Delete.Account;
         try
         {
+            if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets) return;
             string? folder = null, single = null;
             if (assets.Count == 1)
             {
@@ -213,7 +222,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 single = (await picker.PickSaveFileAsync())?.Path;
             }
             else folder = (await new FolderPicker(window.AppWindow.Id).PickSingleFolderAsync())?.Path;
-            if (folder is null && single is null) return;
+            if (folder is null && single is null || account != services.Delete.Account) return;
 
             for (var i = 0; i < assets.Count; i++)
             {

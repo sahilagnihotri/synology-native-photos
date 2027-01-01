@@ -273,14 +273,16 @@ public sealed partial class ViewerPage : UserControl
     private void OnPrevious(object sender, RoutedEventArgs e) => Go(-1);
     private void OnNext(object sender, RoutedEventArgs e) => Go(1);
     private void OnDelete(object sender, RoutedEventArgs e) => Delete();
-    private async void OnSaveCopy(object sender, RoutedEventArgs e) => await _actions.SaveCopiesAsync(Space, new[] { _asset });
+    /// <summary>The photo on screen now, whatever the viewer shows when it is asked for.</summary>
+    private Func<CancellationToken, Task<IReadOnlyList<Asset>?>> ThisOne() { Asset[] photo = [_asset]; return _ => Task.FromResult<IReadOnlyList<Asset>?>(photo); }
+    private async void OnSaveCopy(object sender, RoutedEventArgs e) => await _actions.SaveCopiesAsync(Space, ThisOne());
 
     private async void Delete()
     {
         if (!IsFreeOrTell) return;
         Player.MediaPlayer?.Pause();
         // The photo on screen, not whatever is at its place in the list.
-        var deleted = await _actions.DeleteAsync(Space, new[] { _asset });
+        var deleted = await _actions.DeleteAsync(Space, ThisOne());
         if (_stopped) return;
         if (deleted) _close(-1);
         else Focus(FocusState.Programmatic);

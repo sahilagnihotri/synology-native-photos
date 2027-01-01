@@ -185,7 +185,7 @@ public sealed partial class MainWindow : Window
         _gone.Clear();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
-        _work = null;
+        _work.Clear();
         Toast.IsOpen = false;
         Nav.SelectedItem = null;
         PageHost.Children.Clear();
@@ -383,30 +383,39 @@ public sealed partial class MainWindow : Window
         if (!Toast.IsOpen || (Toast.ActionButton is null && Toast.Severity != InfoBarSeverity.Error)) ShowToast(message, severity);
     }
 
-    /// <summary>What is going on, with what its button does.</summary>
-    private (string Message, string? Action, Action? Run)? _work;
-    /// <summary>The message on screen is the one of <see cref="_work"/>.</summary>
+    /// <summary>What is going on, with what its button does. The last one is shown, and the one before it when that ends.</summary>
+    private readonly List<(object Owner, string Message, string? Action, Action? Run)> _work = [];
+    /// <summary>The message on screen is one of <see cref="_work"/>.</summary>
     private bool _working;
 
     /// <summary>For a change that runs: stays until <see cref="EndWorking"/>, and comes back after another message.</summary>
-    public void ShowWorking(string message, string? action = null, Action? run = null)
+    /// <param name="owner">What can go on beside the one change that runs, such as loading photos to save them.</param>
+    public void ShowWorking(string message, string? action = null, Action? run = null, object? owner = null)
     {
-        _work = (message, action, run);
+        _work.RemoveAll(w => w.Owner == (owner ?? this));
+        _work.Add((owner ?? this, message, action, run));
+        ShowWork();
+    }
+
+    private void ShowWork()
+    {
+        var (_, message, action, run) = _work[^1];
         ShowToast(message, action: action, run: run);
         _toastTimer.Stop();
         _working = true;
     }
 
-    public void EndWorking()
+    public void EndWorking(object? owner = null)
     {
-        _work = null;
-        if (_working) Toast.IsOpen = _working = false;
+        if (_work.RemoveAll(w => w.Owner == (owner ?? this)) == 0 || !_working) return;
+        if (_work.Count > 0) ShowWork();
+        else Toast.IsOpen = _working = false;
     }
 
     private void EndToast()
     {
         _toastTimer.Stop();
-        if (Toast.IsOpen && _work is { } work) ShowWorking(work.Message, work.Action, work.Run); // not when the user closed it
+        if (Toast.IsOpen && _work.Count > 0) ShowWork(); // not when the user closed it
         else Toast.IsOpen = false;
     }
 
