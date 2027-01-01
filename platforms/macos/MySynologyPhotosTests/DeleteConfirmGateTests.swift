@@ -27,7 +27,7 @@ struct DeleteConfirmGateTests {
 
     @Test func confirmDeleteWithoutARequestCallsNothing() async {
         let (controller, fake) = makeDelete()
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
@@ -35,15 +35,15 @@ struct DeleteConfirmGateTests {
         let (controller, fake) = makeDelete()
         await controller.requestDelete(ids: [1, 2])
         controller.cancelDelete()
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
     @Test func confirmingTwiceDeletesOnce() async {
         let (controller, fake) = makeDelete()
         await controller.requestDelete(ids: [1])
-        await controller.confirmDelete(space: .personal) {}
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 1)
     }
 
@@ -65,7 +65,7 @@ struct DeleteConfirmGateTests {
         #expect(controller.isShowingRecycleBinOff)
         #expect(controller.pendingDeleteCount == 0)
         // Even a stray confirm (e.g. a stale button press) must not delete.
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
@@ -77,7 +77,7 @@ struct DeleteConfirmGateTests {
         await controller.requestDelete(ids: [1])
         fake.recycleBinStatusResult = .success(.disabled)
         await controller.requestDelete(ids: [2])
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
@@ -89,7 +89,7 @@ struct DeleteConfirmGateTests {
         #expect(!controller.isShowingRecycleBinOff)
         #expect(controller.pendingRecycleBinStatus == .enabled)
         #expect(fake.deleteAssetsCallCount == 0)
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 1)
         #expect(fake.lastDeleteAssetsIds == [4])
     }
@@ -106,7 +106,7 @@ struct DeleteConfirmGateTests {
         #expect(message.contains("could not confirm"))
         #expect(message.contains("permanent"))
         #expect(!message.contains("can be restored"))
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 1)
         #expect(fake.lastDeleteAssetsIds == [5, 6])
     }
@@ -116,14 +116,14 @@ struct DeleteConfirmGateTests {
         fake.recycleBinStatusResult = .success(.unknown)
         await controller.requestDelete(ids: [5])
         controller.cancelDelete()
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
     @Test func recycleBinStatusIsFetchedOnEveryRequest() async {
         let (controller, fake) = makeDelete()
         await controller.requestDelete(ids: [1])
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.recycleBinStatusCallCount == 1)
         // The user turns the bin off in DSM between two deletes: the second
         // request must see it, not a remembered "enabled".
@@ -132,7 +132,7 @@ struct DeleteConfirmGateTests {
         #expect(fake.recycleBinStatusCallCount == 2)
         #expect(!controller.isShowingDeleteConfirm)
         #expect(controller.isShowingRecycleBinOff)
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 1)
     }
 
@@ -142,7 +142,7 @@ struct DeleteConfirmGateTests {
         await controller.requestDelete(ids: [1])
         #expect(!controller.isShowingDeleteConfirm)
         #expect(controller.errorMessage != nil)
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(fake.deleteAssetsCallCount == 0)
     }
 

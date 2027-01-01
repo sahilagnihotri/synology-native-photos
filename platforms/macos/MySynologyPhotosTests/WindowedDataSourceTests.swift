@@ -604,4 +604,117 @@ struct WindowedDataSourceTests {
         await ds.setRemoteFilter(space: .personal, personId: 42, geocodingId: nil, startTime: nil, endTime: nil)
         #expect(ds.space == .personal)
     }
+
+    // MARK: - Generations and resolving a selection
+
+    private func library(_ count: Int, pageSize: Int = 50) async -> (WindowedDataSource, FakePhotosCore) {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<count).map { asset(Int64($0)) }
+        fake.progressBySpace[.personal] = CrawlProgress(
+            space: .personal, done: UInt64(count), total: UInt64(count), complete: true)
+        let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: pageSize)
+        await ds.refreshCount()
+        return (ds, fake)
+    }
+
+    /// R5-3: an answer for the previous source must not land in the new one.
+    @Test func aPageThatArrivesAfterASwitchIsDropped() async {
+        let (ds, fake) = await library(10)
+        fake.assetsForKeyword["dog"] = [asset(900)]
+        await ds.setSearch("dog")
+        fake.onSearchCall = { await ds.setCollection(.favorites) }
+        let rows = await ds.loadWindow(offset: 0, limit: 50)
+        #expect(rows.isEmpty)
+        #expect(ds.residentItem(at: 0) == nil)
+        #expect(ds.totalCount == 0)
+        #expect(!ds.isReady)
+    }
+
+    @Test func aFailureThatArrivesAfterASwitchIsDropped() async {
+        let (ds, fake) = await library(10)
+        fake.searchAssetsFilteredResult = .failure(.Network(message: "dropped"))
+        await ds.setSearch("dog")
+        fake.onSearchCall = { await ds.setCollection(.favorites) }
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(ds.loadError == nil)
+    }
+
+    /// R5-10: idle prefetch ticks ask for the same rows over and over.
+    @Test func ensureLoadedReadsNothingWhenTheRowsAreHere() async {
+        let (ds, fake) = await library(0)
+        fake.assetsForKeyword["dog"] = (0..<8).map { asset(Int64($0)) }
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 5)
+        let before = fake.searchAssetsFilteredCallCount
+        await ds.ensureLoaded([0, 1, 2])
+        #expect(fake.searchAssetsFilteredCallCount == before)
+    }
+
+    @Test func ensureLoadedWaitsForAPageThatIsOnItsWay() async {
+        let (ds, fake) = await library(0)
+        fake.assetsForKeyword["dog"] = (0..<80).map { asset(Int64($0)) }
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(ds.item(at: 50) == nil) // schedules the page
+        await ds.ensureLoaded([50])
+        #expect(ds.residentItem(at: 50)?.id == 50)
+        #expect(fake.searchAssetsFilteredCallCount == 2)
+    }
+
+    @Test func resolveLoadsTheRowsThatWereNeverScrolledTo() async {
+        let (ds, _) = await library(120)
+        await ds.loadWindow(offset: 0, limit: 50)
+        let found = await ds.resolve(Array(0..<120), generation: ds.generation, shown: [:])
+        #expect(found?.map(\.id) == (0..<120).map(Int64.init))
+    }
+
+    @Test func resolveGivesNothingAfterAReload() async {
+        let (ds, _) = await library(10)
+        await ds.loadWindow(offset: 0, limit: 50)
+        let before = ds.generation
+        await ds.reload()
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(await ds.resolve([0], generation: before, shown: [:]) == nil)
+    }
+
+    @Test func resolveGivesNothingWhenTheListChangesWhileItLoads() async {
+        let (ds, fake) = await library(0)
+        fake.assetsForKeyword["dog"] = (0..<80).map { asset(Int64($0)) }
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.onSearchCall = { await ds.setCollection(.favorites) }
+        #expect(await ds.resolve([0, 50], generation: ds.generation, shown: [:]) == nil)
+    }
+
+    @Test func resolveGivesNothingWhenAnotherPhotoIsThereThanTheUserSaw() async {
+        let (ds, _) = await library(10)
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(await ds.resolve([3], generation: ds.generation, shown: [3: 3])?.map(\.id) == [3])
+        #expect(await ds.resolve([3], generation: ds.generation, shown: [3: 4]) == nil)
+    }
+
+    @Test func resolveGivesNothingForAPartOfTheSelection() async {
+        let (ds, fake) = await library(0)
+        fake.assetsForKeyword["dog"] = (0..<80).map { asset(Int64($0)) }
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.searchAssetsFilteredResult = .failure(.Network(message: "dropped"))
+        #expect(await ds.resolve([0, 50], generation: ds.generation, shown: [:]) == nil)
+    }
+
+    @Test func resolveGivesNothingWhenAPhotoIsThereTwice() async {
+        let (ds, _) = await library(0)
+        await ds.setFixedAssets(space: .personal, assets: [asset(1), asset(1)])
+        #expect(await ds.resolve([0, 1], generation: ds.generation, shown: [:]) == nil)
+    }
+
+    /// Select All over a live source includes its spare trailing cell.
+    @Test func resolveLeavesOutTheSpareCellThatHasNoPhoto() async {
+        let (ds, fake) = await library(0)
+        fake.assetsForKeyword["dog"] = (0..<50).map { asset(Int64($0)) }
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(ds.totalCount == 51)
+        #expect(await ds.resolve(Array(0..<51), generation: ds.generation, shown: [:])?.count == 50)
+    }
 }

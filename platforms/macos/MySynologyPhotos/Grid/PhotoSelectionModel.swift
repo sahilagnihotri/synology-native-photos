@@ -20,8 +20,25 @@ import Observation
 final class PhotoSelectionModel {
     private(set) var selected: Set<Int> = []
     private(set) var anchor: Int?
+    /// The id of the photo on screen at a place, or nil when none is.
+    @ObservationIgnored var identify: ((Int) -> Int64?)?
+    /// What the user saw at each selected place when they selected it. A list
+    /// can load again under the old pictures, and then another photo sits there.
+    @ObservationIgnored private(set) var shown: [Int: Int64] = [:]
 
     init() {}
+
+    /// `kept` places stay as the user saw them, the others are looked at now.
+    private func set(_ items: Set<Int>, keeping kept: Set<Int> = []) {
+        if let identify {
+            var next: [Int: Int64] = [:]
+            for index in items {
+                if let id = kept.contains(index) ? shown[index] : identify(index) { next[index] = id }
+            }
+            shown = next
+        }
+        selected = items
+    }
 
     var count: Int { selected.count }
     var isEmpty: Bool { selected.isEmpty }
@@ -31,7 +48,7 @@ final class PhotoSelectionModel {
     /// Plain click: selects exactly `index`, replacing any previous
     /// selection, and moves the anchor to it.
     func click(_ index: Int) {
-        selected = [index]
+        set([index])
         anchor = index
     }
 
@@ -40,11 +57,7 @@ final class PhotoSelectionModel {
     /// following shift-click still ranges from the last plain click, not
     /// from this toggle).
     func toggle(_ index: Int) {
-        if selected.contains(index) {
-            selected.remove(index)
-        } else {
-            selected.insert(index)
-        }
+        set(selected.symmetricDifference([index]), keeping: selected)
     }
 
     /// Shift-click: selects every index between the anchor and `index`
@@ -59,7 +72,7 @@ final class PhotoSelectionModel {
             return
         }
         let range = anchor <= index ? anchor...index : index...anchor
-        selected = Set(range)
+        set(Set(range), keeping: selected.subtracting([index]))
     }
 
     /// Cmd-A: selects every index in `0..<count`. The anchor moves to the
@@ -67,11 +80,11 @@ final class PhotoSelectionModel {
     /// how Photos behaves after Select All.
     func selectAll(count: Int) {
         guard count > 0 else {
-            selected = []
+            set([])
             anchor = nil
             return
         }
-        selected = Set(0..<count)
+        set(Set(0..<count))
         anchor = count - 1
     }
 
@@ -81,7 +94,7 @@ final class PhotoSelectionModel {
     /// shift-click behave like a fresh plain click instead of resuming from
     /// where the user last was.
     func clear() {
-        selected = []
+        set([])
     }
 
     /// A stable, sorted view of the current selection, for callers (the

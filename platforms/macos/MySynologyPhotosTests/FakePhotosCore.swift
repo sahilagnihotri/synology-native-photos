@@ -159,7 +159,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     var searchAssetsFilteredResult: Result<[Asset], CoreError>?
     /// Runs inside every search call, before it answers; lets a test change
     /// state (clear the search box, retype) while a search is in flight.
-    var onSearchCall: (@MainActor () -> Void)?
+    var onSearchCall: (@MainActor () async -> Void)?
 
     /// Canned rows returned by `filterItemsRemote` (the server-side
     /// People/Geolocation + date filter), windowed the same way as the other

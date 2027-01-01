@@ -104,6 +104,14 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// a stale snapshot captured at the deferred call site.
     private var pendingSnapshotNeeded = false
 
+    // What is on screen, as of the last `applySnapshot()`. The data source can
+    // be ahead of it (a reload under the old pictures), so a click is mapped
+    // with these and not with the data source's current state.
+    private var appliedSections: GridDateSections?
+    private var appliedItems: [AssetItemID] = []
+    private var appliedGeneration = -1
+    private var appliedRevision = -1
+
     /// Invoked with the absolute grid index behind a newly (plain-)
     /// selected cell, or `nil` on deselect. Index rather than `Asset`
     /// directly, so the caller (the detail viewer) can page by index
@@ -163,7 +171,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// sections falls back to `indexPath.item`, which cannot make an
     /// out-of-range read worse than the flat case already could.
     private func absoluteIndex(for indexPath: IndexPath) -> Int {
-        if let sections = dataSource.dateSections,
+        if let sections = appliedSections,
            let absolute = sections.absoluteIndex(section: indexPath.section, item: indexPath.item) {
             return absolute
         }
@@ -176,7 +184,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// space back into the collection view's own `(section, item)` coordinates
     /// for scrolling and highlighting.
     private func indexPath(forAbsolute absolute: Int) -> IndexPath {
-        if let sections = dataSource.dateSections,
+        if let sections = appliedSections,
            let pos = sections.position(forAbsolute: absolute) {
             return IndexPath(item: pos.item, section: pos.section)
         }
@@ -203,7 +211,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// The formatted date title for a section, read from the current section
     /// geometry. Empty for the flat fallback (which shows no header at all).
     private func headerTitle(forSection section: Int) -> String {
-        guard let sections = dataSource.dateSections, section < sections.sections.count else { return "" }
+        guard let sections = appliedSections, section < sections.sections.count else { return "" }
         return DateSectionFormatter.headerTitle(dayStart: sections.sections[section].dayStart)
     }
 
@@ -212,6 +220,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         self.cache = cache
         self.client = client
         super.init(nibName: nil, bundle: nil)
+        selection.identify = { [weak self] in self?.shownId(at: $0) }
     }
 
     required init?(coder: NSCoder) {
@@ -427,26 +436,20 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         syncSelectionHighlight()
     }
 
-    /// Resolves the current selection's absolute grid indices to the server
-    /// asset ids of the rows actually loaded, for a bulk action (move to
-    /// Recently Deleted, restore, permanent delete). Reads through the data
-    /// source's non-scheduling `residentItem(at:)`, so an index whose page
-    /// has not loaded yet contributes nothing: a bulk action only ever
-    /// targets rows the user can actually see, and reading the selection
-    /// never triggers a wave of page loads. Sorted so the resulting id list
-    /// is deterministic (matching the grid's own row order) rather than the
-    /// selection set's arbitrary iteration order.
-    func selectedAssetIds() -> [Int64] {
-        selectedAssets().map(\.id)
+    /// The id of the photo on screen at a place, or nil for a row that is not
+    /// loaded yet (its placeholder id is negative).
+    private func shownId(at index: Int) -> Int64? {
+        guard appliedItems.indices.contains(index), appliedItems[index].serverId >= 0 else { return nil }
+        return appliedItems[index].serverId
     }
 
-    /// The resident `Asset`s behind the current selection, in grid row order.
-    /// Same resolution discipline as `selectedAssetIds()` (only rows already
-    /// loaded, never scheduling a fetch), used by the delete flow to capture
-    /// both the ids to delete and the filenames a later Cmd-Z undo matches
-    /// against the recycle bin.
-    func selectedAssets() -> [Asset] {
-        selection.sortedIndices.compactMap { dataSource.residentItem(at: $0) }
+    /// The photos behind the whole selection, in grid order, for an action on
+    /// them. Loads the ones that are not loaded yet (Select All reaches far
+    /// past what was scrolled to). `nil` when they cannot all be loaded or are
+    /// not what the user saw: then the action must do nothing.
+    func resolveSelection() async -> [Asset]? {
+        await dataSource.resolve(
+            selection.sortedIndices, generation: appliedGeneration, shown: selection.shown)
     }
 
     /// Double-click opens the detail viewer on the clicked cell. Maps the
@@ -651,6 +654,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         // then never refreshed after the barrier flips would otherwise keep
         // reporting stale readiness forever.
         snapshotIsComplete = dataSource.isReady
+        appliedGeneration = dataSource.generation
+        appliedRevision = dataSource.revision
 
         // Compute the proposed section identifiers and, per section, its item
         // identity list. For the space-backed library grid the section
@@ -688,6 +693,9 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             }
             proposedItems.append(ids)
         }
+
+        appliedSections = proposedSections.first == .flat ? nil : dataSource.dateSections
+        appliedItems = proposedItems.flatMap { $0 }
 
         // No-op guard (the original flicker fix, now section-aware): skip the
         // apply entirely when the section identifiers AND every section's item
@@ -754,30 +762,16 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         diffable?.snapshot().numberOfItems ?? 0
     }
 
-    /// `NSCollectionViewPrefetching`: as the collection view reports index
-    /// paths it expects to need soon, load the page(s) covering the lowest
-    /// requested index.
-    ///
-    /// AppKit calls this repeatedly even while the grid is sitting
-    /// completely idle with no scrolling at all, not only when new index
-    /// paths are actually about to come into view. `applySnapshot()`'s own
-    /// no-op guard (see its doc comment) already makes a redundant call
-    /// cheap and non-visual, which is the primary fix; skipping the call
-    /// here when `loadWindow` returned no rows is the second half the brief
-    /// asks for, avoiding even the pointless `Task` hop and identifier
-    /// rebuild on the common idle tick where the page was already resident.
+    /// `NSCollectionViewPrefetching`: loads the pages of the cells that come
+    /// into view soon. AppKit calls this repeatedly even while the grid is
+    /// idle, so a loaded page is not read again, and the snapshot is only
+    /// rebuilt when a row or the total changed since the last one (a live
+    /// source also changes its total for an empty page).
     func collectionView(_ collectionView: NSCollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        // Index paths arrive in per-section coordinates; page against the
-        // lowest ABSOLUTE index they cover so the covering window is loaded
-        // regardless of which day sections the upcoming cells fall in.
-        guard let minIndex = indexPaths.map({ absoluteIndex(for: $0) }).min() else { return }
-        let offset = (minIndex / dataSource.pageSize) * dataSource.pageSize
+        let indices = indexPaths.map { absoluteIndex(for: $0) }
         Task {
-            let countBefore = dataSource.totalCount
-            let rows = await dataSource.loadWindow(offset: offset, limit: dataSource.pageSize)
-            // A live source also changes its total as pages arrive (the spare
-            // trailing cell appears or disappears), even for an empty page.
-            guard !rows.isEmpty || dataSource.totalCount != countBefore else { return }
+            await dataSource.ensureLoaded(indices)
+            guard dataSource.revision != appliedRevision else { return }
             await applySnapshot()
         }
     }
@@ -886,7 +880,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         layout collectionViewLayout: NSCollectionViewLayout,
         referenceSizeForHeaderInSection section: Int
     ) -> NSSize {
-        guard dataSource.dateSections != nil else { return .zero }
+        guard appliedSections != nil else { return .zero }
         return NSSize(width: collectionView.bounds.width, height: Self.headerHeight)
     }
 

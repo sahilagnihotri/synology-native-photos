@@ -121,7 +121,14 @@ final class WindowedDataSource {
     /// core, so a page already in flight or already loaded is never
     /// re-fetched just because a second cell in the same page is queried.
     private var loadedPages: Set<Int> = []
-    private var pagesInFlight: Set<Int> = []
+    /// Running page loads, so a second caller waits for the first one's answer.
+    private var pagesInFlight: [Int: Task<Void, Never>] = [:]
+    /// Changes whenever places stop meaning the same photos (another source, a
+    /// reload). An answer asked for in an older generation is dropped.
+    private(set) var generation = 0
+    /// Changes whenever a row or the total changes, so the grid can tell an
+    /// idle prefetch tick from news.
+    private(set) var revision = 0
     /// Set by `reload()` for a live source: its total came from before the
     /// reload and must be replaced, not raised, by the first page 0 read.
     private var totalIsStale = false
@@ -139,20 +146,24 @@ final class WindowedDataSource {
     /// are instead driven entirely by `loadWindow`'s own page-size
     /// heuristic, updated as pages arrive.
     func refreshCount() async {
+        let asked = generation
+        defer { revision += 1 }
         switch source {
         case .space(let space):
             do {
                 let count = try await client.assetCount(space: space)
-                totalCount = Int(count)
                 let progress = try await client.crawlProgress(space: space)
-                isReady = progress.complete
                 // Same DB snapshot as the count above: the histogram's counts
                 // sum to `assetCount`, so `dateSections.totalCount` matches
                 // `totalCount` and the grid's section geometry stays in step
                 // with the flat count it pages by.
                 let histogram = try await client.dateHistogram(space: space)
+                guard asked == generation else { return }
+                totalCount = Int(count)
+                isReady = progress.complete
                 dateSections = GridDateSections(histogram: histogram)
             } catch {
+                guard asked == generation else { return }
                 totalCount = 0
                 isReady = false
                 dateSections = nil
@@ -165,6 +176,7 @@ final class WindowedDataSource {
                     takenAfter: query.takenAfter,
                     takenBefore: query.takenBefore,
                     minRating: query.minRating)
+                guard asked == generation else { return }
                 totalCount = Int(count)
                 // A filtered read is a local-index read like `fetchAssets`:
                 // the count is authoritative the instant we have it, so the
@@ -174,6 +186,7 @@ final class WindowedDataSource {
                 isReady = true
                 dateSections = nil
             } catch {
+                guard asked == generation else { return }
                 totalCount = 0
                 isReady = false
                 dateSections = nil
@@ -201,24 +214,20 @@ final class WindowedDataSource {
     @discardableResult
     func loadWindow(offset: Int, limit: Int) async -> [Asset] {
         guard offset >= 0, limit > 0 else { return [] }
+        let asked = generation
         do {
             let rows: [Asset]
+            // A live source has no local count, see `noteLivePage`.
+            var isLive = false
             switch source {
             case .space(let space):
                 rows = try await client.fetchAssets(space: space, offset: UInt32(offset), limit: UInt32(limit))
             case .collection(let collection):
                 rows = try await client.fetchAssetsFor(collection: collection, offset: UInt32(offset), limit: UInt32(limit))
-                // No local index/crawl barrier for a discovery collection:
-                // estimate totalCount/isReady the same way the Rust
-                // ApiPageSource does for the initial crawl. A full page
-                // means there may be more rows beyond it; a short page
-                // (fewer rows than asked for) means this was the last one.
-                noteLivePage(offset: offset, rows: rows.count, limit: limit)
+                isLive = true
             case .search(let keyword, let filters):
                 rows = try await client.searchAssetsFiltered(keyword: keyword, filters: filters, offset: UInt32(offset), limit: UInt32(limit))
-                // Same live-fetch, no-local-index estimate as `.collection`
-                // above: a search has no crawl barrier or grand total either.
-                noteLivePage(offset: offset, rows: rows.count, limit: limit)
+                isLive = true
             case .filter(let space, let query):
                 // Like `.space`, a local read whose count/readiness are owned
                 // by `refreshCount` (from `filterCount`), so this only fetches
@@ -240,10 +249,7 @@ final class WindowedDataSource {
                     geocodingId: geocodingId,
                     offset: UInt32(offset),
                     limit: UInt32(limit))
-                // Same live-fetch, no-local-index estimate as `.collection`/
-                // `.search`: a full page means there may be more, a short page
-                // means this was the last one.
-                noteLivePage(offset: offset, rows: rows.count, limit: limit)
+                isLive = true
             case .fixed(_, let assets):
                 // Served straight from the in-memory array; count/readiness are
                 // owned by `refreshCount` (from the array length), so this only
@@ -252,10 +258,16 @@ final class WindowedDataSource {
                 let upper = min(offset + limit, assets.count)
                 rows = lower < upper ? Array(assets[lower..<upper]) : []
             }
+            // The source changed or was reloaded meanwhile: these rows belong
+            // to places that mean other photos now.
+            guard asked == generation else { return [] }
+            if isLive { noteLivePage(offset: offset, rows: rows.count, limit: limit) }
+            if !rows.isEmpty { revision += 1 }
             for (i, asset) in rows.enumerated() { resident[offset + i] = asset }
             markPagesLoaded(coveringOffset: offset, limit: rows.count)
             return rows
         } catch {
+            guard asked == generation else { return [] }
             switch source {
             case .collection, .search, .remoteFilter:
                 loadError = (error as? CoreError)?.userMessage ?? "Could not load these photos."
@@ -280,13 +292,52 @@ final class WindowedDataSource {
     }
 
     /// Read-only lookup of an already-resident row that NEVER schedules a
-    /// page load for a missing one (unlike `item(at:)`). Used by the delete
-    /// action that resolves the current selection's absolute indices to asset
-    /// ids: it must only ever target rows the user can actually see (already
-    /// loaded), and must never kick off a wave of page loads as a side effect
-    /// of merely reading which rows are selected (e.g. after Select All on a
-    /// large library).
+    /// page load for a missing one (unlike `item(at:)`).
     func residentItem(at index: Int) -> Asset? { resident[index] }
+
+    /// The photos behind a selection, in grid order, for an action on them.
+    /// Loads what is missing. Returns `nil` when they cannot all be loaded or
+    /// the list changed meanwhile: acting on a part, or on whatever moved into
+    /// those places, would be wrong.
+    ///
+    /// - Parameters:
+    ///   - asked: the `generation` the places were selected in.
+    ///   - shown: the photos the user saw there, by id. Another one there now
+    ///     also gives `nil`.
+    func resolve(_ indices: [Int], generation asked: Int, shown: [Int: Int64]) async -> [Asset]? {
+        guard asked == generation else { return nil }
+        let missing = Set(indices.filter { resident[$0] == nil }.map(pageIndex(for:)))
+        for page in missing.sorted() {
+            await loadPage(page)
+            guard asked == generation else { return nil }
+        }
+        var found: [Asset] = []
+        var ids: Set<Int64> = []
+        for index in indices.sorted() {
+            guard let asset = resident[index] else {
+                // The spare cell after a full page of a live source (see
+                // `noteLivePage`) turned out to have no photo.
+                if index >= totalCount, shown[index] == nil { continue }
+                return nil
+            }
+            if let seen = shown[index], seen != asset.id { return nil }
+            // Places moved between two pages when a photo is there twice.
+            guard ids.insert(asset.id).inserted else { return nil }
+            found.append(asset)
+        }
+        return found
+    }
+
+    /// Makes sure these rows are loaded. Rows that are here are not read
+    /// again, and a page that is on its way is waited for.
+    func ensureLoaded(_ indices: [Int]) async {
+        let asked = generation
+        let missing = indices.filter { resident[$0] == nil && $0 < totalCount }
+        for page in Set(missing.map(pageIndex(for:))).sorted() {
+            guard asked == generation else { return }
+            await loadPage(page)
+        }
+    }
 
     /// True when the data source is currently windowing `space`'s plain
     /// library, as opposed to a search, collection, filter or fixed set.
@@ -422,9 +473,12 @@ final class WindowedDataSource {
         }
         loadError = nil
         isReady = true
+        revision += 1
     }
 
     private func resetResident() {
+        generation += 1
+        revision += 1
         loadError = nil
         totalIsStale = false
         resident.removeAll()
@@ -438,19 +492,26 @@ final class WindowedDataSource {
 
     private func schedulePageLoad(containing index: Int) {
         let page = pageIndex(for: index)
-        guard !loadedPages.contains(page), !pagesInFlight.contains(page) else { return }
-        pagesInFlight.insert(page)
-        let offset = page * pageSize
-        let limit = pageSize
-        let requestSource = source
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.pagesInFlight.remove(page) }
-            // The source may have changed while this fetch was in flight;
-            // discard results that no longer belong to the active source.
-            guard self.source == requestSource else { return }
-            _ = await self.loadWindow(offset: offset, limit: limit)
+        guard !loadedPages.contains(page), pagesInFlight[page] == nil else { return }
+        startPageLoad(page)
+    }
+
+    /// Loads a page, or waits for the load of it that is already running.
+    private func loadPage(_ page: Int) async {
+        await (pagesInFlight[page] ?? startPageLoad(page)).value
+    }
+
+    @discardableResult
+    private func startPageLoad(_ page: Int) -> Task<Void, Never> {
+        let asked = generation
+        let task = Task { @MainActor [weak self] in
+            guard let self, asked == self.generation else { return }
+            await self.loadWindow(offset: page * self.pageSize, limit: self.pageSize)
+            // After a reset this entry is the new generation's.
+            if asked == self.generation { self.pagesInFlight[page] = nil }
         }
+        pagesInFlight[page] = task
+        return task
     }
 
     private func markPagesLoaded(coveringOffset offset: Int, limit: Int) {

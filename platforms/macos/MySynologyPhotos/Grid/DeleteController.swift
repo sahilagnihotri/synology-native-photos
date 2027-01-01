@@ -29,10 +29,15 @@ final class DeleteController {
     /// Drives the "Delete Photo(s)?" confirm. Set true by `requestDelete`;
     /// the view binds an alert to it.
     var isShowingDeleteConfirm = false
-    /// The ids captured when the confirm was raised, deleted on
+    /// The photos captured when the confirm was raised, deleted on
     /// `confirmDelete`. Never acted on until the user confirms.
-    private(set) var pendingDeleteIds: [Int64] = []
-    var pendingDeleteCount: Int { pendingDeleteIds.count }
+    private(set) var pendingDelete: [Asset] = []
+    /// The space they are in, captured with them: the grid may show another
+    /// one by the time the user answers.
+    private(set) var pendingSpace: Space = .personal
+    var pendingDeleteCount: Int { pendingDelete.count }
+    /// A request is being prepared. Another one must not replace it.
+    private var isPreparing = false
     /// The recycle bin status read for the pending request; picks the confirm
     /// wording. Never `.disabled` while a confirm is up, since a disabled bin
     /// never raises one.
@@ -40,25 +45,20 @@ final class DeleteController {
     /// Drives the "recycle bin is off" notice raised instead of the confirm
     /// when DSM reports the home recycle bin disabled.
     var isShowingRecycleBinOff = false
-    /// The filenames captured alongside `pendingDeleteIds`, index-aligned to
-    /// them, so a confirmed delete can remember which files to look for in
-    /// the recycle bin if the user immediately hits Cmd-Z to undo. Empty when
-    /// the caller did not supply names (nothing to undo in that case).
-    private(set) var pendingDeleteFilenames: [String] = []
 
-    /// The filenames of the most recent SUCCESSFUL delete, kept so a single
-    /// Cmd-Z can restore them from the recycle bin. Overwritten by the next
-    /// successful delete and cleared once an undo runs, so only ever the
-    /// single most-recent delete is undoable (matching Apple Photos).
-    private(set) var lastDeletedFilenames: [String] = []
+    /// The photos of the most recent delete, kept so a single Cmd-Z can
+    /// restore them from the recycle bin. Dropped when the next delete starts
+    /// and when an undo ran, so an undo never brings back an older delete.
+    private(set) var lastDeleted: [Asset] = []
+    private var isUndoing = false
     /// The asset ids of the most recent SUCCESSFUL delete. Kept so a caller can
     /// reconcile an in-memory view (e.g. a map-cluster grid backed by a fixed
     /// asset set) against exactly what was just removed, without re-querying.
-    /// Overwritten by the next successful delete, same lifetime as
-    /// `lastDeletedFilenames`.
+    /// Overwritten by the next successful delete, unlike
+    /// `lastDeleted` also for the Shared space.
     private(set) var lastDeletedIds: [Int64] = []
     /// Whether there is a just-deleted set the next Cmd-Z can bring back.
-    var canUndoDelete: Bool { !lastDeletedFilenames.isEmpty }
+    var canUndoDelete: Bool { !lastDeleted.isEmpty && !isUndoing }
 
     /// Surfaced to the user when the delete throws (e.g. auth expiry mid
     /// action). Nil while there is nothing to report.
@@ -66,15 +66,26 @@ final class DeleteController {
 
     init(client: PhotosCoreClient) { self.client = client }
 
-    /// Step 1: records the ids to delete and raises the confirm. Never calls
-    /// `deleteAssets`. A no-op on an empty selection so an empty confirm can
-    /// never appear. Shared verbatim by the grid and the full-photo detail
-    /// viewer: both resolve their target to asset ids and call this.
-    ///
-    /// `filenames` (index-aligned to `ids`) is optional so existing call
-    /// sites keep compiling; when supplied it is what a later Cmd-Z undo
-    /// matches against the recycle bin. Undo is simply unavailable when it is
-    /// omitted.
+    /// The grid's delete: gets the photos behind the selection, which may
+    /// have to load first, then goes on like `requestDelete(_:in:)`. A
+    /// selection that does not resolve deletes nothing and says so.
+    func requestDelete(in space: Space, resolving photos: () async -> [Asset]?) async {
+        guard !isPreparing else { return }
+        isPreparing = true
+        defer { isPreparing = false }
+        guard let assets = await photos() else {
+            errorMessage = Self.selectionChangedMessage
+            return
+        }
+        await prepare(assets, in: space)
+    }
+
+    static let selectionChangedMessage =
+        "The selected photos changed or could not all be loaded, so nothing was deleted. Select them again."
+
+    /// Step 1: records the photos to delete and raises the confirm. Never
+    /// calls `deleteAssets`. A no-op for no photos, so an empty confirm can
+    /// never appear.
     ///
     /// Before raising the confirm it reads the DSM recycle bin setting, fresh
     /// on every request (never cached, since the user can flip it in DSM at
@@ -83,9 +94,16 @@ final class DeleteController {
     /// explains why instead. Unknown still raises the confirm, with wording
     /// that says the delete may be permanent. If the check itself throws,
     /// nothing is raised and `errorMessage` is set.
-    func requestDelete(ids: [Int64], filenames: [String] = []) async {
-        guard !ids.isEmpty else { return }
-        let status: RecycleBinStatus
+    func requestDelete(_ assets: [Asset], in space: Space) async {
+        guard !isPreparing else { return }
+        isPreparing = true
+        defer { isPreparing = false }
+        await prepare(assets, in: space)
+    }
+
+    private func prepare(_ assets: [Asset], in space: Space) async {
+        guard !assets.isEmpty else { return }
+        var status: RecycleBinStatus
         do {
             status = try await client.recycleBinStatus()
         } catch {
@@ -98,33 +116,34 @@ final class DeleteController {
             isShowingRecycleBinOff = true
             return
         }
-        pendingDeleteIds = ids
-        pendingDeleteFilenames = filenames
+        // DSM answers for home folders only. Shared photos have another bin.
+        if space != .personal { status = .unknown }
+        pendingDelete = assets
+        pendingSpace = space
         pendingRecycleBinStatus = status
         isShowingDeleteConfirm = true
     }
 
-    /// Step 2: the user confirmed. Deletes the pending ids from the library
+    /// Step 2: the user confirmed. Deletes the pending photos from the library
     /// (recoverable via the recycle bin), clears the confirm, then runs
     /// `onDone` (the caller's grid refresh / viewer close) only after the
     /// delete succeeds. On failure nothing is refreshed and `errorMessage`
-    /// is set. On success the captured filenames become the pending undo,
-    /// replacing any earlier one.
-    func confirmDelete(space: Space, onDone: () async -> Void) async {
-        let ids = pendingDeleteIds
-        let filenames = pendingDeleteFilenames
+    /// is set. On success the photos become the pending undo.
+    func confirmDelete(onDone: () async -> Void) async {
+        let assets = pendingDelete
+        let space = pendingSpace
         let status = pendingRecycleBinStatus
-        isShowingDeleteConfirm = false
-        pendingDeleteIds = []
-        pendingDeleteFilenames = []
-        pendingRecycleBinStatus = .unknown
+        cancelDelete()
         // A disabled recycle bin never raises a confirm; refuse here too so no
         // path can turn the everyday delete into a permanent one.
-        guard !ids.isEmpty, status != .disabled else { return }
+        guard !assets.isEmpty, status != .disabled else { return }
+        // Whatever happens now, an undo must never restore an older delete.
+        lastDeleted = []
         do {
-            try await client.deleteAssets(space: space, assetIds: ids)
-            lastDeletedFilenames = filenames
-            lastDeletedIds = ids
+            try await client.deleteAssets(space: space, assetIds: assets.map(\.id))
+            // Undo looks in the home recycle bin, so not for shared photos.
+            if space == .personal { lastDeleted = assets }
+            lastDeletedIds = assets.map(\.id)
             await onDone()
         } catch {
             errorMessage = (error as? CoreError)?.userMessage ?? "Could not delete the selected items."
@@ -164,68 +183,69 @@ final class DeleteController {
     /// The user dismissed the confirm. Clears state; never calls the core.
     func cancelDelete() {
         isShowingDeleteConfirm = false
-        pendingDeleteIds = []
-        pendingDeleteFilenames = []
+        pendingDelete = []
         pendingRecycleBinStatus = .unknown
     }
 
     // MARK: - Undo the last delete (best-effort, via the recycle bin)
 
-    /// Brings back the most recently deleted set (Cmd-Z): reads the recycle
-    /// bin, finds the newest entries matching the remembered filenames, and
-    /// restores exactly those. A safe no-op when there is nothing to undo or
-    /// nothing in the bin matches (e.g. the entries were restored or purged
-    /// elsewhere). Runs `onDone` (the caller's library refresh) only after a
-    /// restore actually happened. The pending undo is cleared on success and
-    /// on a no-match, but kept on a thrown error so the user can retry.
+    /// Brings back the last delete (Cmd-Z): finds its photos in the recycle
+    /// bin and restores exactly those. What cannot be told apart is left alone
+    /// and the user is sent to Recently Deleted for it. Runs `onDone` (the
+    /// caller's library refresh) only after a restore. A thrown error keeps
+    /// the undo, so the user can try again.
     func undoLastDelete(onDone: () async -> Void) async {
-        let filenames = lastDeletedFilenames
-        guard !filenames.isEmpty else { return }
+        let wanted = lastDeleted
+        guard !wanted.isEmpty, !isUndoing else { return }
+        isUndoing = true
+        defer { isUndoing = false }
         do {
-            // The just-deleted entries are the newest in the bin, so the
-            // first page more than covers them; a little headroom over the
-            // deleted count guards against unrelated concurrent deletes
-            // pushing them down slightly.
-            let fetchLimit = UInt32(max(filenames.count * 2, 200))
-            let recycled = try await client.fetchRecentlyDeleted(offset: 0, limit: fetchLimit)
-            let paths = Self.recyclePathsToRestore(forFilenames: filenames, in: recycled)
-            guard !paths.isEmpty else {
-                lastDeletedFilenames = []
-                return
+            let paths = Self.recyclePathsToRestore(for: wanted, in: try await recycleBinContents())
+            if !paths.isEmpty { try await client.restoreRecentlyDeleted(recyclePaths: paths) }
+            // Not a delete that was made meanwhile.
+            if lastDeleted == wanted { lastDeleted = [] }
+            let missing = wanted.count - paths.count
+            if missing > 0 {
+                errorMessage = "\(missing == 1 ? "1 item" : "\(missing) items") could not be matched with certainty. "
+                    + "Open Recently Deleted to restore by hand."
             }
-            try await client.restoreRecentlyDeleted(recyclePaths: paths)
-            lastDeletedFilenames = []
-            await onDone()
+            if !paths.isEmpty { await onDone() }
         } catch {
             errorMessage = (error as? CoreError)?.userMessage ?? "Could not undo the last delete."
         }
     }
 
-    /// Pure matcher (kept static so it is directly unit-testable): given the
-    /// filenames of the last delete and the current recycle-bin contents,
-    /// returns the recycle paths to restore. For each just-deleted filename
-    /// it picks the newest matching entry by `deletedAt`; when the same
-    /// filename was deleted N times, the N newest DISTINCT matching entries
-    /// are claimed rather than the same path N times. Result order follows
-    /// the delete's own filename order for determinism.
-    static func recyclePathsToRestore(forFilenames filenames: [String], in items: [RecycleItem]) -> [String] {
-        var byName: [String: [RecycleItem]] = [:]
-        for item in items {
-            byName[item.filename, default: []].append(item)
+    static let recyclePageSize: UInt32 = 1000
+    static let recycleMaximum = 10_000
+
+    /// The whole bin: it is ordered by the age of the files and not by when
+    /// they were deleted, so a file deleted just now can be on any page.
+    private func recycleBinContents() async throws -> [RecycleItem] {
+        var all: [RecycleItem] = []
+        while all.count < Self.recycleMaximum {
+            let page = try await client.fetchRecentlyDeleted(offset: UInt32(all.count), limit: Self.recyclePageSize)
+            all += page
+            if page.count < Int(Self.recyclePageSize) { break }
         }
-        for name in byName.keys {
-            byName[name]?.sort { $0.deletedAt > $1.deletedAt }
+        return all
+    }
+
+    private struct FileKey: Hashable {
+        let filename: String
+        let fileSize: UInt64
+    }
+
+    /// The recycle bin knows files, not photo ids. Names repeat (every phone
+    /// has an IMG_0001), so a file counts only when its name and size fit
+    /// exactly one entry and exactly one deleted photo.
+    static func recyclePathsToRestore(for deleted: [Asset], in items: [RecycleItem]) -> [String] {
+        let entries = Dictionary(grouping: items) { FileKey(filename: $0.filename, fileSize: $0.fileSize) }
+        let keys = deleted.map { asset in asset.fileSize.map { FileKey(filename: asset.filename, fileSize: $0) } }
+        let wanted = Dictionary(grouping: keys.compactMap { $0 }) { $0 }
+        return keys.compactMap { key in
+            guard let key, wanted[key]?.count == 1, let found = entries[key], found.count == 1 else { return nil }
+            return found[0].recyclePath
         }
-        var consumed: [String: Int] = [:]
-        var paths: [String] = []
-        for name in filenames {
-            let candidates = byName[name] ?? []
-            let index = consumed[name, default: 0]
-            guard index < candidates.count else { continue }
-            paths.append(candidates[index].recyclePath)
-            consumed[name] = index + 1
-        }
-        return paths
     }
 }
 
@@ -238,7 +258,6 @@ final class DeleteController {
 /// delete error alert.
 struct DeleteConfirmModifier: ViewModifier {
     @Bindable var controller: DeleteController
-    let space: Space
     let onDone: () async -> Void
 
     func body(content: Content) -> some View {
@@ -251,7 +270,7 @@ struct DeleteConfirmModifier: ViewModifier {
             // confirm). The Cancel button keeps its `.cancel` role, so
             // Escape still dismisses without deleting.
             Button("Delete", role: .destructive) {
-                Task { await controller.confirmDelete(space: space, onDone: onDone) }
+                Task { await controller.confirmDelete(onDone: onDone) }
             }
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("delete.confirm")
@@ -283,7 +302,7 @@ struct DeleteConfirmModifier: ViewModifier {
 
 extension View {
     /// Attaches the everyday delete confirm.
-    func deleteConfirm(_ controller: DeleteController, space: Space, onDone: @escaping () async -> Void) -> some View {
-        modifier(DeleteConfirmModifier(controller: controller, space: space, onDone: onDone))
+    func deleteConfirm(_ controller: DeleteController, onDone: @escaping () async -> Void) -> some View {
+        modifier(DeleteConfirmModifier(controller: controller, onDone: onDone))
     }
 }

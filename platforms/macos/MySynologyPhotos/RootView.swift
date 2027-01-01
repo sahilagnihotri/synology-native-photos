@@ -498,12 +498,11 @@ struct LibraryView: View {
             }
         }
         // The everyday delete confirm, shared verbatim by the grid and the
-        // full-photo detail viewer. The space is read from the data source
-        // (the current library/collection/search source). On a confirmed
+        // full-photo detail viewer. On a confirmed
         // success it closes the detail viewer if it happens to be open (a
         // no-op for a grid delete, where `detailIndex` is already nil) and
         // refreshes the current grid so the deleted rows disappear.
-        .deleteConfirm(deleteController, space: env.dataSource.space) {
+        .deleteConfirm(deleteController) {
             detailIndex = nil
             if mapClusterAssets != nil {
                 // A map cluster is a fixed in-memory snapshot, so a plain grid
@@ -555,7 +554,7 @@ struct LibraryView: View {
             // filename, so Cmd-Z can undo it); the shared `.deleteConfirm`
             // modifier closes the viewer and refreshes on a confirmed success.
             onDelete: { asset in
-                Task { await deleteController.requestDelete(ids: [asset.id], filenames: [asset.filename]) }
+                Task { await deleteController.requestDelete([asset], in: env.dataSource.space) }
             },
             // Edit opens the non-destructive crop/rotate editor for this photo.
             // Saving there uploads a NEW photo and leaves the original
@@ -1161,14 +1160,12 @@ struct LibraryView: View {
 
     // MARK: - Delete actions
 
-    /// Starts the everyday delete for the current grid selection: resolves the
-    /// selected rows to assets and raises the confirm, capturing both the ids
-    /// to delete and their filenames so a subsequent Cmd-Z can undo the
-    /// delete via the recycle bin. A no-op on an empty resolved selection.
-    /// Nothing is deleted until the user confirms.
+    /// Starts the everyday delete for the whole grid selection, also the part
+    /// that is not loaded yet. Nothing is deleted until the user confirms.
     private func requestDeleteSelected() {
-        let assets = controller.selectedAssets()
-        Task { await deleteController.requestDelete(ids: assets.map(\.id), filenames: assets.map(\.filename)) }
+        guard !controller.selection.isEmpty else { return }
+        let space = env.dataSource.space
+        Task { await deleteController.requestDelete(in: space) { await controller.resolveSelection() } }
     }
 
     /// Undoes the most recent delete (Cmd-Z), restoring those photos from the

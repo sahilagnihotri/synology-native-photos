@@ -831,4 +831,45 @@ struct PhotoGridControllerTests {
         #expect(!items[1].isEnabled)
         #expect(items[2].isEnabled, "Undo Delete stays available with nothing selected")
     }
+
+    // MARK: - Resolving the selection
+
+    private func pagedController(_ count: Int, pageSize: Int) async -> (PhotoGridController, WindowedDataSource, FakePhotosCore) {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<count).map { asset(Int64($0)) }
+        fake.progressBySpace[.personal] = CrawlProgress(
+            space: .personal, done: UInt64(count), total: UInt64(count), complete: true)
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: pageSize)
+        let controller = PhotoGridController(dataSource: ds, cache: ThumbnailCache(client: client), client: client)
+        _ = controller.view
+        await ds.refreshCount()
+        await ds.loadWindow(offset: 0, limit: pageSize)
+        await controller.applySnapshot()
+        return (controller, ds, fake)
+    }
+
+    /// A delete after Select All used to take only the photos loaded so far.
+    @Test func selectAllResolvesEveryPhotoAlsoTheOnesNotLoaded() async {
+        let (controller, _, _) = await pagedController(25, pageSize: 10)
+        controller.perform(.selectAll)
+        #expect(await controller.resolveSelection()?.count == 25)
+    }
+
+    /// R5-11: a sync put a new photo in front, the old pictures are still on
+    /// screen. What is at the selected place now is not what the user picked.
+    @Test func aSelectionFromBeforeAReloadResolvesToNothing() async {
+        let (controller, ds, fake) = await pagedController(10, pageSize: 10)
+        controller.selection.click(3)
+        fake.assets[.personal]?.insert(asset(500), at: 0)
+        await ds.reload()
+        await ds.loadWindow(offset: 0, limit: 10)
+        #expect(await controller.resolveSelection() == nil)
+        // Also once the new pictures are there and the selection was kept.
+        await controller.applySnapshot()
+        #expect(await controller.resolveSelection() == nil)
+        // A new click looks again.
+        controller.selection.click(3)
+        #expect(await controller.resolveSelection()?.map(\.id) == [ds.residentItem(at: 3)!.id])
+    }
 }

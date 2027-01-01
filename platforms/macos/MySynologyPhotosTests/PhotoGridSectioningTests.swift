@@ -93,7 +93,7 @@ struct PhotoGridSectioningTests {
         let (controller, _) = await makeSpaceController(threeDayFixture())
         controller.selection.click(1)      // last item of day A (absolute 1)
         controller.selection.shiftClick(2) // first item of day B (absolute 2)
-        #expect(controller.selectedAssetIds() == [11, 20])
+        #expect(await controller.selectedAssetIds() == [11, 20])
     }
 
     /// Right arrow steps by one absolute index, crossing cleanly from the end
@@ -111,7 +111,7 @@ struct PhotoGridSectioningTests {
     @Test func selectAllSpansEverySection() async {
         let (controller, _) = await makeSpaceController(threeDayFixture())
         controller.selection.selectAll(count: controller.snapshotItemCount())
-        #expect(controller.selectedAssetIds() == [10, 11, 20, 21, 22, 30])
+        #expect(await controller.selectedAssetIds() == [10, 11, 20, 21, 22, 30])
     }
 
     /// A discovery collection grid is never date-sectioned: it stays a single
@@ -179,7 +179,7 @@ struct PhotoGridSectioningTests {
         #expect(controller.collectionView.numberOfItems(inSection: 0) == 2)
         #expect(controller.snapshotItemCount() == 2)
         controller.selection.selectAll(count: controller.snapshotItemCount())
-        #expect(controller.selectedAssetIds() == [11, 22])
+        #expect(await controller.selectedAssetIds() == [11, 22])
     }
 
     /// Clearing the filter restores the plain, date-sectioned library: the grid
@@ -205,6 +205,6 @@ struct PhotoGridSectioningTests {
         #expect(controller.collectionView.numberOfSections == 2)
         #expect(controller.snapshotItemCount() == 5)
         controller.selection.selectAll(count: controller.snapshotItemCount())
-        #expect(controller.selectedAssetIds() == [10, 11, 20, 21, 22])
+        #expect(await controller.selectedAssetIds() == [10, 11, 20, 21, 22])
     }
 }

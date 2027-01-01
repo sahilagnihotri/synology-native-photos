@@ -50,7 +50,7 @@ struct DeleteControllerTests {
         await controller.requestDelete(ids: [10, 20, 30])
 
         var didRefresh = false
-        await controller.confirmDelete(space: .personal) { didRefresh = true }
+        await controller.confirmDelete { didRefresh = true }
 
         #expect(fake.deleteAssetsCallCount == 1)
         #expect(fake.lastDeleteAssetsIds == [10, 20, 30])
@@ -67,7 +67,7 @@ struct DeleteControllerTests {
         await controller.requestDelete(ids: [1])
 
         var didRefresh = false
-        await controller.confirmDelete(space: .personal) { didRefresh = true }
+        await controller.confirmDelete { didRefresh = true }
 
         #expect(fake.deleteAssetsCallCount == 1)
         #expect(!didRefresh)
@@ -90,7 +90,7 @@ struct DeleteControllerTests {
         #expect(fake.deleteAssetsCallCount == 0)
 
         var didClose = false
-        await controller.confirmDelete(space: .personal) { didClose = true }
+        await controller.confirmDelete { didClose = true }
 
         #expect(fake.deleteAssetsCallCount == 1)
         #expect(fake.lastDeleteAssetsIds == [4242])
@@ -126,13 +126,19 @@ struct DeleteControllerTests {
 
         controller.selection.click(0)
         controller.selection.shiftClick(2)   // selects rows 0,1,2
-        #expect(controller.selectedAssetIds() == [100, 101, 102])
+        #expect(await controller.selectedAssetIds() == [100, 101, 102])
     }
 
     // MARK: - Undo the last delete (Cmd-Z)
 
-    private func recycle(_ path: String, _ name: String, _ deletedAt: Int64) -> RecycleItem {
-        RecycleItem(recyclePath: path, filename: name, deletedAt: deletedAt, fileSize: 0, mediaKind: .photo)
+    private func recycle(_ path: String, _ name: String, _ deletedAt: Int64, size: UInt64 = 1) -> RecycleItem {
+        RecycleItem(recyclePath: path, filename: name, deletedAt: deletedAt, fileSize: size, mediaKind: .photo)
+    }
+
+    private func deleted(_ id: Int64, _ name: String, size: UInt64?) -> Asset {
+        Asset(id: id, unitId: id, cacheKey: "v", filename: name, mediaKind: .photo,
+              takenAt: nil, addedAt: nil, width: nil, height: nil,
+              fileSize: size, space: .personal, serverVersion: nil)
     }
 
     @Test func canUndoDeleteIsFalseUntilADeleteSucceeds() async {
@@ -141,26 +147,20 @@ struct DeleteControllerTests {
         await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
         // Still nothing to undo while the confirm is merely up.
         #expect(!controller.canUndoDelete)
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         #expect(controller.canUndoDelete)
     }
 
-    /// The core scenario from the brief: a last delete of [a, b] with a
-    /// recycle bin holding the newest matching entries plus older same-named
-    /// ones (and an unrelated file). Undo must restore exactly the two newest
-    /// matching paths, in the delete's own filename order, and clear the
-    /// pending undo.
-    @Test func undoLastDeleteRestoresTheNewestMatchingPathsThenClearsPendingUndo() async {
+    @Test func undoRestoresTheDeletedFilesAndNoOlderOneWithTheSameName() async {
         let (controller, fake) = makeController()
         await controller.requestDelete(ids: [1, 2], filenames: ["a.jpg", "b.jpg"])
-        await controller.confirmDelete(space: .personal) {}
-        #expect(controller.canUndoDelete)
+        await controller.confirmDelete {}
 
+        // `deletedAt` is the age of the file, so the other a.jpg looks newer.
         fake.recentlyDeleted = [
-            recycle("#recycle/a-new", "a.jpg", 200),
-            recycle("#recycle/b-new", "b.jpg", 190),
-            recycle("#recycle/a-old", "a.jpg", 100),
-            recycle("#recycle/b-old", "b.jpg", 90),
+            recycle("#recycle/a-other", "a.jpg", 900, size: 77),
+            recycle("#recycle/a", "a.jpg", 200),
+            recycle("#recycle/b", "b.jpg", 190),
             recycle("#recycle/c", "c.jpg", 210),
         ]
 
@@ -168,9 +168,34 @@ struct DeleteControllerTests {
         await controller.undoLastDelete { didRefresh = true }
 
         #expect(fake.restoreRecentlyDeletedCallCount == 1)
-        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/a-new", "#recycle/b-new"])
+        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/a", "#recycle/b"])
         #expect(didRefresh)
+        #expect(controller.errorMessage == nil)
         #expect(!controller.canUndoDelete)
+    }
+
+    @Test func undoFindsAFileThatIsNotOnTheFirstPageOfTheBin() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(ids: [1], filenames: ["old.jpg"])
+        await controller.confirmDelete {}
+        fake.recentlyDeleted = (0..<1500).map { recycle("#recycle/\($0)", "\($0).jpg", 1000) }
+            + [recycle("#recycle/old", "old.jpg", 1)]
+
+        await controller.undoLastDelete {}
+        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/old"])
+    }
+
+    @Test func undoRestoresWhatIsCertainAndReportsTheRest() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(ids: [1, 2], filenames: ["a.jpg", "b.jpg"])
+        await controller.confirmDelete {}
+        fake.recentlyDeleted = [
+            recycle("#recycle/a1", "a.jpg", 2), recycle("#recycle/a2", "a.jpg", 1),
+            recycle("#recycle/b", "b.jpg", 1),
+        ]
+        await controller.undoLastDelete {}
+        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/b"])
+        #expect(controller.errorMessage?.contains("1 item could not be matched") == true)
     }
 
     @Test func undoLastDeleteWithNothingToUndoIsAZeroCoreCallNoOp() async {
@@ -182,18 +207,18 @@ struct DeleteControllerTests {
         #expect(!didRefresh)
     }
 
-    @Test func undoLastDeleteWithNoMatchingRecycleEntryRestoresNothingAndClearsUndo() async {
+    @Test func undoLastDeleteWithNoMatchingRecycleEntryRestoresNothingAndSaysSo() async {
         let (controller, fake) = makeController()
         await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         fake.recentlyDeleted = [recycle("#recycle/x", "x.jpg", 1)]
 
         var didRefresh = false
         await controller.undoLastDelete { didRefresh = true }
 
-        #expect(fake.fetchRecentlyDeletedCallCount == 1)
         #expect(fake.restoreRecentlyDeletedCallCount == 0)
         #expect(!didRefresh)
+        #expect(controller.errorMessage?.contains("Recently Deleted") == true)
         // No point offering the same failing undo again.
         #expect(!controller.canUndoDelete)
     }
@@ -201,7 +226,7 @@ struct DeleteControllerTests {
     @Test func undoLastDeleteKeepsPendingUndoOnAThrownError() async {
         let (controller, fake) = makeController()
         await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
-        await controller.confirmDelete(space: .personal) {}
+        await controller.confirmDelete {}
         fake.recentlyDeleted = [recycle("#recycle/a", "a.jpg", 1)]
         fake.restoreRecentlyDeletedResult = .failure(.Network(message: "dropped"))
 
@@ -211,20 +236,60 @@ struct DeleteControllerTests {
         #expect(controller.canUndoDelete)
     }
 
-    /// Duplicate deleted filenames must each claim a distinct (next-newest)
-    /// recycle entry rather than the same path twice.
-    @Test func recyclePathsToRestoreMatchesDuplicateNamesToDistinctNewestEntries() {
-        let items = [
-            recycle("#recycle/a1", "a.jpg", 300),
-            recycle("#recycle/a2", "a.jpg", 200),
-            recycle("#recycle/a3", "a.jpg", 100),
-        ]
-        let paths = DeleteController.recyclePathsToRestore(forFilenames: ["a.jpg", "a.jpg"], in: items)
-        #expect(paths == ["#recycle/a1", "#recycle/a2"])
+    /// Cmd-Z after a delete that failed must not restore the one before it.
+    @Test func aFailedDeleteDropsTheUndoOfAnEarlierOne() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(ids: [1])
+        await controller.confirmDelete {}
+        #expect(controller.canUndoDelete)
+        fake.deleteAssetsResult = .failure(.Network(message: "dropped"))
+        await controller.requestDelete(ids: [2])
+        await controller.confirmDelete {}
+        #expect(!controller.canUndoDelete)
     }
 
-    @Test func recyclePathsToRestoreReturnsEmptyWhenNothingMatches() {
-        let items = [recycle("#recycle/x", "x.jpg", 1)]
-        #expect(DeleteController.recyclePathsToRestore(forFilenames: ["a.jpg"], in: items).isEmpty)
+    /// The bin that DSM reports on, and that undo reads, is the home one.
+    @Test func aSharedDeleteIsNotCalledRecoverableAndHasNoUndo() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(ids: [1], space: .shared)
+        #expect(controller.pendingRecycleBinStatus == .unknown)
+        await controller.confirmDelete {}
+        #expect(fake.lastDeleteAssetsSpace == .shared)
+        #expect(controller.lastDeletedIds == [1])
+        #expect(!controller.canUndoDelete)
+    }
+
+    @Test func aSelectionThatDoesNotResolveDeletesNothingAndSaysSo() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(in: .personal) { nil }
+        #expect(!controller.isShowingDeleteConfirm)
+        #expect(controller.errorMessage == DeleteController.selectionChangedMessage)
+        await controller.confirmDelete {}
+        #expect(fake.deleteAssetsCallCount == 0)
+    }
+
+    /// A second Delete press while the photos of the first one load.
+    @Test func aRequestDuringAnotherOneIsIgnored() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(in: .personal) {
+            await controller.requestDelete(ids: [9])
+            return [asset(1)]
+        }
+        #expect(fake.recycleBinStatusCallCount == 1)
+        #expect(controller.pendingDelete.map(\.id) == [1])
+    }
+
+    @Test func recyclePathsNeedOneEntryAndOnePhotoPerNameAndSize() {
+        let bin = [
+            recycle("one", "a.jpg", 3, size: 10), recycle("two", "a.jpg", 2, size: 20),
+            recycle("twin1", "b.jpg", 1, size: 5), recycle("twin2", "b.jpg", 1, size: 5),
+            recycle("c", "c.jpg", 1, size: 7),
+        ]
+        func paths(_ assets: [Asset]) -> [String] { DeleteController.recyclePathsToRestore(for: assets, in: bin) }
+        #expect(paths([deleted(1, "a.jpg", size: 20), deleted(2, "a.jpg", size: 10)]) == ["two", "one"])
+        #expect(paths([deleted(1, "b.jpg", size: 5)]).isEmpty, "two files fit")
+        #expect(paths([deleted(1, "c.jpg", size: 7), deleted(2, "c.jpg", size: 7)]).isEmpty, "two photos fit")
+        #expect(paths([deleted(1, "c.jpg", size: nil)]).isEmpty, "the size is not known")
+        #expect(paths([deleted(1, "c.jpg", size: 8)]).isEmpty, "another size")
     }
 }
