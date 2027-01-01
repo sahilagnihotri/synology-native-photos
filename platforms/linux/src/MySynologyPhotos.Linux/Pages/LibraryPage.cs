@@ -221,8 +221,10 @@ public sealed class LibraryPage : UserControl
     public void FocusPhoto(int index)
     {
         if (index >= 0 && index < _source.Count) _photos.BringIntoView(index);
-        _photos.Focus();
+        FocusPhotos();
     }
+
+    public void FocusPhotos() => _photos.Focus();
 
     private void Update()
     {

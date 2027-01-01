@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using MySynologyPhotos.Desktop;
@@ -32,6 +33,42 @@ public partial class AlbumScreens
             await test(s, gate);
         });
     }
+
+    [Theory]
+    [InlineData("click"), InlineData("enter"), InlineData("menu"), InlineData("menu with keys")]
+    public Task An_opened_album_has_the_keyboard(string how) => Screen.Run(async s =>
+    {
+        await Albums(s);
+        var tile = await Screen.Until(() => Tile(s, "Album 1"), () => "Album 1");
+        if (how == "click") s.Click(tile);
+        else if (how == "enter") { tile.Focus(NavigationMethod.Tab); s.Press(Key.Enter); }
+        else
+        {
+            if (how == "menu") s.Click(tile, button: MouseButton.Right);
+            else { tile.Focus(NavigationMethod.Tab); s.Press(Key.Apps); }
+            await s.Menu("Open");
+        }
+        await s.Until(() => (s.Now("Title") as TextBlock)?.Text == "Album 1" && s.Photos.Length > 0, "photos of Album 1");
+        Assert.IsType<PhotoGrid>(s.Focused);
+        s.Press(Key.A, RawInputModifiers.Control);
+        await s.Text("500 of 500 items selected");
+    });
+
+    [Fact]
+    public Task An_album_that_comes_back_from_a_search_leaves_the_keyboard_in_the_search_box() => Screen.Run(async s =>
+    {
+        await OpenAlbum(s, "Album 1");
+        await s.Click("Search");
+        s.Window.KeyTextInput("IMG_9990");
+        await s.Text("Results for \"IMG_9990\"");
+        await s.Text("3 items");
+        Assert.Same(s.Now("Search"), s.Focused);
+        for (var i = 0; i < 8; i++) s.Press(Key.Back);
+        await s.Until(() => (s.Now("Title") as TextBlock)?.Text == "Album 1" && s.Photos.Length > 0, "the album again");
+        Assert.Same(s.Now("Search"), s.Focused);
+        s.Window.KeyTextInput("IMG_9991"); // and the typing goes on
+        await s.Text("Results for \"IMG_9991\"");
+    });
 
     [Fact]
     public Task Select_all_takes_the_whole_album_and_no_place_without_a_photo() => Screen.Run(async s =>

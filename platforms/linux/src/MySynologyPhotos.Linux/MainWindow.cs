@@ -341,15 +341,25 @@ public sealed class MainWindow : Window
             case "Favorites": ShowPhotos("Favorites", new PhotoQuery.Collection(new DiscoveryCollection.Favorites())); break;
             case "Map":
                 var space = _space;
-                ShowPage(new MapPage(_services, space, (title, assets) => OpenFrom("Map", title, new PhotoQuery.Fixed(space, assets))));
+                ShowPage(new MapPage(_services, space, (title, assets) => OpenByHand("Map", title, new PhotoQuery.Fixed(space, assets))));
                 break;
             case "Trash": ShowPage(new RecentlyDeletedPage(_services, this)); break;
             case "Settings": ShowPage(new SettingsPage(_services, this)); break;
             default:
                 ShowPage(new TilesPage(_services, _actions, Enum.Parse<TileKind>(tag), tile =>
-                    OpenFrom(tag, tile.Title, tile.Query)));
+                    OpenByHand(tag, tile.Title, tile.Query)));
                 break;
         }
+    }
+
+    /// <summary>
+    /// After a click or Enter, on something that goes away: the keyboard goes to the photos. Not in
+    /// OpenFrom, which also runs when the user empties the search box and types on there.
+    /// </summary>
+    private void OpenByHand(string tag, string title, PhotoQuery query)
+    {
+        OpenFrom(tag, title, query);
+        _library.FocusPhotos();
     }
 
     private void OpenFrom(string tag, string title, PhotoQuery query)

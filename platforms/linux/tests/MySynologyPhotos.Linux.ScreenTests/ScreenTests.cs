@@ -321,6 +321,7 @@ public class OtherScreens
         s.Press(Key.Enter);
         await s.Text("*photos on the map");
         await s.Until(() => s.Photos.Length > 0, "photos");
+        Assert.IsType<PhotoGrid>(s.Focused);
         s.Click(s.Photos[0]);
         s.Press(Key.Delete);
         await s.Click("Dialog.Action");
