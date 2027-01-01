@@ -236,11 +236,14 @@ public sealed class PhotoActions(MainWindow window, Services services)
             {
                 window.ShowToast(assets.Count == 1 ? "Saving..." : $"Saving {i + 1} of {assets.Count}...");
                 var source = await services.Originals.GetAsync(space, assets[i]);
+                if (account != services.Delete.Account) return;
                 if (single is not null) await Task.Run(() => PrivateFiles.CopyOut(source, single)); // the picker asked about replacing
                 else await Task.Run(() => PrivateFiles.Share(OriginalsStore.CopyAsNew(source, folder!, OriginalsStore.CopyName(assets[i]))));
+                if (account != services.Delete.Account) return;
             }
             window.ShowToast(assets.Count == 1 ? $"Saved to {single}" : $"{assets.Count:N0} items saved to {folder}", Severity.Success);
         }
+        catch (Exception) when (account != services.Delete.Account) { } // signed out: no message for the next user
         catch (Exception e) { window.ShowToast(e.UserMessage($"Could not save the file. {e.Message}"), Severity.Error); }
     }
 

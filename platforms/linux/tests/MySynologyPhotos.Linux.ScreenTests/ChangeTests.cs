@@ -279,6 +279,8 @@ public partial class AlbumScreens
     public class Picker : DispatchProxy
     {
         public int Asked { get; private set; }
+        /// <summary>The queue in which whoever asked goes on after the answer.</summary>
+        public SynchronizationContext? Queue { get; private set; }
         public TaskCompletionSource<IReadOnlyList<IStorageFolder>> Folders { get; } = new();
 
         internal static Picker For(Screen s)
@@ -292,6 +294,7 @@ public partial class AlbumScreens
         {
             if (method!.Name != nameof(IStorageProvider.OpenFolderPickerAsync)) throw new NotSupportedException(method.Name);
             Asked++;
+            Queue = SynchronizationContext.Current;
             return Folders.Task;
         }
     }
@@ -428,17 +431,92 @@ public partial class AlbumScreens
         await s.Click("SaveCopy");
         await s.Until(() => picker.Asked == 1, "the question for a folder");
         await SignInAgain(s);
-        var folder = DispatchProxy.Create<IStorageFolder, NoFolder>();
-        picker.Folders.SetResult([folder]);
+        picker.Folders.SetResult([Folder.At("smb://demo-nas/photos")]); // not on this PC, so that nothing can be written
         await Task.Delay(300);
         Assert.Null(Toast(s));
     });
 
-    /// <summary>A folder that is not on this PC, so that nothing can be written.</summary>
-    public class NoFolder : DispatchProxy
+    /// <summary>The answer to the question for a folder.</summary>
+    public class Folder : DispatchProxy
     {
-        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name == "get_Path" ? new Uri("smb://demo-nas/photos") : null;
+        private Uri _path = null!;
+        internal static IStorageFolder At(string path) { var folder = Create<IStorageFolder, Folder>(); ((Folder)(object)folder)._path = new Uri(path); return folder; }
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name == "get_Path" ? _path : null;
     }
+
+    /// <summary>Two photos are being saved to a folder made for the test, and the original of the first one is on its way.</summary>
+    private static Task RunSaving(Func<Screen, Gates, Func<string[]>, Task<string>, Task> test) => RunHeld(async (s, gates) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mysynologyphotos-saved-").FullName;
+        try
+        {
+            var picker = Picker.For(s);
+            gates.Hold("DownloadOriginal");
+            s.Click(s.Photos[1]);
+            s.Click(s.Photos[2], RawInputModifiers.Control);
+            await s.Text("2 of 20,000 items selected");
+            await s.Click("SaveCopy");
+            picker.Folders.SetResult([Folder.At(folder)]);
+            await s.Until(() => gates.IsWaiting("DownloadOriginal"), "the first original on its way");
+            Assert.Equal("Saving 1 of 2...", Toast(s));
+            await test(s, gates, () => Directory.GetFiles(folder), s.Services.Originals.GetAsync(Space.Personal, s.Photos[1].Asset!)); // the same download
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
+
+    [Fact]
+    public Task Two_photos_are_saved_to_the_chosen_folder() => RunSaving(async (s, gates, saved, original) =>
+    {
+        gates.Release("DownloadOriginal");
+        await s.Until(() => Toast(s)?.StartsWith("2 items saved to ") == true, "the end of the saving");
+        Assert.Equal(2, saved().Length);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task An_original_that_ends_after_a_sign_out_is_not_saved_and_not_told(bool fails) => RunSaving(async (s, gates, saved, original) =>
+    {
+        await SignInAgain(s);
+        Assert.Null(Toast(s));
+        var first = gates.Forget("DownloadOriginal");
+        if (fails) first.SetException(new CoreException.Network("The made up NAS is away.")); else first.SetResult();
+        await Assert.ThrowsAnyAsync<Exception>(() => original); // a late one is thrown away
+        await Task.Delay(200);
+        Assert.Empty(saved());
+        Assert.Null(Toast(s));
+    });
+
+    [Fact]
+    public Task A_sign_out_while_a_copy_is_written_ends_the_saving_and_keeps_that_copy() => RunHeld(async (s, gates) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mysynologyphotos-saved-").FullName;
+        try
+        {
+            var picker = Picker.For(s);
+            await s.Services.Originals.GetAsync(Space.Personal, s.Photos[1].Asset!); // the first one is here, the second one is not
+            gates.Hold("DownloadOriginal");
+            s.Click(s.Photos[1]);
+            s.Click(s.Photos[2], RawInputModifiers.Control);
+            await s.Text("2 of 20,000 items selected");
+            await s.Click("SaveCopy");
+            await s.Until(() => picker.Asked == 1, "the question for a folder");
+            var copied = false;
+            picker.Folders.SetResult([Folder.At(folder)]); // goes on up to the copy,
+            picker.Queue!.Post(_ => // then this has the thread, and what follows the copy comes after it
+            {
+                copied = SpinWait.SpinUntil(() => Directory.GetFiles(folder).Length == 1, TimeSpan.FromSeconds(5));
+                s.Services.SignIn.SessionLost();
+            }, null);
+            await s.Text("Sign in to your NAS");
+            Assert.True(copied);
+            await Task.Delay(300);
+            Assert.Null(Toast(s));
+            Assert.False(gates.IsWaiting("DownloadOriginal")); // the second one is not asked for
+            Assert.Single(Directory.GetFiles(folder));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
 
     [Fact]
     public Task A_photo_that_loads_too_late_to_open_says_nothing_while_a_question_is_open() => RunHeld(async (s, gates) =>

@@ -85,6 +85,7 @@ public partial class AlbumScreens
             if (method.ReturnType == typeof(Task<Album>)) return First(() => (Task<Album>)Run()!);
             if (method.ReturnType == typeof(Task<RecycleBinStatus>)) return First(() => (Task<RecycleBinStatus>)Run()!);
             if (method.Name == nameof(IPhotosCore.FetchAssetsFor)) return First(() => (Task<Asset[]>)Run()!, $" {args![1]}");
+            if (method.Name == nameof(IPhotosCore.DownloadOriginal)) return First(() => (Task<string>)Run()!);
             return Run();
 
             async Task<T> First<T>(Func<Task<T>> run, string page = "") { if (Before is not null) await Before(method.Name + page); return await run(); }
