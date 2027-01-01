@@ -232,6 +232,7 @@ fn slow_server(pieces: Vec<(std::time::Duration, String)>) -> Transport {
             // The client may have given up already.
             let _ = stream.write_all(piece.as_bytes());
         }
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         // Closing with a part of the request unread would reset the connection,
         // and the answer would be lost.
         while stream.read(&mut [0; 65536]).is_ok_and(|n| n > 0) {}
@@ -323,6 +324,66 @@ async fn an_error_answer_is_never_written_as_the_file() {
             "{content_type}: {err:?}"
         );
     }
+}
+
+/// Downloads from a server that sends `answer` and closes the connection.
+async fn download_answer(answer: String) -> (Result<(), CoreError>, usize) {
+    let t = slow_server(vec![(std::time::Duration::ZERO, answer)]);
+    let mut written = Vec::new();
+    let result =
+        download_original(&t, "SID", Space::Personal, 1, "CK", 2, None, &mut written).await;
+    (result, written.len())
+}
+
+/// Plain http without a length and without chunks: the file just stops, whether
+/// it is whole or cut off.
+#[tokio::test]
+async fn a_download_over_http_whose_end_is_unknown_is_refused() {
+    let body = "x".repeat(5000);
+    for head in ["HTTP/1.1 200 OK\r\n", "HTTP/1.0 200 OK\r\n"] {
+        let (result, written) =
+            download_answer(format!("{head}Connection: close\r\n\r\n{body}")).await;
+        assert!(
+            matches!(&result, Err(CoreError::UnexpectedResponse { message }) if message.contains("https")),
+            "{head}: got {result:?}"
+        );
+        assert_eq!(written, 0, "{head}");
+    }
+}
+
+#[tokio::test]
+async fn a_download_over_http_with_a_length_or_chunks_is_whole_or_an_error() {
+    let body = "x".repeat(5000);
+    let length = |n: usize| format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n{body}");
+    let chunked = |end: &str| {
+        format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n1388\r\n{body}\r\n{end}")
+    };
+    for answer in [length(5000), chunked("0\r\n\r\n")] {
+        let (result, written) = download_answer(answer).await;
+        result.expect("a whole file");
+        assert_eq!(written, 5000);
+    }
+    for answer in [length(5001), chunked("")] {
+        let (result, _) = download_answer(answer).await;
+        assert!(
+            matches!(result, Err(CoreError::Network { .. })),
+            "a cut off file: got {result:?}"
+        );
+    }
+}
+
+/// An error of the NAS keeps its meaning, however its end is marked.
+#[tokio::test]
+async fn an_error_answer_over_http_without_a_length_keeps_its_error_mapping() {
+    let (result, written) = download_answer(
+        "HTTP/1.1 200 OK\r\n\r\n{\"success\":false,\"error\":{\"code\":119}}".into(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(CoreError::Auth { .. })),
+        "got {result:?}"
+    );
+    assert_eq!(written, 0);
 }
 
 /// The same limit cut off the upload of an edited copy.

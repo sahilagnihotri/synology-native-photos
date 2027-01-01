@@ -107,6 +107,13 @@ pub async fn download_original(
                 message: "download answered with an empty file".into(),
             });
         }
+        if !end_is_known(&response) {
+            return Err(CoreError::UnexpectedResponse {
+                message: "the size of the file is missing, so a download that was cut off \
+                          would look complete; connect over https instead"
+                    .into(),
+            });
+        }
         write(target, &start)?;
         while let Some(chunk) = next_chunk(transport, &mut response).await? {
             write(target, &chunk)?;
@@ -128,6 +135,21 @@ pub async fn download_original(
     Err(CoreError::UnexpectedResponse {
         message: format!("download failed (HTTP {})", status.as_u16()),
     })
+}
+
+/// Whether a body that was cut off can be told from a whole one. Plain http with
+/// neither a length nor chunks just stops. Over https a missing goodbye of TLS
+/// is an error already.
+fn end_is_known(response: &reqwest::Response) -> bool {
+    use reqwest::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
+    let headers = response.headers();
+    response.url().scheme() != "http"
+        || headers.contains_key(CONTENT_LENGTH)
+        || headers
+            .get_all(TRANSFER_ENCODING)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.to_ascii_lowercase().contains("chunked"))
 }
 
 async fn next_chunk(

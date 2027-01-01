@@ -408,3 +408,71 @@ async fn pinned_path_rejects_a_ca_signed_cert_that_is_not_the_pin() {
         "a CA-signed cert that is not the pin must be rejected on the pinned path; if this succeeds, built-in/CA-chained trust leaked back in and the pin is no longer the sole trust anchor"
     );
 }
+
+/// Over TLS a file without a length is whole when the NAS says goodbye, and cut
+/// off when the connection just ends.
+#[tokio::test]
+async fn a_download_over_https_without_a_length_needs_the_goodbye_of_tls() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for goodbye in [true, false] {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+        let cert_der = cert.der().to_vec();
+        #[allow(deprecated)] // see `crypto_provider` in transport.rs
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(cert_der.clone())],
+                PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap(),
+            )
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("https://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(stream).await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(tls.read_u8().await.unwrap());
+            }
+            let answer = format!("HTTP/1.1 200 OK\r\n\r\n{}", "x".repeat(5000));
+            tls.write_all(answer.as_bytes()).await.unwrap();
+            tls.flush().await.unwrap();
+            if goodbye {
+                tls.shutdown().await.unwrap();
+            } else {
+                tls.get_mut().0.shutdown().await.unwrap();
+            }
+        });
+        let transport = synology_api::transport::Transport::new(&Connection {
+            host,
+            verify_tls: true,
+            pinned_cert_der: Some(cert_der),
+            allow_untrusted_tls: false,
+        })
+        .unwrap();
+        let mut file = Vec::new();
+        let result = synology_api::download_original(
+            &transport,
+            "SID",
+            models::Space::Personal,
+            1,
+            "CK",
+            2,
+            None,
+            &mut file,
+        )
+        .await;
+        server.await.unwrap();
+        if goodbye {
+            result.expect("a whole file");
+            assert_eq!(file.len(), 5000);
+        } else {
+            assert!(
+                matches!(result, Err(models::CoreError::Network { .. })),
+                "a cut off file: got {result:?}"
+            );
+        }
+    }
+}
