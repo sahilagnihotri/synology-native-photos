@@ -63,6 +63,7 @@ public class HevcScreen
         await s.Text("This video cannot be played here, because your system has no decoder for its format: *HEVC*");
         s.Shot("hevc-missing-video");
         Assert.Null(s.Now("Viewer.Player")); // a picture of the video is in its place
-        Assert.True((await s.Find<PhotoView>("Viewer.Picture")).HasPicture);
+        var picture = await s.Find<PhotoView>("Viewer.Picture");
+        await s.Until(() => picture.HasPicture, "the picture");
     });
 }

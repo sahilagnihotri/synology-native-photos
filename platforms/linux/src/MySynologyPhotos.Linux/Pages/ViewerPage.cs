@@ -103,6 +103,7 @@ public sealed class ViewerPage : UserControl
         _player.Failed += format =>
         {
             (_picture.IsVisible, _player.IsVisible) = (true, false); // the small picture of it is better than nothing
+            if (!_picture.HasPicture) _ = ShowSmallAsync();
             Tell(format is null ? "This video could not be played here. Try \"Open in default app\". If VLC is not installed, install the package vlc."
                 : $"This video cannot be played here, because your system has no decoder for its format: {format}. Install one, or try \"Open in default app\".", Severity.Warning);
         };
@@ -123,6 +124,14 @@ public sealed class ViewerPage : UserControl
         _stopped = true;
         _player.Stop();
         _picture.Show(null, false);
+    }
+
+    /// <summary>For one that the grid had not loaded yet.</summary>
+    private async Task ShowSmallAsync()
+    {
+        var (version, asset) = (_version, _asset);
+        var image = await _services.Thumbnails.LoadAsync(Space, asset.unitId, asset.cacheKey, default);
+        if (version == _version) _picture.Show(image, false);
     }
 
     private async Task ShowAsync()

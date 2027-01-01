@@ -644,6 +644,18 @@ public class ViewerScreen
         await s.Gone("Viewer");
     });
 
+    [Fact]
+    public Task A_video_that_cannot_be_played_shows_its_picture_also_when_the_grid_had_none() => Screen.Run(async s =>
+    {
+        s.Click(s.Photos.First(p => p.Asset!.mediaKind == MediaKind.Video));
+        s.Services.Thumbnails.Clear();
+        s.Press(Key.Enter);
+        await s.Text("This video could not be played here.*");
+        Assert.Null(s.Now("Viewer.Player"));
+        var picture = await s.Find<PhotoView>("Viewer.Picture");
+        await s.Until(() => picture.HasPicture, "the picture");
+    }, slow: core => core.Original = "This is no video."u8.ToArray());
+
     /// <summary>
     /// Files of ffmpeg with red and green on top, blue and white below. Decoders add rows
     /// to 1080 and to 120, a phone that is held upright stores the picture lying on its side,
