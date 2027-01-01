@@ -107,7 +107,7 @@ core, never with a Windows only fork.
 
 ## 5. The NAS (live testing)
 
-- Host `fafnir.ladon-pirate.ts.net` (Tailscale MagicDNS, `100.87.107.5`), port
+- Host `nas.example.ts.net` (a placeholder, ask Sahil for the real name), port
   `5001`, HTTPS with a self signed certificate (pin the leaf, or allow untrusted
   TLS for quick probes only).
 - Photos are in Personal space (`SYNO.Foto.*`). Shared space (`FotoTeam`) returns

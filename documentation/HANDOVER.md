@@ -45,7 +45,7 @@ Open risk: a restored photo gets a NEW Photos id, so album, favorite and tag lin
 
 ## Real NAS probing workflow
 
-Host `fafnir.ladon-pirate.ts.net`, port `5001`, Personal space only (`SYNO.Foto.*`). Shared/`FotoTeam` returns error 801.
+Host `nas.example.ts.net` (a placeholder, the repo is public: ask Sahil for the real name), port `5001`, Personal space only (`SYNO.Foto.*`). Shared/`FotoTeam` returns error 801.
 
 - The DSM account has 2FA, and an OTP lives about 30 seconds. On the FIRST probe of a session ask the user for ONE fresh OTP, log in with `enable_device_token=yes`, and save `sid`, `syno_token` and `device_token` to `$CLAUDE_JOB_DIR/tmp/syno_session.txt`. Later probes reuse the `sid`, and re-login with the saved `device_token` (no OTP) if it expired.
 - Prefer reproducing through the app's real path (`PhotosCore.login -> probe_capabilities -> crawl_space -> fetch_assets -> thumbnail`) in a throwaway `core/photoscore/examples/*.rs`. Delete it afterwards, never commit it.

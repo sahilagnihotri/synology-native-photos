@@ -129,7 +129,7 @@ struct LoginViewModelTests {
     }
 
     /// Regression test for the real-NAS bug: typing a Tailscale MagicDNS
-    /// host (e.g. `fafnir.ladon-pirate.ts.net`) whose certificate's subject
+    /// host (e.g. `nas.example.ts.net`) whose certificate's subject
     /// names a completely different, unreachable public DDNS hostname (e.g.
     /// `nas.example.com`) must never cause the app to connect to, pin,
     /// fetch a second certificate from, or log in against the SUBJECT. The

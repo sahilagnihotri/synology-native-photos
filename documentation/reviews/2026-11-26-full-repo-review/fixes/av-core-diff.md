@@ -56,7 +56,7 @@ Date: 2026-11-26. Reviewer label: av-core-diff. Read only on the real tree. Ever
 - confidence: high
 - location: core/photoscore/src/lib.rs:1358 (`account_identity` uses `transport.base_url()`), core/persistence/src/account.rs:45
 - introduced by: 5945810
-- defect: the identity is `base_url|username`. The project supports LAN and Tailscale (direct IP or MagicDNS) as equal paths, so the same NAS and user produce different identities (`https://192.168.x.y:5001|u` versus `https://fafnir....ts.net:5001|u`). Each switch clears assets, albums, app_state, sync_state and the thumbs dir. Conversely, two different NASes reached at the same LAN IP on different networks share one identity and the second sees the first's rows.
+- defect: the identity is `base_url|username`. The project supports LAN and Tailscale (direct IP or MagicDNS) as equal paths, so the same NAS and user produce different identities (`https://192.168.x.y:5001|u` versus `https://nas....ts.net:5001|u`). Each switch clears assets, albums, app_state, sync_state and the thumbs dir. Conversely, two different NASes reached at the same LAN IP on different networks share one identity and the second sees the first's rows.
 - failure scenario: a laptop used at home on the LAN address and away on the Tailscale name re-imports the whole library every time it changes network profile.
 - evidence: READ ONLY.
 - suggested fix: bind to a NAS specific id (DSM serial or `SYNO.Core.System` info, or the pinned certificate fingerprint) plus the DSM uid, not the URL.

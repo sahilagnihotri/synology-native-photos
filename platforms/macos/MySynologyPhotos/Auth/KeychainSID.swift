@@ -266,7 +266,7 @@ enum KeychainCertPin {
         return dir
     }
 
-    /// Host strings (e.g. `https://fafnir.ladon-pirate.ts.net:5001`) contain
+    /// Host strings (e.g. `https://nas.example.ts.net:5001`) contain
     /// characters that are awkward or unsafe as a bare filename (`:`, `/`).
     /// Percent-encoding keeps the mapping one-to-one and reversible-in-spirit
     /// without needing a real path-component allowlist.

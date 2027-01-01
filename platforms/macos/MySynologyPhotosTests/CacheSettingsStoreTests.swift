@@ -22,7 +22,7 @@ struct CacheSettingsStoreTests {
     @Test func writesArePersistedAndReadBack() {
         let (defaults, name) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        var store = CacheSettingsStore(defaults: defaults)
+        let store = CacheSettingsStore(defaults: defaults)
         store.ramLimitBytes = 2 * CacheSizeDefaults.bytesPerGB
         store.diskLimitBytes = 16 * CacheSizeDefaults.bytesPerGB
 
@@ -36,7 +36,7 @@ struct CacheSettingsStoreTests {
     @Test func writesBelowMinimumAreClampedUp() {
         let (defaults, name) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        var store = CacheSettingsStore(defaults: defaults)
+        let store = CacheSettingsStore(defaults: defaults)
         store.ramLimitBytes = 1
         store.diskLimitBytes = 1
         #expect(store.ramLimitBytes == CacheSizeDefaults.ramMinBytes)
@@ -46,7 +46,7 @@ struct CacheSettingsStoreTests {
     @Test func writesAboveMaximumAreClampedDown() {
         let (defaults, name) = freshDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
-        var store = CacheSettingsStore(defaults: defaults)
+        let store = CacheSettingsStore(defaults: defaults)
         store.ramLimitBytes = 999 * CacheSizeDefaults.bytesPerGB
         store.diskLimitBytes = 999 * CacheSizeDefaults.bytesPerGB
         #expect(store.ramLimitBytes == CacheSizeDefaults.ramMaxBytes)

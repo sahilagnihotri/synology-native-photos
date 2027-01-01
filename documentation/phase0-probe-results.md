@@ -11,7 +11,7 @@ performed to characterize semantics. Its verdict informs future phases only.
 
 ## Verified facts (captured 2026-07-23, real NAS over Tailscale)
 
-Connection: reachable over Tailscale at 100.87.107.5, ~5ms latency. DSM ports 5000
+Connection (the address is a placeholder): reachable over Tailscale at 100.64.0.10, ~5ms latency. DSM ports 5000
 (http) and 5001 (https) both open.
 
 API path prefix (IMPORTANT correction): all Photos/Auth APIs are served at
@@ -36,7 +36,7 @@ TLS / cert: the DSM presents a valid Let's Encrypt cert (issuer C=US O=Let's Enc
 CN=YE2) with subject CN=`nas.example.com`, valid 2026-07-07 to 2026-10-05. It is
 NOT self-signed. Consequence: connecting by the DDNS name `nas.example.com`
 validates TLS cleanly with no pinning needed. Connecting by the raw Tailscale IP
-100.87.107.5 causes a hostname mismatch (cert CN is the DNS name). Cert-trust design:
+100.64.0.10 causes a hostname mismatch (cert CN is the DNS name). Cert-trust design:
 prefer the DNS name where the public cert validates; when using the Tailscale IP,
 handle the hostname-mismatch deliberately (pin the leaf cert or connect by a name that
 matches), and never globally disable TLS validation.
