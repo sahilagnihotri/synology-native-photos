@@ -171,7 +171,7 @@ final class AppEnvironment {
         let c = PhotosCoreClient(core: core)
         self.client = c
         self.coreClient = core
-        self.auth = AuthStateMachine(client: core)
+        self.auth = AuthStateMachine(client: core, watch: c.sessionWatch)
         self.dataSource = WindowedDataSource(client: c, space: .personal, pageSize: 200)
         self.thumbnailCache = ThumbnailCache(client: c)
         self.tempCache = TempFileCache(limit: 24)

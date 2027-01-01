@@ -282,7 +282,11 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         try signOutResult.get()
     }
 
-    func endSession(connection: Connection, session: Session) async throws {}
+    /// Sessions ended on their NAS, by sid and host.
+    private(set) var endedSessions: [String] = []
+    func endSession(connection: Connection, session: Session) async throws {
+        endedSessions.append("\(session.sid) \(connection.host)")
+    }
 
     // MARK: - Albums and favorites (the Mac app does not call these yet)
 

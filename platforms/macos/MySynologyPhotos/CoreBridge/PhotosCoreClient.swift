@@ -5,7 +5,18 @@ import PhotosCore
 /// Every method rethrows CoreError verbatim; callers map via userMessage.
 actor PhotosCoreClient {
     private let core: PhotosCoreProtocol
+    nonisolated let sessionWatch = SessionWatch()
     init(core: PhotosCoreProtocol) { self.core = core }
+
+    /// A call to the NAS. A refusal of the session is reported, so the app can
+    /// go back to sign in, and still thrown.
+    private func remote<T>(_ call: () async throws -> T) async throws -> T {
+        let epoch = sessionWatch.epoch
+        do { return try await call() } catch let error as CoreError {
+            if case .Auth = error { sessionWatch.refused(in: epoch) }
+            throw error
+        }
+    }
 
     func login(connection: Connection, username: String, password: String, otpCode: String?, deviceToken: String?) async throws -> Session {
         try await core.login(connection: connection, username: username, password: password, otpCode: otpCode, deviceToken: deviceToken)
@@ -17,11 +28,11 @@ actor PhotosCoreClient {
         try await core.restoreSession(connection: connection, session: session)
     }
     func signOut() async throws { try await core.signOut() }
-    func probeCapabilities() async throws -> [ApiCapability] { try await core.probeCapabilities() }
+    func probeCapabilities() async throws -> [ApiCapability] { try await remote { try await core.probeCapabilities() } }
     func crawlSpace(space: Space, observer: FfiCrawlObserver) async throws -> CrawlProgress {
-        try await core.crawlSpace(space: space, observer: observer)
+        try await remote { try await core.crawlSpace(space: space, observer: observer) }
     }
-    func reconcileDelta(space: Space) async throws -> CrawlProgress { try await core.reconcileDelta(space: space) }
+    func reconcileDelta(space: Space) async throws -> CrawlProgress { try await remote { try await core.reconcileDelta(space: space) } }
     func crawlProgress(space: Space) throws -> CrawlProgress { try core.crawlProgress(space: space) }
     func fetchAssets(space: Space, offset: UInt32, limit: UInt32) throws -> [Asset] {
         try core.fetchAssets(space: space, offset: offset, limit: limit)
@@ -53,20 +64,20 @@ actor PhotosCoreClient {
         try core.locatedAssets(space: space)
     }
     func thumbnail(space: Space, unitId: Int64, cacheKey: String, size: ThumbnailSize) async throws -> ThumbnailData {
-        try await core.thumbnail(space: space, unitId: unitId, cacheKey: cacheKey, size: size)
+        try await remote { try await core.thumbnail(space: space, unitId: unitId, cacheKey: cacheKey, size: size) }
     }
     func downloadOriginal(space: Space, unitId: Int64, cacheKey: String) async throws -> String {
-        try await core.downloadOriginal(space: space, unitId: unitId, cacheKey: cacheKey)
+        try await remote { try await core.downloadOriginal(space: space, unitId: unitId, cacheKey: cacheKey) }
     }
     func videoPlaybackSource(space: Space, asset: Asset) async throws -> VideoPlaybackSource {
-        try await core.videoPlaybackSource(space: space, asset: asset)
+        try await remote { try await core.videoPlaybackSource(space: space, asset: asset) }
     }
     /// Uploads an already-rendered edited JPEG as a NEW photo in the library (a
     /// dedicated Edited folder) and reindexes so it appears. NON-DESTRUCTIVE:
     /// the original asset the edit was derived from is never modified, moved,
     /// or deleted; this only ever adds a new file.
     func saveEditedPhoto(filename: String, jpeg: Data) async throws {
-        try await core.saveEditedPhoto(filename: filename, jpeg: jpeg)
+        try await remote { try await core.saveEditedPhoto(filename: filename, jpeg: jpeg) }
     }
 
     // MARK: - Delete + Recently Deleted (recycle bin)
@@ -76,56 +87,56 @@ actor PhotosCoreClient {
     /// rows on success. Recoverable from the DSM recycle bin via the Recently
     /// Deleted view, never permanent on its own.
     func deleteAssets(space: Space, assetIds: [Int64]) async throws {
-        try await core.deleteAssets(space: space, assetIds: assetIds)
+        try await remote { try await core.deleteAssets(space: space, assetIds: assetIds) }
     }
     /// Reads whether the DSM recycle bin for home folders is on, live from
     /// the NAS. The everyday delete is only recoverable while it is enabled.
     func recycleBinStatus() async throws -> RecycleBinStatus {
-        try await core.recycleBinStatus()
+        try await remote { try await core.recycleBinStatus() }
     }
     /// Reads the DSM recycle bin, newest first, windowed by `offset`/`limit`.
     /// A live File Station read (there is no local mirror of the recycle
     /// bin), so it needs a session and makes network calls.
     func fetchRecentlyDeleted(offset: UInt32, limit: UInt32) async throws -> [RecycleItem] {
-        try await core.fetchRecentlyDeleted(offset: offset, limit: limit)
+        try await remote { try await core.fetchRecentlyDeleted(offset: offset, limit: limit) }
     }
     /// Moves each recycle-bin entry in `recyclePaths` back to its original
     /// library location and re-indexes so the files reappear. Reversible;
     /// no confirm needed.
     func restoreRecentlyDeleted(recyclePaths: [String]) async throws {
-        try await core.restoreRecentlyDeleted(recyclePaths: recyclePaths)
+        try await remote { try await core.restoreRecentlyDeleted(recyclePaths: recyclePaths) }
     }
     /// Permanently deletes each recycle-bin entry in `recyclePaths`. The point
     /// of no return, gated behind a dedicated, always-shown confirm in the UI.
     func emptyRecentlyDeleted(recyclePaths: [String]) async throws {
-        try await core.emptyRecentlyDeleted(recyclePaths: recyclePaths)
+        try await remote { try await core.emptyRecentlyDeleted(recyclePaths: recyclePaths) }
     }
     /// JPEG bytes for one recycle-bin entry, for the Recently Deleted grid.
     /// A JSON error from the NAS surfaces as a thrown `CoreError` (never bogus
     /// image bytes), which the UI treats as "show a placeholder".
     func recycleThumbnail(recyclePath: String, size: String) async throws -> Data {
-        try await core.recycleThumbnail(recyclePath: recyclePath, size: size)
+        try await remote { try await core.recycleThumbnail(recyclePath: recyclePath, size: size) }
     }
 
     // MARK: - Discovery browse
 
     func fetchPeople(offset: UInt32, limit: UInt32) async throws -> [Person] {
-        try await core.fetchPeople(offset: offset, limit: limit)
+        try await remote { try await core.fetchPeople(offset: offset, limit: limit) }
     }
     func fetchPlaces(offset: UInt32, limit: UInt32) async throws -> [Place] {
-        try await core.fetchPlaces(offset: offset, limit: limit)
+        try await remote { try await core.fetchPlaces(offset: offset, limit: limit) }
     }
     func fetchSubjects(offset: UInt32, limit: UInt32) async throws -> [Subject] {
-        try await core.fetchSubjects(offset: offset, limit: limit)
+        try await remote { try await core.fetchSubjects(offset: offset, limit: limit) }
     }
     func fetchTags(offset: UInt32, limit: UInt32) async throws -> [Tag] {
-        try await core.fetchTags(offset: offset, limit: limit)
+        try await remote { try await core.fetchTags(offset: offset, limit: limit) }
     }
     func fetchAlbums(offset: UInt32, limit: UInt32) async throws -> [Album] {
-        try await core.fetchAlbums(offset: offset, limit: limit)
+        try await remote { try await core.fetchAlbums(offset: offset, limit: limit) }
     }
     func fetchAssetsFor(collection: DiscoveryCollection, offset: UInt32, limit: UInt32) async throws -> [Asset] {
-        try await core.fetchAssetsFor(collection: collection, offset: offset, limit: limit)
+        try await remote { try await core.fetchAssetsFor(collection: collection, offset: offset, limit: limit) }
     }
     /// SERVER-side People/Geolocation + date filter over the library, fetched
     /// live from the NAS on every page (no local index). Backs the library
@@ -134,15 +145,32 @@ actor PhotosCoreClient {
     /// through `filterAssets`. Only the set params are sent; file type stays a
     /// local filter and is never forwarded here.
     func filterItemsRemote(space: Space, startTime: Int64?, endTime: Int64?, personId: Int64?, geocodingId: Int64?, offset: UInt32, limit: UInt32) async throws -> [Asset] {
-        try await core.filterItemsRemote(space: space, startTime: startTime, endTime: endTime, personId: personId, geocodingId: geocodingId, offset: offset, limit: limit)
+        try await remote { try await core.filterItemsRemote(space: space, startTime: startTime, endTime: endTime, personId: personId, geocodingId: geocodingId, offset: offset, limit: limit) }
     }
     func searchAssets(keyword: String, offset: UInt32, limit: UInt32) async throws -> [Asset] {
-        try await core.searchAssets(keyword: keyword, offset: offset, limit: limit)
+        try await remote { try await core.searchAssets(keyword: keyword, offset: offset, limit: limit) }
     }
     func searchAssetsFiltered(keyword: String, filters: SearchFilters, offset: UInt32, limit: UInt32) async throws -> [Asset] {
-        try await core.searchAssetsFiltered(keyword: keyword, filters: filters, offset: offset, limit: limit)
+        try await remote { try await core.searchAssetsFiltered(keyword: keyword, filters: filters, offset: offset, limit: limit) }
     }
     func fetchSearchFacets() async throws -> SearchFacets {
-        try await core.fetchSearchFacets()
+        try await remote { try await core.fetchSearchFacets() }
+    }
+}
+
+/// Tells the app that the NAS no longer accepts the session. The epoch changes
+/// at every sign in and sign out, so a late refusal of an old session cannot
+/// end the next one.
+final class SessionWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0
+    private var handler: (@Sendable (Int) -> Void)?
+
+    var epoch: Int { lock.withLock { current } }
+    func advance() { lock.withLock { current += 1 } }
+    func onRefused(_ handler: @escaping @Sendable (Int) -> Void) { lock.withLock { self.handler = handler } }
+    func refused(in epoch: Int) {
+        let call = lock.withLock { epoch == current ? handler : nil }
+        call?(epoch)
     }
 }

@@ -458,6 +458,164 @@ struct LoginViewModelTests {
         #expect(session.sid == "S9")
     }
 
+    // MARK: - Checks before and after a sign in
+
+    /// A model for a host with an approved certificate. `cleanup` removes all
+    /// that the test stored.
+    private func pinned(_ name: String, prefs: LoginPreferences = .empty) throws
+        -> (m: LoginFormModel, fake: FakePhotosCore, host: String, cleanup: () -> Void) {
+        let host = "https://\(name).local:5001"
+        try KeychainCertPin.save(der: Data([1]), host: host)
+        let (suite, defaults) = freshDefaults()
+        let fake = FakePhotosCore()
+        fake.loginResult = .success(Session(sid: "NEW", synoToken: nil, username: name, deviceDid: "TOKEN"))
+        let m = LoginFormModel(auth: AuthStateMachine(client: fake), client: fake, defaults: defaults, prefs: prefs)
+        m.host = host; m.username = name; m.password = "pw"
+        return (m, fake, host, {
+            try? KeychainCertPin.clear(host: host)
+            try? KeychainSID.clear(host: host, username: name)
+            try? KeychainDeviceToken.clear(host: host, username: name)
+            teardown(suite)
+        })
+    }
+
+    @Test func nothingIsSentForAnUnusableForm() async throws {
+        let t = try pinned("unusable"); defer { t.cleanup() }
+        t.m.host = "http://unusable.local:5000"
+        await t.m.submit()
+        #expect(t.m.errorText?.contains("https") == true)
+        t.m.host = t.host; t.m.password = ""
+        await t.m.submit()
+        #expect(t.m.errorText == "Enter your username and password.")
+        #expect(t.fake.loginCallCount == 0)
+        #expect(t.fake.fetchCertificateCallCount == 0)
+    }
+
+    @Test func aFormMadeAfterTheSessionWasLostSaysSo() async throws {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        let auth = AuthStateMachine(client: fake, watch: client.sessionWatch)
+        fake.loginResult = .success(Session(sid: "S", synoToken: nil, username: "formlost", deviceDid: nil))
+        await auth.attemptLogin(host: "https://h:5001", username: "formlost", password: "pw", otpCode: nil, pinnedCertDer: nil, rememberMe: false)
+        client.sessionWatch.refused(in: client.sessionWatch.epoch)
+        for _ in 0..<50 { await Task.yield() }
+        let (suite, defaults) = freshDefaults()
+        defer { teardown(suite) }
+        #expect(LoginFormModel(auth: auth, client: fake, defaults: defaults, prefs: .empty).errorText != nil)
+    }
+
+    @Test func theFormOffersToTryAnUnreachableNasAgain() async throws {
+        let t = try pinned("tryagain"); defer { t.cleanup() }
+        try KeychainSID.save(Session(sid: "KEPT", synoToken: nil, username: "tryagain", deviceDid: nil), host: t.host)
+        #expect(!t.m.canRetry)
+        t.fake.restoreResult = .failure(.Network(message: "timeout"))
+        await t.m.auth.restore(host: t.host, username: "tryagain")
+        t.m.phaseChanged(to: t.m.auth.phase)
+        #expect(t.m.canRetry)
+        #expect(t.m.errorText != nil)
+        t.fake.restoreResult = .success(.valid)
+        await t.m.retry()
+        guard case .valid = t.m.auth.phase else { Issue.record("got \(t.m.auth.phase)"); return }
+        #expect(t.m.errorText == nil)
+    }
+
+    @Test func aRefusedCodeIsSaidAndCleared() async throws {
+        let t = try pinned("badcode"); defer { t.cleanup() }
+        t.fake.loginResult = .failure(.OtpRequired)
+        await t.m.submit()
+        #expect(t.m.showOtp)
+        #expect(t.m.errorText?.contains("not accepted") == false)
+        t.m.otpCode = "111111"
+        await t.m.submit()
+        #expect(t.m.errorText?.contains("not accepted") == true)
+        #expect(t.m.otpCode.isEmpty)
+        #expect(t.m.password == "pw")
+        t.m.phaseChanged(to: t.m.auth.phase) // the view, after the submit
+        #expect(t.m.errorText?.contains("not accepted") == true)
+    }
+
+    @Test func thePasswordAndCodeAreGoneAfterASignIn() async throws {
+        let t = try pinned("cleared"); defer { t.cleanup() }
+        t.m.showOtp = true; t.m.otpCode = "123456"
+        await t.m.submit()
+        #expect(t.m.password.isEmpty)
+        #expect(t.m.otpCode.isEmpty)
+        #expect(!t.m.showOtp)
+    }
+
+    @Test func withoutRememberMeTheDeviceTokenIsNeitherUsedNorKept() async throws {
+        let t = try pinned("notoken"); defer { t.cleanup() }
+        try KeychainDeviceToken.save("OLD", host: t.host, username: "notoken")
+        t.m.rememberMe = false
+        await t.m.submit()
+        #expect(t.fake.lastDeviceToken == .some(.none))
+        #expect(try KeychainDeviceToken.load(host: t.host, username: "notoken") == nil)
+    }
+
+    @Test func theReplacedSessionIsForgottenAndEndedOnItsNas() async throws {
+        let old = "https://replaced.local:5001"
+        let t = try pinned("replacing", prefs: LoginPreferences(
+            host: old, username: "before", rememberMe: true, allowUntrustedTls: false))
+        defer {
+            t.cleanup()
+            try? KeychainSID.clear(host: old, username: "before")
+            try? KeychainCertPin.clear(host: old)
+        }
+        try KeychainCertPin.save(der: Data([2]), host: old)
+        try KeychainSID.save(Session(sid: "OLD", synoToken: nil, username: "before", deviceDid: nil), host: old)
+        await t.m.submit()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(try KeychainSID.load(host: old, username: "before") == nil)
+        #expect(t.fake.endedSessions == ["OLD \(old)"])
+        #expect(try KeychainSID.load(host: t.host, username: "replacing")?.sid == "NEW")
+    }
+
+    // MARK: - A certificate that changed
+
+    private func info(_ bytes: [UInt8]) -> CertInfo { CertInfo(der: Data(bytes), sha256Hex: "AA", subject: "CN=x") }
+
+    @Test func aChangedCertificateIsAskedForAgainAndThenWorks() async throws {
+        let t = try pinned("changed"); defer { t.cleanup() }
+        let success = t.fake.loginResult
+        t.fake.loginResult = .failure(.Network(message: "tls"))
+        t.fake.fetchCertificateResult = .success(info([9]))
+        await t.m.submit()
+        guard case .needsApproval(let found) = t.m.cert.phase else { Issue.record("got \(t.m.cert.phase)"); return }
+        #expect(found.der == Data([9]))
+        #expect(t.m.cert.isChanged)
+        t.m.phaseChanged(to: t.m.auth.phase)
+        #expect(t.m.errorText == nil, "no network error next to the question")
+        #expect(try KeychainCertPin.load(host: t.host) == Data([1]), "the old pin stays until the user approves")
+
+        t.fake.loginResult = success
+        await t.m.approveCertAndRetry()
+        #expect(t.fake.lastLoginConnection?.pinnedCertDer == Data([9]))
+        guard case .valid = t.m.auth.phase else { Issue.record("got \(t.m.auth.phase)"); return }
+    }
+
+    @Test func aNetworkFailureWithTheSameCertificateIsOnlyAnError() async throws {
+        let t = try pinned("samecert"); defer { t.cleanup() }
+        t.fake.loginResult = .failure(.Network(message: "timeout"))
+        t.fake.fetchCertificateResult = .success(info([1]))
+        await t.m.submit()
+        #expect(!t.m.cert.isChanged)
+        #expect(t.m.errorText != nil)
+    }
+
+    @Test func aCertificateIsNotApprovedForAnotherAddress() async throws {
+        let t = try pinned("edited"); defer { t.cleanup() }
+        let other = "https://edited-other.local:5001"
+        defer { try? KeychainCertPin.clear(host: other) }
+        try KeychainCertPin.clear(host: t.host)
+        await t.m.submit()
+        t.m.host = other
+        await t.m.approveCertAndRetry()
+        #expect(try KeychainCertPin.load(host: other) == nil)
+        #expect(try KeychainCertPin.load(host: t.host) == nil)
+        #expect(t.fake.loginCallCount == 0)
+        #expect(t.m.errorText?.contains("address changed") == true)
+    }
+
     // MARK: - UserDefaults isolation (regression)
 
     /// Regression test for the real bug: `submit()` used to save prefill

@@ -48,7 +48,7 @@ private enum LaunchOutcome {
 /// `host` is whatever this launch will use to scope the Keychain lookup
 /// `AuthStateMachine.restore`/`attemptLogin` save under: the host of a
 /// previously stored session if one exists (single-account app, see
-/// `KeychainSID.loadMostRecentAccount`), or empty when there is none yet,
+/// `KeychainSID.loadAccountToRestore`), or empty when there is none yet,
 /// since `LoginView` always supplies its own host text field value on the
 /// first-ever sign-in and `AppEnvironment.host` only matters for
 /// `SignOutController`'s Keychain-clear step thereafter, which is guarded
@@ -59,7 +59,7 @@ private func makeLaunchOutcome() -> LaunchOutcome {
     // A unit test host never reads stored sessions (see KeychainService).
     let storedHost = KeychainService.isUnitTestHost
         ? ""
-        : (try? KeychainSID.loadMostRecentAccount())?.host ?? ""
+        : KeychainSID.loadAccountToRestore(lastSignIn: LoginPreferencesStore.load())?.host ?? ""
     let paths = AppPaths.standard()
     do {
         try paths.ensureDirectoriesExist()
@@ -109,7 +109,7 @@ struct MySynologyPhotosApp: App {
         KeychainCertPin.migrateAllFromLegacyKeychain()
 
         let outcome = makeLaunchOutcome()
-        let stored = (try? KeychainSID.loadMostRecentAccount()) ?? nil
+        let stored = KeychainSID.loadAccountToRestore(lastSignIn: LoginPreferencesStore.load())
         if case .ready(let env) = outcome, let stored {
             // The pinned cert for this host (if one was approved on an
             // earlier launch) is loaded here so a restored session goes

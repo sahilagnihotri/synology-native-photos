@@ -10,6 +10,7 @@ struct RootRouterTests {
     }
     @Test func loggedOutRoutesToLogin() { #expect(RootRouter.route(for: .loggedOut) == .login) }
     @Test func expiredRoutesToLogin() { #expect(RootRouter.route(for: .expired) == .login) }
+    @Test func unreachableRoutesToLogin() { #expect(RootRouter.route(for: .unreachable(message: "x")) == .login) }
     @Test func needsOtpRoutesToLogin() { #expect(RootRouter.route(for: .needsOtp(username: "u")) == .login) }
     @Test func invalidRoutesToLogin() { #expect(RootRouter.route(for: .invalid(message: "x")) == .login) }
     @Test func authenticatingRoutesToLogin() { #expect(RootRouter.route(for: .authenticating) == .login) }

@@ -25,6 +25,8 @@ final class LoginFormModel {
     // `.standard`; tests inject an isolated suite so they never touch the
     // real app's saved login prefill.
     private let defaults: UserDefaults
+    /// The account of the sign in before this one, whose session is replaced.
+    private let previous: (host: String, username: String)?
 
     var host: String
     var username: String
@@ -50,6 +52,23 @@ final class LoginFormModel {
         self.username = prefs.username
         self.rememberMe = prefs.rememberMe
         self.allowUntrustedTls = prefs.allowUntrustedTls
+        self.previous = prefs.host.isEmpty ? nil : (prefs.host, prefs.username)
+        // The form is made after the session was lost, so it sees no change.
+        sync(with: auth.phase)
+    }
+
+    /// The remembered session is still there and only the NAS did not answer.
+    var canRetry: Bool {
+        if case .unreachable = auth.phase { return true }
+        return false
+    }
+
+    func retry() async {
+        isBusy = true
+        defer { isBusy = false }
+        errorText = nil
+        await auth.retryRestore()
+        sync(with: auth.phase)
     }
 
     /// Submits the form. First makes sure the host's certificate is
@@ -62,8 +81,19 @@ final class LoginFormModel {
     /// all of it is useful to have back on the next launch regardless of
     /// whether the login itself succeeds.
     func submit() async {
+        guard !isBusy else { return }
+        if let problem = LoginHost.problem(host) { errorText = problem; return }
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !password.isEmpty else {
+            errorText = "Enter your username and password."
+            return
+        }
+        (host, username) = (LoginHost.clean(host), name)
+        // The fields can be edited while this runs.
+        let (host, username, password) = (host, username, password)
         isBusy = true
         defer { isBusy = false }
+        errorText = nil
         LoginPreferencesStore.save(
             LoginPreferences(host: host, username: username, rememberMe: rememberMe, allowUntrustedTls: allowUntrustedTls),
             defaults: defaults)
@@ -80,8 +110,9 @@ final class LoginFormModel {
             return
         }
 
-        let otp = showOtp && !otpCode.isEmpty ? otpCode : nil
-        let deviceToken = try? KeychainDeviceToken.load(host: host, username: username)
+        let code = otpCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let otp = showOtp && !code.isEmpty ? code : nil
+        let deviceToken = rememberMe ? try? KeychainDeviceToken.load(host: host, username: username) : nil
         await auth.attemptLogin(
             host: host,
             username: username,
@@ -90,16 +121,44 @@ final class LoginFormModel {
             pinnedCertDer: cert.pinnedCertDer,
             allowUntrustedTls: allowUntrustedTls,
             deviceToken: deviceToken ?? nil,
-            rememberMe: rememberMe
+            rememberMe: rememberMe,
+            previous: previous
         )
+        if auth.failedOnNetwork, await cert.askIfChanged(host: host) {
+            errorText = nil
+            return
+        }
         sync(with: auth.phase)
+        switch auth.phase {
+        case .needsOtp:
+            // A code works once.
+            if otp != nil { errorText = "That code was not accepted. Enter a new two-factor code." }
+            otpCode = ""
+        case .valid:
+            self.password = ""
+            otpCode = ""
+            showOtp = false
+        default: break
+        }
     }
 
     /// Approves the certificate currently pending in `cert.phase` and
     /// immediately retries the submit, now that a pin is in place.
     func approveCertAndRetry() async {
-        cert.approve(host: host)
+        guard cert.approve(host: LoginHost.clean(host)) else {
+            errorText = "The address changed. Sign in again to check its certificate."
+            return
+        }
         await submit()
+    }
+
+    /// For a phase that did not come from `submit`, like a restore at launch.
+    /// The view reports `submit`'s own ones too, and later, so they must not
+    /// replace what it already said about a code or a certificate.
+    func phaseChanged(to phase: AuthPhase) {
+        if case .needsOtp = phase { return }
+        if case .needsApproval = cert.phase { return }
+        sync(with: phase)
     }
 
     /// Reflects the auth phase into the form UI (OTP field visibility and
@@ -110,7 +169,7 @@ final class LoginFormModel {
         case .needsOtp:
             showOtp = true
             errorText = "Enter your two-factor code to continue."
-        case .invalid(let message):
+        case .invalid(let message), .unreachable(let message):
             errorText = message
         case .valid:
             errorText = nil
@@ -179,7 +238,7 @@ struct LoginView: View {
                 .accessibilityIdentifier("login.insecuretoggle")
 
             if case .needsApproval(let info) = model.cert.phase {
-                CertApprovalView(info: info) {
+                CertApprovalView(info: info, isChanged: model.cert.isChanged) {
                     Task { await model.approveCertAndRetry() }
                 }
             }
@@ -187,32 +246,44 @@ struct LoginView: View {
             if let err = model.errorText {
                 Text(err).foregroundStyle(.red).font(.callout).accessibilityIdentifier("login.error")
             }
-            Button(model.showOtp ? "Verify" : "Sign In") { Task { await model.submit() } }
-                .disabled(model.isBusy).accessibilityIdentifier("login.submit")
+            HStack {
+                Button(model.showOtp ? "Verify" : "Sign In") { Task { await model.submit() } }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("login.submit")
+                if model.canRetry {
+                    Button("Try Again") { Task { await model.retry() } }
+                        .accessibilityIdentifier("login.retry")
+                }
+                if model.isBusy || auth.phase == .restoring { ProgressView().controlSize(.small) }
+            }
+            .disabled(model.isBusy || auth.phase == .restoring)
         }
         .padding(24)
         .frame(width: 380)
-        .onChange(of: auth.phase) { _, newPhase in model.sync(with: newPhase) }
+        .onChange(of: auth.phase) { _, newPhase in model.phaseChanged(to: newPhase) }
     }
 }
 
-/// Shown once per host, the first time its certificate has never been
-/// pinned: the server's SHA-256 fingerprint and subject, for the user to
+/// Shown the first time a host is seen, and again when its certificate is
+/// not the approved one any more: the server's SHA-256 fingerprint and subject, for the user to
 /// visually confirm against what they expect (e.g. by comparing it to the
 /// fingerprint shown in DSM's own control panel) before approving.
 ///
-/// Approving is a one-way trust decision for this host until the user
-/// explicitly forgets the pin elsewhere; there is no "reject" button here
-/// because declining simply means not tapping Approve and not retrying.
+/// There is no "reject" button: declining means not tapping Approve, and
+/// nothing is sent to the server until then.
 struct CertApprovalView: View {
     let info: CertInfo
+    let isChanged: Bool
     let onApprove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Verify this server").font(.headline)
-            Text("This is the first time connecting to this host. Compare the fingerprint below to the one shown in DSM before approving.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(isChanged ? "The certificate of this server changed" : "Verify this server").font(.headline)
+            Text(isChanged
+                ? "It is not the one you approved. This is normal after DSM renewed it. If you did not expect it, someone may be between you and your NAS, so do not approve. Compare the fingerprint below to the one shown in DSM."
+                : "This is the first time connecting to this host. Compare the fingerprint below to the one shown in DSM before approving.")
+                .font(.caption).foregroundStyle(isChanged ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
             LabeledContent("Subject", value: info.subject)
                 .accessibilityIdentifier("login.cert.subject")
             LabeledContent("SHA-256", value: info.sha256Hex)

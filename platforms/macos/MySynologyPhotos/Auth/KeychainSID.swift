@@ -171,6 +171,16 @@ enum KeychainSID {
         }
         return stored
     }
+
+    /// The session to restore at launch: the one of the last sign in, so an
+    /// older item that was left behind is not picked instead of it.
+    static func loadAccountToRestore(lastSignIn: LoginPreferences) -> StoredSession? {
+        if !lastSignIn.host.isEmpty,
+           let stored = (try? load(host: lastSignIn.host, username: lastSignIn.username)) ?? nil {
+            return stored
+        }
+        return (try? loadMostRecentAccount()) ?? nil
+    }
 }
 
 /// Legacy Keychain-backed pin storage, kept only as a one-time migration

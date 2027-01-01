@@ -33,6 +33,10 @@ enum CertTrustPhase: Equatable {
 final class CertApprovalViewModel {
     private let client: PhotosCoreProtocol
     var phase: CertTrustPhase = .idle
+    /// An approved certificate was replaced by another one.
+    private(set) var isChanged = false
+    /// Where the certificate that waits for approval came from.
+    private(set) var pendingHost = ""
 
     init(client: PhotosCoreProtocol) {
         self.client = client
@@ -58,8 +62,10 @@ final class CertApprovalViewModel {
             return
         }
         phase = .checking
+        isChanged = false
         do {
             let info = try await client.fetchCertificate(host: host)
+            pendingHost = host
             phase = .needsApproval(info)
         } catch let error as CoreError {
             phase = .failed(message: error.userMessage)
@@ -68,24 +74,28 @@ final class CertApprovalViewModel {
         }
     }
 
-    /// Approves whatever certificate is currently pending in
-    /// `.needsApproval`, pinning its DER to a file for `host` and
-    /// moving to `.approved`. A no-op (no state change) if `phase` is not
-    /// currently `.needsApproval`, so a stray extra tap on the approve
-    /// button can't do anything surprising.
-    func approve(host: String) {
-        guard case .needsApproval(let info) = phase else { return }
-        try? KeychainCertPin.save(der: info.der, host: host)
-        phase = .approved(info.der)
+    /// A replaced certificate looks like a network failure. Looks at what the
+    /// server presents now and asks again when it is not the approved one.
+    func askIfChanged(host: String) async -> Bool {
+        guard let pin = pinnedCertDer, let found = try? await client.fetchCertificate(host: host),
+              found.der != pin else { return false }
+        pendingHost = host
+        isChanged = true
+        phase = .needsApproval(found)
+        return true
     }
 
-    /// Forgets the pin for `host`, if any, and returns to `.idle` so the
-    /// next `checkHost` re-runs the full TOFU fetch-and-approve flow. Used
-    /// when the user suspects the pinned certificate is no longer right
-    /// (e.g. the NAS's certificate legitimately rotated) rather than
-    /// leaving them stuck unable to connect at all.
-    func forgetPin(host: String) {
-        try? KeychainCertPin.clear(host: host)
-        phase = .idle
+    /// Approves the certificate that waits for it and pins it for the host it
+    /// came from. False when nothing waits, or when it is for another host
+    /// than `host`: the address was edited while the question was open.
+    func approve(host: String) -> Bool {
+        guard case .needsApproval(let info) = phase else { return false }
+        guard host == pendingHost else {
+            phase = .idle
+            return false
+        }
+        try? KeychainCertPin.save(der: info.der, host: host)
+        phase = .approved(info.der)
+        return true
     }
 }
