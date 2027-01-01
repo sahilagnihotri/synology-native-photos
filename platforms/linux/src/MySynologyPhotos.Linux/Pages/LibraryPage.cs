@@ -277,17 +277,8 @@ public sealed class LibraryPage : UserControl
         return assets;
     }
 
-    private async void Delete()
-    {
-        var space = _source.Query.Home;
-        if (await SelectedAsync() is { Count: > 0 } assets) await _actions.DeleteAsync(space, assets);
-    }
-
-    private async void SaveCopy()
-    {
-        var space = _source.Query.Home;
-        if (await SelectedAsync() is { Count: > 0 } assets) await _actions.SaveCopiesAsync(space, assets);
-    }
+    private async void Delete() => await _actions.DeleteAsync(_source.Query.Home, SelectedAsync);
+    private async void SaveCopy() => await _actions.SaveCopiesAsync(_source.Query.Home, SelectedAsync);
 
     private async void SetFavorite(bool favorite)
     {

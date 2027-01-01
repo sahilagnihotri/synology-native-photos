@@ -45,7 +45,8 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// <summary>What is going on, or null when it is over. Not for an account that has signed out.</summary>
     private void ShowRunning(int account, string? text)
     {
-        if (account == services.Delete.Account) window.ShowRunning(text);
+        if (account != services.Delete.Account) return;
+        if (text is null) window.EndRunning(this); else window.ShowRunning(this, text);
     }
 
     /// <summary>
@@ -56,22 +57,23 @@ public sealed class PhotoActions(MainWindow window, Services services)
     {
         var cancel = new CancellationTokenSource();
         var task = load(cancel.Token);
-        if (await Task.WhenAny(task, Task.Delay(300)) != task && account == services.Delete.Account) window.ShowRunning(text, "Cancel", cancel.Cancel);
+        if (await Task.WhenAny(task, Task.Delay(300)) != task && account == services.Delete.Account) window.ShowRunning(cancel, text, "Cancel", cancel.Cancel);
         await Task.WhenAny(task, Task.Delay(Timeout.Infinite, cancel.Token));
-        ShowRunning(account, null);
+        window.EndRunning(cancel);
         if (cancel.IsCancellationRequested) return null;
         var answer = await task;
         return account == services.Delete.Account ? answer : null;
     }
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
-    public async Task<bool> DeleteAsync(Space space, IReadOnlyList<Asset> assets)
+    public async Task<bool> DeleteAsync(Space space, Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos)
     {
         if (Start() is not { } turn) return false;
         var account = services.Delete.Account;
+        IReadOnlyList<Asset> assets = [];
         try
         {
-            switch (await BeforeAskingAsync(account, _ => services.Delete.CheckAsync(space, assets), "Checking the recycle bin..."))
+            switch (await BeforeAskingAsync(account, CheckAsync, "Preparing to delete..."))
             {
                 case DeleteCheck.Refuse refuse:
                     if (await window.ShowDialogAsync(refuse.Title, refuse.Message, null, "OK") is null) window.ShowToast(refuse.Message, Severity.Warning);
@@ -95,6 +97,13 @@ public sealed class PhotoActions(MainWindow window, Services services)
         window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
         LibraryChanged?.Invoke(space, Ids(assets));
         return true;
+
+        async Task<DeleteCheck?> CheckAsync(CancellationToken cancel)
+        {
+            if (await photos(cancel) is not { Count: > 0 } found || cancel.IsCancellationRequested || account != services.Delete.Account) return null;
+            assets = found;
+            return await services.Delete.CheckAsync(space, found);
+        }
     }
 
     // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
@@ -132,7 +141,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
     /// <summary>Asks for an album, or for the name of a new one.</summary>
     public Task<bool> AddToAlbumAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos) => ChangeAlbumAsync(async account =>
     {
-        if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+        if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets) return null;
         var form = new AlbumForm(services, choose: true);
         if (await window.ShowFormAsync("Add to Album", form, "Add") != true) return null;
         ShowRunning(account, "Adding...");
@@ -198,27 +207,29 @@ public sealed class PhotoActions(MainWindow window, Services services)
         await services.Sync.SyncAsync();
     }
 
-    public async Task SaveCopiesAsync(Space space, IReadOnlyList<Asset> assets)
+    public async Task SaveCopiesAsync(Space space, Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos)
     {
-        if (assets.Count == 0) return;
+        var account = services.Delete.Account;
         try
         {
+            if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets) return;
             string? folder = null, single = null;
             if (assets.Count == 1)
             {
                 var name = OriginalsStore.CopyName(assets[0]);
                 // No default extension: it would be added after the question about replacing a file, so another file could be replaced.
-                var file = await window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                var file = await window.Pickers.SaveFilePickerAsync(new FilePickerSaveOptions
                 { Title = "Save a copy", SuggestedFileName = name, ShowOverwritePrompt = true });
                 if (file is null) return;
                 single = file.TryGetLocalPath();
             }
             else
             {
-                var folders = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Save copies in" });
+                var folders = await window.Pickers.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Save copies in" });
                 if (folders.Count == 0) return;
                 folder = folders[0].TryGetLocalPath();
             }
+            if (account != services.Delete.Account) return; // signed out while the question was open
             if (folder is null && single is null) { window.ShowToast("Choose a folder on this PC.", Severity.Warning); return; }
 
             for (var i = 0; i < assets.Count; i++)

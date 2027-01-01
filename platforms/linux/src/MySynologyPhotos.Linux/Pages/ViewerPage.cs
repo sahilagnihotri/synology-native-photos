@@ -273,19 +273,22 @@ public sealed class ViewerPage : UserControl
     private async void Change(Func<Func<CancellationToken, Task<IReadOnlyList<Asset>?>>, Task> change)
     {
         if (!CanStart()) return;
-        IReadOnlyList<Asset> photo = [_asset];
+        var photo = ThisOne();
         Focus(); // from the button or the menu: the keys go on with the photos, also after a dialog
-        await change(_ => Task.FromResult<IReadOnlyList<Asset>?>(photo));
+        await change(photo);
     }
 
-    private async void SaveCopy() => await _actions.SaveCopiesAsync(Space, [_asset]);
+    /// <summary>The photo on screen now, whatever the viewer shows when it is asked for.</summary>
+    private Func<CancellationToken, Task<IReadOnlyList<Asset>?>> ThisOne() { Asset[] photo = [_asset]; return _ => Task.FromResult<IReadOnlyList<Asset>?>(photo); }
+
+    private async void SaveCopy() => await _actions.SaveCopiesAsync(Space, ThisOne());
 
     private async void Delete()
     {
         if (!CanStart()) return;
         _player.Pause();
         // The photo on screen, not whatever is at its place in the list.
-        var deleted = await _actions.DeleteAsync(Space, [_asset]);
+        var deleted = await _actions.DeleteAsync(Space, ThisOne());
         if (_stopped) return;
         if (deleted) _close(-1);
         else Focus();

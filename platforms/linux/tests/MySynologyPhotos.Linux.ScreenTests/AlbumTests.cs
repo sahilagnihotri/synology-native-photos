@@ -54,10 +54,12 @@ public partial class AlbumScreens
     private static async Task<uint> Count(Screen s, string album) => (await s.Services.Client.Remote(c => c.FetchAlbums(0, 500))).Single(a => a.name == album).itemCount;
 
     /// <summary>A window on a made up NAS that a test can break or hold back.</summary>
-    private static Task RunOn(Func<string, Task>? before, Func<Screen, Task> test) => Screen.Run(async outer =>
+    private static Task RunOn(Func<string, Task>? before, Func<Screen, Task> test, Action<SlowCore>? slow = null) => Screen.Run(async outer =>
     {
         var core = DispatchProxy.Create<IPhotosCore, Between>();
-        (((Between)(object)core).Library, ((Between)(object)core).Before) = (new DemoCore(outer.Services.Paths.Cache, false, false), before);
+        IPhotosCore library = new DemoCore(outer.Services.Paths.Cache, false, false);
+        if (slow is not null) { (library, var pages) = SlowCore.Around(library); slow(pages); }
+        (((Between)(object)core).Library, ((Between)(object)core).Before) = (library, before);
         var services = new Services(core, new Secrets(), outer.Services.Paths);
         var screen = new Screen { Services = services, Window = new MainWindow(services) };
         screen.Window.Show();

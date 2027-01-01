@@ -1,7 +1,9 @@
+using System.Reflection;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using MySynologyPhotos.Desktop;
 
@@ -192,7 +194,7 @@ public partial class AlbumScreens
         s.Down(Key.Delete); // held down is still one delete
         s.Up(Key.Delete);
         Assert.Null(Toast(s));
-        await Toast(s, "Checking the recycle bin...");
+        await Toast(s, "Preparing to delete...");
         gates.Release("RecycleBinStatus");
         await s.Find("Dialog");
         Assert.Null(Toast(s));
@@ -211,9 +213,9 @@ public partial class AlbumScreens
         Assert.Null(Toast(s));
     });
 
-    private static async Task CancelRunning(Screen s, string running)
+    private static async Task CancelRunning(Screen s, string running, string? after = null, bool shownAgain = false)
     {
-        await Toast(s, running);
+        if (!shownAgain) await Toast(s, running);
         s.Window.ShowToast("Something else");
         s.Window.OnToastEnded(); // it comes back with its button
         Assert.Equal(running, Toast(s));
@@ -221,7 +223,7 @@ public partial class AlbumScreens
         var button = ((NoticeBar)s.Now("Toast")!).Action;
         Assert.Equal("Cancel", button.Content);
         s.Click(button);
-        await Toast(s, null);
+        await Toast(s, after);
     }
 
     [Theory]
@@ -232,8 +234,8 @@ public partial class AlbumScreens
         gates.Hold("RecycleBinStatus");
         s.Click(s.Photos[0]);
         s.Press(Key.Delete);
-        if (signOut) { await Toast(s, "Checking the recycle bin..."); await SignInAgain(s); }
-        else await CancelRunning(s, "Checking the recycle bin...");
+        if (signOut) { await Toast(s, "Preparing to delete..."); await SignInAgain(s); }
+        else await CancelRunning(s, "Preparing to delete...");
         gates.Release("RecycleBinStatus");
         await Task.Delay(300);
         Assert.Null(s.Now("Dialog"));
@@ -271,6 +273,171 @@ public partial class AlbumScreens
             s.Press(Key.Escape); // the photos have the keyboard
             await s.Text("20,000 items");
         }, slow: c => { core = c; c.Hold(1000); c.Hold(1200); });
+    }
+
+    /// <summary>In the place of the desktop's questions for a file or folder: counts them, and is answered by the test.</summary>
+    public class Picker : DispatchProxy
+    {
+        public int Asked { get; private set; }
+        public TaskCompletionSource<IReadOnlyList<IStorageFolder>> Folders { get; } = new();
+
+        internal static Picker For(Screen s)
+        {
+            var picker = Create<IStorageProvider, Picker>();
+            s.Window.Pickers = picker;
+            return (Picker)(object)picker;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name != nameof(IStorageProvider.OpenFolderPickerAsync)) throw new NotSupportedException(method.Name);
+            Asked++;
+            return Folders.Task;
+        }
+    }
+
+    /// <summary>All 20,000 photos are selected, and two pages of them do not come until the test lets them.</summary>
+    private static Task RunAllSelected(Func<Screen, SlowCore, Gates, Picker, Task> test)
+    {
+        SlowCore core = null!;
+        var gates = new Gates();
+        return RunOn(gates.Before, async s =>
+        {
+            var picker = Picker.For(s);
+            s.Every<PhotoGrid>().Single().Focus();
+            s.Press(Key.A, RawInputModifiers.Control);
+            await s.Text("20,000 of 20,000 items selected");
+            await test(s, core, gates, picker);
+        }, slow: c => { core = c; c.Hold(1000); c.Hold(1200); });
+    }
+
+    public static TheoryData<string, string> Loads => new() { { "Delete", "Preparing to delete..." }, { "SaveCopy", "Loading the selected photos..." } };
+
+    [Theory]
+    [MemberData(nameof(Loads))]
+    public Task A_delete_or_a_copy_can_be_cancelled_while_its_photos_load(string button, string running) => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        await s.Click(button);
+        await s.Until(() => core.Waiting.ContainsKey(1000), "a page on its way");
+        await CancelRunning(s, running);
+        core.Release(1000);
+        await Task.Delay(300);
+        Assert.False(core.Waiting.ContainsKey(1200));
+        Assert.Null(s.Now("Dialog"));
+        Assert.Null(Toast(s));
+        Assert.Equal(0, picker.Asked);
+        await s.Text("20,000 of 20,000 items selected"); // for another try
+        s.Press(Key.Escape); // the photos have the keyboard
+        await s.Text("20,000 items");
+    });
+
+    [Theory]
+    [MemberData(nameof(Loads))]
+    public Task A_delete_or_a_copy_whose_photos_load_ends_with_a_sign_out(string button, string running) => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        await s.Click(button);
+        await Toast(s, running);
+        core.Release(1200);
+        await SignInAgain(s);
+        Assert.Null(Toast(s));
+        core.Release(1000);
+        await Task.Delay(300);
+        Assert.Null(s.Now("Dialog"));
+        Assert.Null(Toast(s));
+        Assert.Equal(0, picker.Asked);
+    });
+
+    [Fact]
+    public Task A_delete_asks_about_what_was_selected_when_it_was_asked_for() => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        gates.Hold("RecycleBinStatus");
+        await s.Click("Delete");
+        await Toast(s, "Preparing to delete...");
+        s.Press(Key.Escape);
+        await s.Text("20,000 items");
+        s.Click(s.Photos[2]);
+        core.Release(1000);
+        core.Release(1200);
+        await s.Until(() => gates.IsWaiting("RecycleBinStatus"), "the check of the recycle bin");
+        Assert.Equal("Preparing to delete...", Toast(s)); // one message for both
+        Assert.Null(s.Now("Dialog"));
+        gates.Release("RecycleBinStatus");
+        await s.Text("Delete 20,000 items?*");
+        Assert.Null(Toast(s));
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+        await s.Text("1 of 20,000 items selected");
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_change_beside_photos_that_load_to_be_saved_keeps_its_message(bool cancel) => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        gates.Hold("SetFavorite");
+        await s.Click("SaveCopy");
+        await Toast(s, "Loading the selected photos...");
+        s.Press(Key.Escape);
+        await s.Text("20,000 items");
+        await Favorite(s, 1);
+        await Toast(s, "Adding...");
+        if (cancel) // the loading comes second, so its message is the one on top
+        {
+            s.Press(Key.Escape);
+            await s.Text("20,000 items");
+            s.Click(s.Photos[3]);
+            s.Press(Key.A, RawInputModifiers.Control);
+            await s.Text("20,000 of 20,000 items selected");
+            await s.Click("SaveCopy");
+            await CancelRunning(s, "Loading the selected photos...", "Adding...");
+        }
+        core.Release(1000);
+        core.Release(1200);
+        await s.Until(() => picker.Asked == 1, "the question for a folder");
+        Assert.Equal("Adding...", Toast(s));
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+        picker.Folders.SetResult([]);
+        await Task.Delay(100);
+        Assert.Equal("1 item added to Favorites", Toast(s));
+    });
+
+    [Fact]
+    public Task The_end_of_a_change_leaves_the_message_of_photos_that_load_to_be_saved() => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        gates.Hold("SetFavorite");
+        await s.Click("SaveCopy");
+        await Toast(s, "Loading the selected photos...");
+        s.Press(Key.Escape);
+        await s.Text("20,000 items");
+        await Favorite(s, 1);
+        await Toast(s, "Adding...");
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+        await CancelRunning(s, "Loading the selected photos...", shownAgain: true);
+        core.Release(1000);
+        await Task.Delay(300);
+        Assert.Equal(0, picker.Asked);
+    });
+
+    [Fact]
+    public Task A_folder_that_is_chosen_after_a_sign_out_gets_no_copies() => RunAllSelected(async (s, core, gates, picker) =>
+    {
+        core.Release(1000);
+        core.Release(1200);
+        await s.Click("SaveCopy");
+        await s.Until(() => picker.Asked == 1, "the question for a folder");
+        await SignInAgain(s);
+        var folder = DispatchProxy.Create<IStorageFolder, NoFolder>();
+        picker.Folders.SetResult([folder]);
+        await Task.Delay(300);
+        Assert.Null(Toast(s));
+    });
+
+    /// <summary>A folder that is not on this PC, so that nothing can be written.</summary>
+    public class NoFolder : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name == "get_Path" ? new Uri("smb://demo-nas/photos") : null;
     }
 
     [Fact]

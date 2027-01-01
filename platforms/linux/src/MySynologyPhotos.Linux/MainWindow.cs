@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -240,7 +241,8 @@ public sealed class MainWindow : Window
         _gone.Clear();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
-        (_toast.IsVisible, _running) = (false, null);
+        _toast.IsVisible = false;
+        _running.Clear();
         _nav.SelectedItem = null;
         _page.Children.Clear();
         _current = "";
@@ -467,23 +469,45 @@ public sealed class MainWindow : Window
         if (!_toast.IsVisible || (!_toast.HasAction && _toast.Severity != Severity.Error)) ShowToast(message, severity);
     }
 
-    /// <summary>What is going on, with what its button does.</summary>
-    private (string Message, string? Action, Action? Run)? _running;
+    /// <summary>What is going on, with what its button does. The last one is shown, and the one before it when that ends.</summary>
+    private readonly List<(object Owner, string Message, string? Action, Action? Run)> _running = [];
+    /// <summary>No other message came after the one of the last of <see cref="_running"/>.</summary>
+    private bool _showsRunning;
 
-    /// <summary>For a change that is going on: it stays until <c>null</c> says that it is over, and comes back after another message.</summary>
-    public void ShowRunning(string? text, string? action = null, Action? run = null)
+    /// <summary>For something that is going on: it stays until <see cref="EndRunning"/>, and comes back after another message.</summary>
+    /// <param name="owner">Whose message it is: photos can load to be saved beside the one change that runs.</param>
+    public void ShowRunning(object owner, string text, string? action = null, Action? run = null)
     {
-        if (text is null && _toast.IsVisible && _toast.Message == _running?.Message) _toast.IsVisible = false;
-        _running = text is null ? null : (text, action, run);
-        if (text is not null) ShowToast(text, action: action, run: run);
+        _running.RemoveAll(r => r.Owner == owner);
+        _running.Add((owner, text, action, run));
+        ShowLastRunning();
     }
+
+    /// <summary>Takes away only the message of this owner.</summary>
+    public void EndRunning(object owner)
+    {
+        var wasLast = _running.Count > 0 && _running[^1].Owner == owner;
+        _running.RemoveAll(r => r.Owner == owner);
+        if (!wasLast || !_showsRunning) return;
+        if (_running.Count > 0) ShowLastRunning(); else _toast.IsVisible = false;
+    }
+
+    private void ShowLastRunning()
+    {
+        var (_, text, action, run) = _running[^1];
+        ShowToast(text, action: action, run: run);
+        _showsRunning = true;
+    }
+
+    /// <summary>Where the questions for a file or folder come from. A test puts its own here.</summary>
+    internal IStorageProvider Pickers { get => field ?? StorageProvider; set; }
 
     /// <summary>A test calls it, to not wait for the timer.</summary>
     internal void OnToastEnded()
     {
         _toastTimer.Stop();
         if (!_toast.IsVisible) return; // the user closed it
-        if (_running is { } now) ShowToast(now.Message, action: now.Action, run: now.Run); else _toast.IsVisible = false;
+        if (_running.Count > 0) ShowLastRunning(); else _toast.IsVisible = false;
     }
 
     public void ShowToast(string message, Severity severity = Severity.Info, string? action = null, Action? run = null)
@@ -495,6 +519,7 @@ public sealed class MainWindow : Window
             if (FocusManager?.GetFocusedElement() is null) { if (Viewer is { } viewer) viewer.Focus(); else _library.FocusPhotos(); }
             run!();
         });
+        _showsRunning = false;
         _toastTimer.Stop();
         _toastTimer.Start();
     }
