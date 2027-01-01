@@ -94,7 +94,7 @@ the drawing in `scripts/windows/build-icon.ps1`.
 | `... test.sh pieces` | keyring, pictures and HEIC, the editor, one app at a time, in Debug and Release |
 | `... test.sh screens` | every screen on the made up library, with mouse and keys, without a display |
 | `... test.sh window` | the real program in a window: focus, menus, albums and favorites, the save window, a second start |
-| `scripts/linux/test-package.sh` | installs, starts, updates and removes the packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 44 and 45. On Fedora also HEIC and HEVC, without and with RPM Fusion |
+| `scripts/linux/test-package.sh` | installs, starts, updates and removes the packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 44 and 45. On Fedora also HEIC and HEVC, without and with RPM Fusion, for which it builds the screen tests. `--no-window` leaves that out |
 
 `SCREENS=<folder>` makes the screen tests save pictures. A Debug build started
 with the argument `demo` shows the made up library: any password signs in, the

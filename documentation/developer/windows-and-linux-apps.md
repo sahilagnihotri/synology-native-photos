@@ -338,6 +338,13 @@ sequenceDiagram
 - A question that needs the NAS first goes through `PhotoActions.BeforeAskingAsync`.
   It shows progress with Cancel after 300 ms, and gives null after Cancel or a sign
   out. Nothing may be changed before the question is answered.
+- `DeleteAsync` and `SaveCopiesAsync` take a function that loads the photos, not
+  the photos. So the loading has progress and Cancel too, and a sign out while it
+  runs is noticed.
+- Saving copies runs beside the one change that may run. Each message of work in
+  progress therefore has an owner, and ending one leaves the other on screen:
+  `ShowWorking` and `EndWorking` on Windows, `ShowRunning` and `EndRunning` on
+  Linux.
 - The two spaces never sync at the same time. They share one `SemaphoreSlim`,
   made in `Services`.
 
@@ -380,7 +387,8 @@ sequenceDiagram
     participant C as PhotosClient
     participant W as MainWindow
 
-    User->>A: DeleteAsync(space, assets)
+    User->>A: DeleteAsync(space, photos)
+    A->>A: load the photos, they stay fixed from here
     A->>D: CheckAsync
     D->>C: Remote(RecycleBinStatus)
     alt bin is off, or the check failed
@@ -669,6 +677,10 @@ Measured while building the screens. They cost time once.
   empties the search box and types on.
 - **Linux, a missing video decoder:** VLC reports no error. `VideoPlayer` treats no
   picture after 3 seconds of playing as one.
+- **Linux, the size of a video:** VLC names the padded size, with rows that only
+  fill up. `VisibleSize` in `VideoPlayer` corrects it.
+- **Linux, a message whose button is gone:** the keyboard goes back to the photos
+  or the viewer. Otherwise nothing would have it.
 - **Windows, opening a menu:** UI Automation opens a context menu with
   `IUIAutomationElement3.ShowContextMenu`, without mouse or keyboard. .NET has no
   method for it, so `test-ui.ps1` calls the COM function itself.
