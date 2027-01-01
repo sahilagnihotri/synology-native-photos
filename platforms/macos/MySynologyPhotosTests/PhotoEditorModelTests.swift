@@ -29,7 +29,7 @@ struct PhotoEditorModelTests {
 
     private func makeModel(
         filename: String = "sunset.HEIC",
-        render: @escaping (CGImage, Int, CGRect) -> Data? = { _, _, _ in Data([0x01, 0x02, 0x03]) }
+        render: @escaping (PhotoEditSource, Int, CGRect) -> Data? = { _, _, _ in Data([0x01, 0x02, 0x03]) }
     ) -> (PhotoEditorModel, FakePhotosCore) {
         let fake = FakePhotosCore()
         let model = PhotoEditorModel(
@@ -44,7 +44,7 @@ struct PhotoEditorModelTests {
     @Test func saveUploadsRenderedBytesUnderANewEditedFilename() async {
         let rendered = Data([0xAA, 0xBB, 0xCC, 0xDD])
         let (model, fake) = makeModel(render: { _, _, _ in rendered })
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.rotateRight()
 
         var refreshed = false
@@ -63,7 +63,7 @@ struct PhotoEditorModelTests {
 
     @Test func cancelMakesZeroCoreCalls() {
         let (model, fake) = makeModel()
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.rotateRight()
         model.rotateLeft()
         model.cancel()
@@ -74,7 +74,7 @@ struct PhotoEditorModelTests {
         // Loading the original and adjusting crop/rotation must never reach the
         // core: only an explicit Save uploads anything.
         let (model, fake) = makeModel()
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.normalizedCrop = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
         model.rotateRight()
         #expect(fake.saveEditedPhotoCallCount == 0)
@@ -82,7 +82,7 @@ struct PhotoEditorModelTests {
 
     @Test func saveWithoutALoadedImageMakesNoCoreCall() async {
         let (model, fake) = makeModel()
-        // No setSourceImage → still loading.
+        // No setSource → still loading.
         await model.save { }
         #expect(fake.saveEditedPhotoCallCount == 0)
     }
@@ -90,7 +90,7 @@ struct PhotoEditorModelTests {
     @Test func saveSurfacesCoreErrorAndDoesNotRefresh() async {
         let (model, fake) = makeModel()
         fake.saveEditedPhotoResult = .failure(.Network(message: "dropped"))
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.rotateRight()
 
         var refreshed = false
@@ -109,7 +109,7 @@ struct PhotoEditorModelTests {
     @Test func aFailedSaveExposesAUserVisibleMessageUntilDismissed() async {
         let (model, fake) = makeModel()
         fake.saveEditedPhotoResult = .failure(.Network(message: "dropped"))
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.rotateRight()
         #expect(model.saveFailureMessage == nil)
 
@@ -126,7 +126,7 @@ struct PhotoEditorModelTests {
     @Test func theSaveFailureAlertBindingTracksTheFailureAndDismisses() async {
         let (model, fake) = makeModel()
         fake.saveEditedPhotoResult = .failure(.Network(message: "dropped"))
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         model.rotateRight()
         #expect(model.isShowingSaveFailure == false)
         await model.save { }
@@ -155,7 +155,7 @@ struct PhotoEditorModelTests {
 
     @Test func hasEditsIsFalseUntilRotatedOrCropped() {
         let (model, _) = makeModel()
-        model.setSourceImage(makeImage())
+        model.setSource(PhotoEditSource(image: makeImage(), details: .none))
         #expect(!model.hasEdits)
         model.rotateRight()
         #expect(model.hasEdits)
@@ -203,10 +203,10 @@ struct PhotoEditorSourceLoadTests {
         return url.path
     }
 
-    private func asset() -> Asset {
+    private func asset(filename: String = "sunset.png", takenAt: Int64? = nil) -> Asset {
         Asset(
-            id: 1, unitId: 10, cacheKey: "CK-editor", filename: "sunset.png", mediaKind: .photo,
-            takenAt: nil, addedAt: nil, width: 16, height: 12, fileSize: nil,
+            id: 1, unitId: 10, cacheKey: "CK-editor", filename: filename, mediaKind: .photo,
+            takenAt: takenAt, addedAt: nil, width: 16, height: 12, fileSize: nil,
             space: .personal, serverVersion: nil)
     }
 
@@ -228,10 +228,115 @@ struct PhotoEditorSourceLoadTests {
         // The second open is served from the cache: exactly one download total.
         #expect(downloads.count == 1)
 
-        #expect(first?.width == 16 && first?.height == 12)
-        #expect(second?.width == 16)
+        #expect(first?.image.width == 16 && first?.image.height == 12)
+        #expect(second?.image.width == 16)
         // Loading never rewrites or alters the cached original.
         let cachedURL = try #require(await cache.cachedFileURL(cacheKey: a.cacheKey, preferredFilename: "sunset.png"))
         #expect(try Data(contentsOf: cachedURL) == Data(contentsOf: URL(fileURLWithPath: src)))
+    }
+
+    /// A 40x20 Display P3 JPEG as a phone writes it: orientation 6, a capture
+    /// date, a location and an embedded thumbnail.
+    private func writePhoneJPEG() throws -> String {
+        let ctx = CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.displayP3)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("editor-phone-\(UUID()).jpg")
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2019:07:08 09:10:11"],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 59.5, kCGImagePropertyGPSLatitudeRef: "N",
+            ],
+            kCGImageDestinationEmbedThumbnail: true,
+        ] as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+        return url.path
+    }
+
+    /// R4-9, the whole path: cache, decode, rotate, save. The upload must carry
+    /// the original's profile, date and place, at the original's pixel count.
+    @MainActor
+    @Test func savedCopyKeepsProfileDateAndPlaceOfTheOriginal() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("editor-cache-\(UUID().uuidString)", isDirectory: true)
+        let src = try writePhoneJPEG()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: src)
+        }
+        let before = try Data(contentsOf: URL(fileURLWithPath: src))
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        let a = asset(filename: "phone.jpg")
+        let source = try await PhotoEditorView.loadSource(asset: a, originalCache: cache, download: { src })
+        // Orientation 6 makes the 40x20 file a 20x40 picture, and it is not upscaled.
+        #expect(source?.image.width == 20 && source?.image.height == 40)
+
+        let fake = FakePhotosCore()
+        let model = PhotoEditorModel(asset: a, space: .personal, client: PhotosCoreClient(core: fake))
+        model.setSource(source)
+        model.rotateRight()
+        await model.save { }
+
+        let jpeg = try #require(fake.lastSaveEditedPhotoJpeg)
+        let out = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(out, 0, nil) as? [CFString: Any])
+        #expect(props[kCGImagePropertyProfileName] as? String == "Display P3")
+        #expect(props[kCGImagePropertyPixelWidth] as? Int == 40)
+        #expect(props[kCGImagePropertyPixelHeight] as? Int == 20)
+        #expect((props[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
+        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2019:07:08 09:10:11")
+        let gps = props[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        #expect(gps?[kCGImagePropertyGPSLatitude] as? Double == 59.5)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: src)) == before, "the original is only read")
+    }
+
+    /// The RAM tier can outlive the file on disk. The metadata must then come
+    /// from a fresh download, not go missing.
+    @Test func metadataSurvivesWhenOnlyThePixelsAreStillCached() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("editor-cache-\(UUID().uuidString)", isDirectory: true)
+        let src = try writePhoneJPEG()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: src)
+        }
+        // One byte of disk budget: the next ingest pushes the first file out.
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 1)
+        let a = asset(filename: "phone.jpg")
+        _ = try await PhotoEditorView.loadSource(asset: a, originalCache: cache, download: { src })
+        try await cache.ingest(cacheKey: "other", preferredFilename: "o.jpg", sourcePath: src)
+        #expect(await cache.cachedFileURL(cacheKey: a.cacheKey, preferredFilename: "phone.jpg") == nil)
+
+        let again = try await PhotoEditorView.loadSource(asset: a, originalCache: cache, download: { src })
+        let exif = again?.details.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2019:07:08 09:10:11")
+    }
+
+    /// A source without a capture date gets the library's date, or the copy
+    /// would jump to today.
+    @MainActor
+    @Test func aSourceWithoutADateGetsTheLibraryDate() async throws {
+        let src = try writePNG()
+        defer { try? FileManager.default.removeItem(atPath: src) }
+        let details = try #require(PhotoDetails(fileURL: URL(fileURLWithPath: src)))
+        let image = try #require(ImageDownsample.downsample(fileURL: URL(fileURLWithPath: src), maxPixel: 64))
+        let fake = FakePhotosCore()
+        let model = PhotoEditorModel(
+            asset: asset(takenAt: 1_577_934_245), space: .personal, client: PhotosCoreClient(core: fake))
+        model.setSource(PhotoEditSource(image: image, details: details))
+        model.rotateRight()
+        await model.save { }
+
+        let jpeg = try #require(fake.lastSaveEditedPhotoJpeg)
+        let out = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let props = CGImageSourceCopyPropertiesAtIndex(out, 0, nil) as? [CFString: Any]
+        let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2020:01:02 03:04:05")
     }
 }

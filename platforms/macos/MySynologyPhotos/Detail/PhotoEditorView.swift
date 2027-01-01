@@ -230,9 +230,9 @@ struct PhotoEditorView: View {
     private func loadOriginal() async {
         do {
             let asset = model.asset
-            let decoded: CGImage?
+            let source: PhotoEditSource?
             if let originalCache {
-                decoded = try await Self.loadSource(
+                source = try await Self.loadSource(
                     asset: asset, originalCache: originalCache,
                     download: { [client, space] in
                         try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
@@ -245,14 +245,16 @@ struct PhotoEditorView: View {
                 // typical photos while capping absurdly large images; the
                 // thumbnail transform applies EXIF orientation so the pixels
                 // match what the viewer showed.
-                decoded = await Task.detached(priority: .userInitiated) {
-                    ImageDownsample.downsample(fileURL: url, maxPixel: 8192)
+                source = await Task.detached(priority: .userInitiated) { () -> PhotoEditSource? in
+                    guard let image = ImageDownsample.downsample(fileURL: url, maxPixel: 8192),
+                          let details = PhotoDetails(fileURL: url) else { return nil }
+                    return PhotoEditSource(image: image, details: details)
                 }.value
             }
-            model.setSourceImage(decoded)
+            model.setSource(source)
             await updatePreview()
         } catch {
-            model.setSourceImage(nil)
+            model.setSource(nil)
         }
     }
 
@@ -263,16 +265,30 @@ struct PhotoEditorView: View {
     /// and, on a miss, lets the cache ingest a COPY of the downloaded file. The
     /// decoded image is a fresh bitmap; edits happen on it and are saved as a new
     /// asset, so the cached original is never written to or altered.
+    ///
+    /// The decoded image carries no metadata, so that is read from the file. The
+    /// file is fetched first: the RAM tier can still hold the pixels after the
+    /// disk tier dropped the original. Nil if either part cannot be read, since
+    /// a copy that silently lost its date is worse than an edit that won't open.
     static func loadSource(
         asset: Asset,
         originalCache: OriginalImageCache,
         download: () async throws -> String
-    ) async throws -> CGImage? {
+    ) async throws -> PhotoEditSource? {
+        let filename = QuickLookFilename.derive(for: asset)
+        let url: URL
+        if let cached = await originalCache.cachedFileURL(cacheKey: asset.cacheKey, preferredFilename: filename) {
+            url = cached
+        } else {
+            url = try await originalCache.ingest(
+                cacheKey: asset.cacheKey, preferredFilename: filename, sourcePath: try await download())
+        }
+        let details = await Task.detached(priority: .userInitiated) { PhotoDetails(fileURL: url) }.value
         let image = try await originalCache.fullImage(
-            cacheKey: asset.cacheKey,
-            preferredFilename: QuickLookFilename.derive(for: asset),
-            download: download)
-        return image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            cacheKey: asset.cacheKey, preferredFilename: filename, download: download)
+        guard let details, let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        return PhotoEditSource(image: pixels, details: details)
     }
 
     /// Recomputes `previewImage` from the source rotated by the current steps,

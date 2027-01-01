@@ -66,6 +66,94 @@ enum CropRotateMath {
     }
 }
 
+/// The descriptive metadata of an original, ready to be written into its edited
+/// JPEG copy. Only values that stay true after a crop or a rotation are kept.
+/// Maker notes are left out: they can hold the Live Photo identifier, which
+/// would tie the copy to the original's video.
+///
+/// `@unchecked` because ImageIO hands out immutable property list values.
+struct PhotoDetails: @unchecked Sendable {
+    private(set) var properties: [CFString: Any] = [:]
+
+    /// For a source without any metadata.
+    static let none = PhotoDetails()
+
+    private init() {}
+
+    /// Nil when the file is not a readable image, so the caller can tell
+    /// "no metadata" from "could not read it".
+    init?(fileURL: URL) {
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+              let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return nil }
+        for key in [
+            kCGImagePropertyExifDictionary, kCGImagePropertyExifAuxDictionary,
+            kCGImagePropertyTIFFDictionary, kCGImagePropertyGPSDictionary,
+            kCGImagePropertyIPTCDictionary,
+        ] {
+            properties[key] = all[key]
+        }
+        for key in [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] {
+            properties[key] = all[key]
+        }
+    }
+
+    /// The properties for a JPEG of `width` x `height` upright pixels.
+    /// `takenAt` is used only when the source has no capture date, because
+    /// without one the copy would jump to today in the library.
+    func jpegProperties(width: Int, height: Int, takenAt: Int64?) -> [CFString: Any] {
+        var result = properties
+        result[kCGImagePropertyOrientation] = 1
+
+        var tiff = result[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        tiff[kCGImagePropertyTIFFOrientation] = 1
+        // These describe how the source file stored its pixels.
+        for key in [
+            kCGImagePropertyTIFFCompression, kCGImagePropertyTIFFPhotometricInterpretation,
+            kCGImagePropertyTIFFTileWidth, kCGImagePropertyTIFFTileLength,
+            kCGImagePropertyTIFFTransferFunction, kCGImagePropertyTIFFWhitePoint,
+            kCGImagePropertyTIFFPrimaryChromaticities,
+        ] {
+            tiff[key] = nil
+        }
+        result[kCGImagePropertyTIFFDictionary] = tiff
+
+        var exif = result[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        exif[kCGImagePropertyExifPixelXDimension] = width
+        exif[kCGImagePropertyExifPixelYDimension] = height
+        for key in [
+            // The subject's position is in the original's coordinates.
+            kCGImagePropertyExifSubjectArea, kCGImagePropertyExifSubjectLocation,
+            kCGImagePropertyExifColorSpace, kCGImagePropertyExifGamma,
+            kCGImagePropertyExifComponentsConfiguration, kCGImagePropertyExifCompressedBitsPerPixel,
+            kCGImagePropertyExifMakerNote,
+        ] {
+            exif[key] = nil
+        }
+        if exif[kCGImagePropertyExifDateTimeOriginal] == nil, let takenAt {
+            exif[kCGImagePropertyExifDateTimeOriginal] = Self.exifDate(takenAt)
+        }
+        result[kCGImagePropertyExifDictionary] = exif
+        return result
+    }
+
+    /// The NAS stores the camera's clock as if it were UTC, and EXIF holds that
+    /// clock without a time zone.
+    private static func exifDate(_ seconds: Int64) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+    }
+}
+
+/// What the editor works on: upright pixels plus the original's metadata.
+struct PhotoEditSource: @unchecked Sendable {
+    let image: CGImage
+    let details: PhotoDetails
+}
+
 /// Applies a `CropRotateMath` transform to real pixels: rotates a `CGImage` by
 /// whole quarter-turns, crops it to a normalized rect, and encodes JPEG bytes.
 ///
@@ -74,24 +162,51 @@ enum CropRotateMath {
 /// as a brand-new asset (see `PhotoEditorModel`/`PhotosCore.save_edited_photo`).
 enum PhotoTransformRenderer {
     /// Rotate `image` by `steps` clockwise quarter-turns. A zero (mod 4) turn
-    /// returns the input unchanged. Renders into a fresh RGBA context sized to
-    /// the rotated dimensions; returns nil only if that context cannot be made.
+    /// returns the input unchanged. The result keeps the input's colour space
+    /// where a JPEG can hold it (see `outputColorSpace`).
     static func rotate(_ image: CGImage, steps: Int) -> CGImage? {
         let n = CropRotateMath.normalizedSteps(steps)
         if n == 0 { return image }
+        return redraw(image, steps: n, in: outputColorSpace(for: image))
+    }
+
+    /// The colour space to draw and save `image` in: its own when it is a plain
+    /// RGB or gray one, so the profile survives. CMYK, indexed, Lab and extended
+    /// range pixels are converted, to Display P3 when sRGB would cut colours off.
+    static func outputColorSpace(for image: CGImage) -> CGColorSpace {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let space = image.colorSpace else { return srgb }
+        let extended = CGColorSpaceUsesExtendedRange(space)
+        if space.model == .rgb, space.supportsOutput, !extended { return space }
+        // A gray context cannot hold alpha.
+        if space.model == .monochrome, space.supportsOutput, !extended, !hasAlpha(image) { return space }
+        if space.isWideGamutRGB { return CGColorSpace(name: CGColorSpace.displayP3) ?? srgb }
+        return srgb
+    }
+
+    private static func hasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return false
+        default: return true
+        }
+    }
+
+    /// Draws `image` turned by `n` (0...3) clockwise quarter-turns into a fresh
+    /// 8 bit context in `space`.
+    private static func redraw(_ image: CGImage, steps n: Int, in space: CGColorSpace) -> CGImage? {
         let w = image.width
         let h = image.height
         let outW = n % 2 == 0 ? w : h
         let outH = n % 2 == 0 ? h : w
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let alpha: CGImageAlphaInfo = space.model == .monochrome ? .none : .premultipliedLast
         guard let ctx = CGContext(
             data: nil,
             width: outW,
             height: outH,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: space,
+            bitmapInfo: alpha.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high
         // Rotate about the output center, then draw the source centered. The
@@ -114,15 +229,22 @@ enum PhotoTransformRenderer {
         return rotated.cropping(to: cropRect) ?? rotated
     }
 
-    /// Encode `image` as JPEG bytes. Returns nil if the destination could not
-    /// be created or finalized.
-    static func jpegData(from image: CGImage, quality: CGFloat = 0.9) -> Data? {
+    /// Encode `image` as JPEG bytes with its colour profile and `details`.
+    /// Returns nil if the destination could not be created or finalized.
+    static func jpegData(
+        from image: CGImage, details: PhotoDetails, takenAt: Int64? = nil, quality: CGFloat = 0.9
+    ) -> Data? {
+        // A crop alone never went through `rotate`, so an unusual colour space
+        // is converted here.
+        let space = outputColorSpace(for: image)
+        guard let image = image.colorSpace == space ? image : redraw(image, steps: 0, in: space) else { return nil }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(
             data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil
         ) else { return nil }
-        let props = [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
-        CGImageDestinationAddImage(dest, image, props)
+        var props = details.jpegProperties(width: image.width, height: image.height, takenAt: takenAt)
+        props[kCGImageDestinationLossyCompressionQuality] = quality
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return data as Data
     }
@@ -130,8 +252,11 @@ enum PhotoTransformRenderer {
     /// The full rotate-then-crop-then-encode pipeline used by the editor's
     /// Save: returns JPEG bytes of the edited image, or nil on any step's
     /// failure.
-    static func renderJPEG(from image: CGImage, steps: Int, normalizedCrop: CGRect, quality: CGFloat = 0.9) -> Data? {
-        guard let out = rotatedAndCropped(image, steps: steps, normalizedCrop: normalizedCrop) else { return nil }
-        return jpegData(from: out, quality: quality)
+    static func renderJPEG(
+        from source: PhotoEditSource, steps: Int, normalizedCrop: CGRect,
+        takenAt: Int64? = nil, quality: CGFloat = 0.9
+    ) -> Data? {
+        guard let out = rotatedAndCropped(source.image, steps: steps, normalizedCrop: normalizedCrop) else { return nil }
+        return jpegData(from: out, details: source.details, takenAt: takenAt, quality: quality)
     }
 }

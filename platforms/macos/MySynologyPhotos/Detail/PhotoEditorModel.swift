@@ -44,12 +44,13 @@ final class PhotoEditorModel {
 
     /// The decoded original, set once the view's download+decode resolves.
     /// Editing controls are only meaningful once this is present.
-    private(set) var sourceImage: CGImage?
+    var sourceImage: CGImage? { source?.image }
+    private var source: PhotoEditSource?
 
     let asset: Asset
     let space: Space
     private let client: PhotosCoreClient
-    private let render: (CGImage, Int, CGRect) -> Data?
+    private let render: (PhotoEditSource, Int, CGRect) -> Data?
     private let now: () -> Date
 
     /// `render` and `now` are injectable so a test can pin the rendered bytes
@@ -58,15 +59,16 @@ final class PhotoEditorModel {
         asset: Asset,
         space: Space,
         client: PhotosCoreClient,
-        render: @escaping (CGImage, Int, CGRect) -> Data? = { image, steps, crop in
-            PhotoTransformRenderer.renderJPEG(from: image, steps: steps, normalizedCrop: crop)
-        },
+        render: ((PhotoEditSource, Int, CGRect) -> Data?)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.asset = asset
         self.space = space
         self.client = client
-        self.render = render
+        self.render = render ?? { source, steps, crop in
+            PhotoTransformRenderer.renderJPEG(
+                from: source, steps: steps, normalizedCrop: crop, takenAt: asset.takenAt)
+        }
         self.now = now
     }
 
@@ -85,12 +87,12 @@ final class PhotoEditorModel {
         return CropRotateMath.rotatedPixelSize(size, steps: rotationSteps)
     }
 
-    /// Records the decoded original (or a load failure when `image` is nil) and
+    /// Records the decoded original (or a load failure when `source` is nil) and
     /// moves out of `.loading`. Injected by the view once its async
     /// download+decode resolves.
-    func setSourceImage(_ image: CGImage?) {
-        if let image {
-            sourceImage = image
+    func setSource(_ source: PhotoEditSource?) {
+        if let source {
+            self.source = source
             state = .ready
         } else {
             state = .failed("This photo could not be opened for editing.")
@@ -129,7 +131,7 @@ final class PhotoEditorModel {
     /// ONLY on success. The original is never touched. A no-op that makes no
     /// core call when there is no loaded image.
     func save(onSaved: @escaping () async -> Void) async {
-        guard let source = sourceImage else { return }
+        guard let source else { return }
         state = .saving
         guard let jpeg = render(source, rotationSteps, normalizedCrop) else {
             state = .failed("Could not render the edited photo.")
