@@ -230,6 +230,8 @@ sequenceDiagram
 
 - The file name is a hash made by `cache_digest`. No text from the NAS becomes part of a path. A new `cache_key` gives a new name, so an old picture is never shown for a changed photo.
 - An ordinary request may take 30 seconds. A download has no limit for the whole file, but fails after 30 seconds without a byte. An upload gets a minute and a second more for every 50 kB.
+- A download over plain http without a length and without chunks is refused, because one that was cut off would look complete. The apps use https, where a cut is always an error.
+- `delete_assets_not_in` with an empty list removes nothing: a listing that brought nothing must not read as "every photo is gone".
 - An error page is never taken for a file. `body_kind` in `envelope.rs` looks at the `Content-Type` and at the first bytes. An empty original is refused too.
 - `thumbnail` reads its cache first. `download_original` does **not**: every call downloads again. Keeping originals is the job of the app. For Windows and Linux see `OriginalsStore.cs`.
 - The core has no size limit for these folders. It empties both at sign out and when the account changes.

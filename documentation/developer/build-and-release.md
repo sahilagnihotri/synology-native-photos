@@ -119,6 +119,8 @@ flowchart TD
   your files. Results come out in `build/linux/out`.
 - It is Ubuntu 22.04 on purpose. A program built against its older C library
   also runs on newer systems, but not the other way round.
+- The image has the Rust version of `rust-toolchain.toml`. After a change there the
+  next run of `docker.sh` builds that part of the image again.
 - `build.sh` makes no bindings. Make them on Windows first.
 - The texts of the package (name, menu entry, what it depends on) are in
   `platforms/linux/package`.

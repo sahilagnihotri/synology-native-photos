@@ -129,7 +129,8 @@ classDiagram
     class PhotoSource {
         Query, Generation
         ShowAsync(query)
-        ReloadAsync()
+        ReloadAsync(gone)
+        CountText, IsCountFinal
         EnsureAsync(first, last)
         LoadToEndAsync()
         LoadAtAsync(index, isWanted)
@@ -331,6 +332,12 @@ sequenceDiagram
   one place more than it has loaded, until a page comes that is not full.
   `LoadToEndAsync` finds the real end first, which Ctrl+A needs. `LoadAtAsync` is
   for the viewer: the last step wins when an earlier photo is still loading.
+- Show `PhotoSource.CountText`, not `Count`. It claims only what is known: "499
+  items", "about 499 items" or "200+ items". Give `ReloadAsync` the ids of photos
+  that are known to have left the list, or null when it is not known which.
+- A question that needs the NAS first goes through `PhotoActions.BeforeAskingAsync`.
+  It shows progress with Cancel after 300 ms, and gives null after Cancel or a sign
+  out. Nothing may be changed before the question is answered.
 - The two spaces never sync at the same time. They share one `SemaphoreSlim`,
   made in `Services`.
 
@@ -572,9 +579,10 @@ It can also be slow or away. While one of these files is in its cache folder:
 
 | File | What happens |
 |---|---|
-| `hold-pages` | Later pages of a list do not come |
+| `hold-pages` | Later pages of a list and of the library do not come |
 | `fail-pages` | Later pages of a list fail |
 | `hold-changes` | Changes to albums and favorites wait |
+| `hold-bin` | The check of the recycle bin waits |
 | `new-photo` | The next sync finds one photo more |
 
 `test-ui.ps1` makes these files. The tests of the Linux screens use `SlowCore`
@@ -647,7 +655,20 @@ Measured while building the screens. They cost time once.
   on. The dialog accepts only what was chosen before the key, or the photos would
   go into an album the user never picked.
 - **Windows, menus in tests:** they close when another program takes the focus.
-  Run `test-ui.ps1` with nothing else heavy going on.
+  Always use `Use-Menu` or `Use-More` in `test-ui.ps1`, with the checks of the open
+  menu in `-Check`. They open a menu again that closed too early, and choose once.
+  The last line of the test says how often that was needed. More than 0 deserves a
+  look. Do not type in other windows while the test runs.
+- **Windows, messages in tests:** `Assert-Toast` waits, and a covered message comes
+  back after 12 seconds. `Find-Text` proves that a message is there now.
+- **Windows, scrolling in the grid:** read `Offset` in `PhotoGrid`, not
+  `_scroll.VerticalOffset`. After a scroll to the top WinUI reports the old place
+  for some frames, and a new list would load its photos there.
+- **Linux, the keyboard after opening a list:** `OpenByHand` in `MainWindow` gives
+  the grid the keyboard. `OpenFrom` does not, because it also runs when the user
+  empties the search box and types on.
+- **Linux, a missing video decoder:** VLC reports no error. `VideoPlayer` treats no
+  picture after 3 seconds of playing as one.
 - **Windows, opening a menu:** UI Automation opens a context menu with
   `IUIAutomationElement3.ShowContextMenu`, without mouse or keyboard. .NET has no
   method for it, so `test-ui.ps1` calls the COM function itself.

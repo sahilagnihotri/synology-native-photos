@@ -29,7 +29,7 @@ next to each shows whether a copy is complete. The command is `mysynologyphotos`
 
 Fedora leaves the HEVC decoder out because of patents. Without it the app shows
 the preview from the NAS for the HEIC photos of an iPhone instead of the
-original, and does not play videos recorded in HEVC. JPEG, AVIF, and videos in
+original and cannot edit them, and shows a message for videos recorded in HEVC. JPEG, AVIF, and videos in
 H.264, AV1 and VP9 work. The decoder is in RPM Fusion, a repository of others:
 
     sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
@@ -93,8 +93,8 @@ the drawing in `scripts/windows/build-icon.ps1`.
 | `... test.sh shared` | the logic shared with Windows, in Debug and Release |
 | `... test.sh pieces` | keyring, pictures and HEIC, the editor, one app at a time, in Debug and Release |
 | `... test.sh screens` | every screen on the made up library, with mouse and keys, without a display |
-| `... test.sh window` | the real program in a window: focus, menus, the save window, a second start |
-| `scripts/linux/test-package.sh` | installs, starts, updates and removes the packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 44 and 45 |
+| `... test.sh window` | the real program in a window: focus, menus, albums and favorites, the save window, a second start |
+| `scripts/linux/test-package.sh` | installs, starts, updates and removes the packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 44 and 45. On Fedora also HEIC and HEVC, without and with RPM Fusion |
 
 `SCREENS=<folder>` makes the screen tests save pictures. A Debug build started
 with the argument `demo` shows the made up library: any password signs in, the
