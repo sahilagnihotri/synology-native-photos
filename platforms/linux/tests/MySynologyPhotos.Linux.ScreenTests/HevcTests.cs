@@ -10,7 +10,7 @@ namespace MySynologyPhotos.ScreenTests;
 /// for it and on one without. Fedora has none of its own, so test-package.sh runs
 /// these there too, with HEVC=missing, where the same steps have to end differently.
 /// The videos are test pictures of ffmpeg, encoded with x265, with and without a tone.
-/// The files are real ones: 160 x 80 pixels, and 160 x 128 for 4 seconds.
+/// The files are real ones: 160 x 80 pixels, and 160 x 120 for 4 seconds.
 /// </summary>
 public class HevcScreen
 {
@@ -55,7 +55,7 @@ public class HevcScreen
         {
             var player = await s.Find<VideoPlayer>("Viewer.Player");
             await s.Until(() => player.Frames > 20, "pictures of the video", 20);
-            Assert.Equal(new PixelSize(160, 128), player.VideoSize);
+            Assert.Equal(new PixelSize(160, 120), player.VideoSize);
             await s.Until(() => !player.IsPlaying, "the end");
             Assert.Null(s.Now("Viewer.Notice"));
             return;

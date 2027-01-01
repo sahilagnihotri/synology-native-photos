@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using MySynologyPhotos.Desktop;
 
@@ -642,6 +643,40 @@ public class ViewerScreen
         s.Press(Key.Escape);
         await s.Gone("Viewer");
     });
+
+    /// <summary>
+    /// Files of ffmpeg with red and green on top, blue and white below. Decoders add rows
+    /// to 1080 and to 120, a phone that is held upright stores the picture lying on its side,
+    /// and the points of a video can be wider than high.
+    /// </summary>
+    [Theory]
+    [InlineData("rows.mov", 1920, 1080, "RGBW")]
+    [InlineData("turned.mov", 1080, 1920, "BRWG")]
+    [InlineData("wide.mov", 320, 120, "RGBW")] // stored as 160 x 120
+    public Task A_video_has_its_visible_size_and_shape(string file, int width, int height, string colours) => Screen.Run(async s =>
+    {
+        await Open(s, s.Photos.First(p => p.Asset!.mediaKind == MediaKind.Video).Index);
+        var player = await s.Find<VideoPlayer>("Viewer.Player");
+        await s.Until(() => player.Frames > 3, "pictures of the video", 20);
+        Assert.Equal(new PixelSize(width, height), player.VideoSize);
+        s.Press(Key.Space);
+        s.Frame();
+        var image = player.GetVisualDescendants().OfType<Image>().First(i => i.Source is WriteableBitmap);
+        Assert.Equal((double)width / height, image.Bounds.Width / image.Bounds.Height, 0.02);
+        // Right at the edges and at the lines in the middle, so nothing is cut off, added or moved.
+        var (l, r, t, b) = (width / 2 - 8, width / 2 + 8, height / 2 - 8, height / 2 + 8);
+        foreach (var (x0, y0, x1, y1) in new[] { (1, 1, width - 2, height - 2), (l, t, r, b) })
+            Assert.Equal(colours, string.Concat(new[] { (x0, y0), (x1, y0), (x0, y1), (x1, y1) }.Select(p => Colour((WriteableBitmap)image.Source!, p.Item1, p.Item2))));
+    }, slow: core => core.Original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", file)));
+
+    private static string Colour(WriteableBitmap bitmap, int x, int y)
+    {
+        using var pixels = bitmap.Lock();
+        var p = new byte[4];
+        System.Runtime.InteropServices.Marshal.Copy(pixels.Address + y * pixels.RowBytes + x * 4, p, 0, 4); // blue, green, red
+        return (p[2] > 128, p[1] > 128, p[0] > 128) switch
+        { (true, true, true) => "W", (true, false, false) => "R", (false, true, false) => "G", (false, false, true) => "B", _ => $"({p[2]},{p[1]},{p[0]})" };
+    }
 }
 
 public class EditorScreen

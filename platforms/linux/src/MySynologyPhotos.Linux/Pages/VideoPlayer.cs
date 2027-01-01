@@ -220,12 +220,34 @@ internal sealed unsafe class VideoPlayer : UserControl
             _owner._time.Text = $"{Clock(time)} / {Clock(Player.Length)}";
         }
 
+        /// <summary>
+        /// VLC names the size with the rows and columns that only fill up the blocks of the
+        /// format, already turned upright. It scales the visible part to whatever it is given back.
+        /// </summary>
+        private (uint, uint) VisibleSize(uint width, uint height)
+        {
+            foreach (var track in _media.Tracks)
+            {
+                if (track.TrackType != TrackType.Video) continue;
+                var video = track.Data.Video;
+                var (w, h) = (video.Width, video.Height);
+                var isOnItsSide = video.Orientation >= VideoOrientation.LeftTop;
+                var (fullW, fullH) = isOnItsSide ? (height, width) : (width, height);
+                // Of several videos in the file, the one that is played. Some formats do not know the size this early.
+                if (w == 0 || h == 0 || w > fullW || h > fullH || fullW - w >= 128 || fullH - h >= 128) continue;
+                if (video.SarNum > 0 && video.SarDen > 0) w = (uint)Math.Clamp(Math.Round((double)w * video.SarNum / video.SarDen), 2, 16 * 1024);
+                return isOnItsSide ? (h, w) : (w, h);
+            }
+            return (width, height);
+        }
+
         /// <summary>VLC asks which kind of picture to make.</summary>
         private uint Format(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
         {
             if (width == 0 || height == 0) return 0;
             _hasPictures = true;
             "RV32"u8.CopyTo(new Span<byte>((void*)chroma, 4)); // blue, green, red, nothing
+            (width, height) = VisibleSize(width, height);
             if (Math.Max(width, height) is var longest and > MaxSide)
                 (width, height) = (Math.Max(2, width * MaxSide / longest) & ~1u, Math.Max(2, height * MaxSide / longest) & ~1u);
             (pitches, lines) = (width * 4, height);
