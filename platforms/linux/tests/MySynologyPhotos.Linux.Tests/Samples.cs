@@ -108,7 +108,7 @@ internal static unsafe class Samples
         }
     }
 
-    public static byte[] Saved(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", name + ".heic"));
+    public static byte[] Saved(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", name));
 
     /// <summary>
     /// Like an iPhone writes it: a rotation box (quarter turns to the left) and
@@ -116,7 +116,7 @@ internal static unsafe class Samples
     /// </summary>
     public static byte[] Turned(byte turns, ushort orientation)
     {
-        var file = Saved("turned");
+        var file = Saved("turned.heic");
         file[Find(file, "irot") + 4] = turns;
         var at = file.AsSpan().IndexOf(new byte[] { 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0 });
         Assert.True(at > 0);

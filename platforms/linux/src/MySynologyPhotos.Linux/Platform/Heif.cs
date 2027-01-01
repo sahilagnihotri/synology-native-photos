@@ -70,7 +70,27 @@ internal static unsafe class Heif
             using var profile = SKColorSpaceIccProfile.Create(icc);
             if (profile is not null && SKColorSpace.CreateIcc(profile) is { } space) return space;
         }
-        return SKColorSpace.CreateSrgb();
+        return FromNumbers(handle) ?? SKColorSpace.CreateSrgb();
+    }
+
+    /// <summary>
+    /// The colours of a file that has only the numbers of ITU-T H.273 in the place of
+    /// a profile. Null for everything that is shown as sRGB: BT.709, what is not
+    /// known, and HDR (PQ and HLG), which would need more than other colours.
+    /// </summary>
+    private static SKColorSpace? FromNumbers(IntPtr handle)
+    {
+        if (heif_image_handle_get_nclx_color_profile(handle, out var numbers).Code != 0 || numbers == null) return null;
+        var (primaries, transfer) = (numbers->Primaries, numbers->Transfer);
+        heif_nclx_color_profile_free(numbers);
+        SKColorSpaceXyz? colours = primaries switch { 9 => SKColorSpaceXyz.Rec2020, 12 => SKColorSpaceXyz.DisplayP3, _ => null };
+        SKColorSpaceTransferFn? curve = transfer switch
+        {
+            1 or 6 or 14 or 15 => SKColorSpaceTransferFn.Rec2020, // one curve with four numbers
+            2 or 13 => SKColorSpaceTransferFn.Srgb, // 2 is "not specified"
+            _ => null,
+        };
+        return colours is { } c && curve is { } t ? SKColorSpace.CreateRgb(t, c) : null;
     }
 
     private static T WithMainPicture<T>(byte[] file, long maxPixels, Func<IntPtr, T> use)
@@ -124,6 +144,10 @@ internal static unsafe class Heif
     [StructLayout(LayoutKind.Sequential)]
     internal readonly struct Error { public readonly int Code, Subcode; public readonly IntPtr Message; }
 
+    /// <summary>The start of heif_color_profile_nclx, the same in every version.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct Nclx { public readonly byte Version; public readonly int Primaries, Transfer, Matrix; }
+
     [DllImport(Lib)] private static extern IntPtr heif_context_alloc();
     [DllImport(Lib)] private static extern void heif_context_free(IntPtr context);
     [DllImport(Lib)] private static extern Error heif_context_read_from_memory_without_copy(IntPtr context, byte* bytes, nuint size, IntPtr options);
@@ -137,6 +161,8 @@ internal static unsafe class Heif
     [DllImport(Lib)] private static extern int heif_image_handle_has_alpha_channel(IntPtr handle);
     [DllImport(Lib)] private static extern nuint heif_image_handle_get_raw_color_profile_size(IntPtr handle);
     [DllImport(Lib)] private static extern Error heif_image_handle_get_raw_color_profile(IntPtr handle, byte* data);
+    [DllImport(Lib)] private static extern Error heif_image_handle_get_nclx_color_profile(IntPtr handle, out Nclx* numbers);
+    [DllImport(Lib)] private static extern void heif_nclx_color_profile_free(Nclx* numbers);
     [DllImport(Lib)] private static extern int heif_image_handle_get_list_of_metadata_block_IDs(IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string type, out uint id, int count);
     [DllImport(Lib)] private static extern nuint heif_image_handle_get_metadata_size(IntPtr handle, uint id);
     [DllImport(Lib)] private static extern Error heif_image_handle_get_metadata(IntPtr handle, uint id, byte* data);
