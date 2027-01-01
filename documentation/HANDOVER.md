@@ -4,43 +4,24 @@ On a new Mac, clone the repo, open Claude Code in it and say:
 **"Read documentation/HANDOVER.md and carry on."** (On Windows use
 `documentation/platforms/windows-handover.md` instead.) Nothing critical lives only in
 chat: `CLAUDE.md` (rules), `TODO.md` (pending), `Fixed.md` (done, with hashes) and
-`documentation/` hold the rest. Last refreshed 2026-10-16.
+`documentation/` hold the rest. Last refreshed 2027-01-01.
 
 ---
 
-You are continuing work on **synology-native-photos**, a native macOS Apple Photos style client for a Synology NAS over its Web API. Rust core in `core/` (exposed to Swift via UniFFI), SwiftUI/AppKit app in `platforms/macos/`, a Windows app planned in `platforms/windows/`. `documentation/architecture.md` shows the layout. Read `CLAUDE.md` first; it is authoritative. Then read `TODO.md` and `Fixed.md`.
+You are continuing work on **synology-native-photos**: native apps in the style of Apple Photos for a Synology NAS. Rust core in `core/`, the Mac app in `platforms/macos/` (Swift), the Windows app in `platforms/windows/` (WinUI 3), the Linux app in `platforms/linux/` (Avalonia). Read `CLAUDE.md` first; it is authoritative. Then `TLDR.md` for the state, `TODO.md` for what is open and `documentation/developer/` for how it works.
 
 ## Current state
 
-Bundle id `se.agnihotri.mysynologyphotos`, display name "MySynology Photos". Unit test target `MySynologyPhotosTests`.
+- What was done and how it was tested is in `Fixed.md`.
+- The shared core changed after the last build on a Mac. WIN-4 in `TODO.md` lists what changed and what to try.
+- Mac bundle id `se.agnihotri.mysynologyphotos`, display name "MySynology Photos", unit test target `MySynologyPhotosTests`.
+- Missing on the Mac only: changing albums and favorites (ALB-1). Missing everywhere: naming people, editing tags, share links, import and upload, QuickConnect.
 
-Shipped:
-- Login (2FA plus device token), TLS leaf-cert pinning, crawl into a local SQLite index, fast NSCollectionView thumbnail grid with date-section headers and a date scrubber, zoom slider, multi-select and keyboard model, native menu bar, context menus, native toolbar.
-- Detail viewer: zoom and pan, info panel with EXIF/rating/video metadata, arrow paging, inline video and Live Photo playback, drag-out export, two tier original cache with downsampled decode and thumbnail-first display.
-- Browse: People, Places, Tags, Favorites (read only), Map view with clustering that opens clusters in the real grid, keyword search plus date range, Quick Filter (file type, date, rating, People, Geolocation).
-- Recycle bin check before every delete: off means delete is refused with the DSM setting path, unknown means the confirm warns it may be permanent.
-- Real delete: the Foto delete moves the file to the DSM recycle bin. Delete from the grid, context menu, toolbar and viewer, with a confirm alert and Cmd-Z. Recently Deleted (File Station backed) supports restore and a confirmed permanent delete. Restore and permanent delete refuse paths outside `/home/#recycle/Photos`, refuse a name clash, and wait until the file has left the recycle folder.
-- Non-destructive crop and rotate: saves a NEW asset into `/home/Photos/Edited`, the original is untouched.
-- DMG installer (`make dmg` or the Xcode `Installer` scheme), Apple Development signed.
+## Tests
 
-Not shipped yet:
-- Albums create, add and remove in the app. The `synology-api` calls exist (`create_album`, `add_items`, `remove_items`, `list_album_items`); `PhotosCore` FFI and the UI do not.
-- Favorite toggle, person naming, tag editing.
-- Share links (create call shape undocumented, see TODO).
-- Import and upload UI.
-- Notarization (needs a Developer ID cert).
-- QuickConnect or DDNS, Windows UI.
-
-Open risk: a restored photo gets a NEW Photos id, so album, favorite and tag links are probably lost (see TODO).
-
-## Tests (measured 2026-10-16)
-
-- Whole gate: `scripts/ci/ci.sh all` (fmt, clippy, Rust tests, script tests, Swift tests, PASS or FAIL per stage). Run it before pushing.
-- Rust: `cargo test --workspace` from the repo root. 385 passed, 0 failed, 1 ignored (the real NAS test).
-- Swift unit tests: 498 passed, 0 failed, 0 skipped. Run with
-  `xcodebuild test -project platforms/macos/MySynologyPhotos.xcodeproj -scheme MySynologyPhotos -destination 'platform=macOS' -only-testing:MySynologyPhotosTests`
-  or `scripts/test.sh macos`. Use `ADHOC_SIGN=1 scripts/test.sh macos` in a shell that cannot see the login keychain (for example a sandboxed agent). Run unit tests only: the UI test target triggers a System Events automation prompt.
-- The xcframework self heal runs on every Xcode build and rebuilds `build/macos/PhotosCore.xcframework` when any Rust source, `Cargo.toml`, `Cargo.lock`, `uniffi.toml`, `rust-toolchain.toml`, `.cargo/config*` or the `Makefile` is newer than the lib, or a core source file was added or removed. `make xcframework` forces it.
+- Whole gate on the Mac: `scripts/ci/ci.sh all`. Run it before pushing. Windows and Linux: `documentation/developer/build-and-release.md`.
+- Mac unit tests alone: `scripts/test.sh macos`. Use `ADHOC_SIGN=1 scripts/test.sh macos` in a shell that cannot see the login keychain. The UI test target triggers a System Events automation prompt.
+- The xcframework rebuilds itself on an Xcode build when the core changed. `make xcframework` forces it.
 - Falsify new tests: revert the fix, watch the test fail, restore.
 
 ## Real NAS probing workflow
@@ -53,14 +34,12 @@ Host `nas.example.ts.net` (a placeholder, the repo is public: ask Sahil for the 
 - Destructive network calls are blocked under auto mode. Have the user run them from the prompt shell prefix, and back up the original first.
 - Secrets hygiene: the session file is session only and never committed. The device token is revocable in DSM. The repo is public, so never write credentials into any tracked file.
 
-## Prioritized next list
+## What to do next on the Mac
 
-1. Albums: expose the album calls on `PhotosCore`, then the Mac Albums UI replacing the sidebar placeholder, and drag to album. The NAS account has zero albums, so ask Sahil before creating a test album to verify a non empty album's item list.
-2. Restore new id: check what metadata survives a restore and warn in Recently Deleted if it is lost.
-3. Fix `scripts/macos/ffi-smoke.sh` (a `|| true` hides a compile error).
-4. Import and upload UI for migrating off iCloud (File Station upload is already in the API client).
-5. Notarization: Developer ID cert, then `notarytool submit` and `stapler staple` on the dmg.
-6. Smaller items listed in `TODO.md` (editor cache bypass, delete dialog UI tests, clippy and Swift 6 warnings).
+1. WIN-4: run the gate and try what changed.
+2. ALB-1: albums and favorites in the Mac app. The core and the Swift bindings have the calls.
+3. R4-8 and REV-F1: an expired session should lead back to the sign in.
+4. Notarization, which needs a Developer ID certificate.
 
 ## How to work here
 
