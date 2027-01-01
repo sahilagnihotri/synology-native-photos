@@ -740,7 +740,7 @@ mod tests {
     fn tailscale_ip_from_the_real_failure_case_normalizes_cleanly() {
         // The exact host string that previously failed to parse as a URL at
         // all ("builder error").
-        assert_eq!(normalize_host("100.87.107.5"), "https://100.87.107.5:5001");
+        assert_eq!(normalize_host("100.64.0.10"), "https://100.64.0.10:5001");
     }
 
     #[test]
