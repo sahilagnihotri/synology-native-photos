@@ -116,7 +116,11 @@ internal sealed class DemoCore : IPhotosCore
 
     // Library
     public ulong AssetCount(Space space) => Locked(() => (ulong)In(space).Count());
-    public Asset[] FetchAssets(Space space, uint offset, uint limit) => Locked(() => Page(In(space), offset, limit));
+    public Asset[] FetchAssets(Space space, uint offset, uint limit)
+    {
+        while (offset > 0 && Asked("hold-pages")) Thread.Sleep(50); // on a worker thread, as all calls
+        return Locked(() => Page(In(space), offset, limit));
+    }
     public DayCount[] DateHistogram(Space space) => Locked(() => In(space).GroupBy(a => a.takenAt!.Value / 86400 * 86400).Select(g => new DayCount(g.Key, (uint)g.Count())).ToArray());
     public Asset[] LocatedAssets(Space space) => Locked(() => In(space).Where(a => a.latitude is not null).ToArray());
     public CrawlProgress CrawlProgress(Space space) => new(space, 0, 0, _imported.Contains(space));
@@ -227,7 +231,7 @@ internal sealed class DemoCore : IPhotosCore
     public Task<VideoPlaybackSource> VideoPlaybackSource(Space space, Asset asset) => throw new CoreException.Network("demo");
 
     // Changes, in memory only
-    public Task<RecycleBinStatus> RecycleBinStatus() => Task.FromResult(Interop.RecycleBinStatus.Enabled);
+    public async Task<RecycleBinStatus> RecycleBinStatus() { await HeldAsync("hold-bin"); return Interop.RecycleBinStatus.Enabled; }
     private static RecycleItem Binned(Asset a) =>
         new($"/home/#recycle/Photos/{a.id}/{a.filename}", a.filename, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), a.fileSize!.Value, a.mediaKind);
     public async Task DeleteAssets(Space space, long[] assetIds)

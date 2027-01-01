@@ -299,7 +299,7 @@ public sealed partial class ViewerPage : UserControl
     private void AddCollectionItems(MenuFlyout menu)
     {
         if (!CanCollect) return;
-        void Add(string text, string id, Func<Func<Task<IReadOnlyList<Asset>?>>, Task> run)
+        void Add(string text, string id, Func<Func<CancellationToken, Task<IReadOnlyList<Asset>?>>, Task> run)
         {
             var item = new MenuFlyoutItem { Text = text };
             AutomationProperties.SetAutomationId(item, id);
@@ -307,7 +307,7 @@ public sealed partial class ViewerPage : UserControl
             {
                 if (!IsFreeOrTell) return;
                 Asset[] photo = [_asset];
-                await run(() => Task.FromResult<IReadOnlyList<Asset>?>(photo));
+                await run(_ => Task.FromResult<IReadOnlyList<Asset>?>(photo));
                 if (!_stopped) Focus(FocusState.Programmatic);
             };
             menu.Items.Add(item);

@@ -4,6 +4,7 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using MySynologyPhotos.Auth;
@@ -86,7 +87,7 @@ public sealed partial class MainWindow : Window
         // A press that nobody handled reaches the scroll viewer that WinUI puts around every window. That one
         // takes the focus, and then the arrow keys, Delete and Escape do nothing in the grid and the viewer.
         Root.PointerPressed += (_, e) => e.Handled = true;
-        _toastTimer.Tick += (_, _) => { Toast.IsOpen = false; _toastTimer.Stop(); };
+        _toastTimer.Tick += (_, _) => EndToast();
         Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) AutoSync(SyncModel.MinimumInterval); };
         ShowStage();
         _ = services.SignIn.RestoreAsync();
@@ -184,6 +185,7 @@ public sealed partial class MainWindow : Window
         _gone.Clear();
         _services.Thumbnails.Clear();
         _services.Originals.Forget();
+        _work = null;
         Toast.IsOpen = false;
         Nav.SelectedItem = null;
         PageHost.Children.Clear();
@@ -379,17 +381,32 @@ public sealed partial class MainWindow : Window
         if (!Toast.IsOpen || (Toast.ActionButton is null && Toast.Severity != InfoBarSeverity.Error)) ShowToast(message, severity);
     }
 
+    /// <summary>What is going on, with what its button does.</summary>
+    private (string Message, string? Action, Action? Run)? _work;
+    /// <summary>The message on screen is the one of <see cref="_work"/>.</summary>
     private bool _working;
 
-    /// <summary>For a change that runs: stays until the next message or <see cref="EndWorking"/>.</summary>
-    public void ShowWorking(string message)
+    /// <summary>For a change that runs: stays until <see cref="EndWorking"/>, and comes back after another message.</summary>
+    public void ShowWorking(string message, string? action = null, Action? run = null)
     {
-        ShowToast(message);
+        _work = (message, action, run);
+        ShowToast(message, action: action, run: run);
         _toastTimer.Stop();
         _working = true;
     }
 
-    public void EndWorking() { if (_working) Toast.IsOpen = _working = false; }
+    public void EndWorking()
+    {
+        _work = null;
+        if (_working) Toast.IsOpen = _working = false;
+    }
+
+    private void EndToast()
+    {
+        _toastTimer.Stop();
+        if (Toast.IsOpen && _work is { } work) ShowWorking(work.Message, work.Action, work.Run); // not when the user closed it
+        else Toast.IsOpen = false;
+    }
 
     public void ShowToast(string message, InfoBarSeverity severity = InfoBarSeverity.Informational, string? action = null, Action? run = null)
     {
@@ -400,6 +417,7 @@ public sealed partial class MainWindow : Window
         if (action is not null)
         {
             var button = new Button { Content = action };
+            AutomationProperties.SetAutomationId(button, "Toast.Action");
             button.Click += (_, _) => { Toast.IsOpen = false; run!(); };
             Toast.ActionButton = button;
         }

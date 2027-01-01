@@ -405,6 +405,36 @@ try {
     Assert-Toast 'Deleting the album...'; Set-Demo hold-changes -Off; Assert-Toast 'Album "Filling" deleted*'
     [void](Wait-For 'the album to go' { -not @(Find-All $element::NameProperty 'Filling, 2 items').Count }); $script:checks++
 
+    Write-Step 'Progress before a question, and Cancel'
+    $file = { param($Photo) $Photo -replace '^\w+ ([^,]+),.*', '$1' }
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; $asked, $other = (Get-Name 0), (Get-Name 2)
+    Select-Named $asked; Set-Demo hold-bin
+    Invoke-Control Delete; Assert-Toast 'Checking the recycle bin...'; Assert-Missing PrimaryButton
+    Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-bin -Off; Start-Sleep -Seconds 1 # the answer comes, and nobody wants it any more
+    Assert-Missing PrimaryButton; Assert-Text '1 of 20,000 items selected'; Assert-Photo $asked
+    Set-Demo hold-bin; Invoke-Control Delete; Assert-Toast 'Checking the recycle bin...'
+    Invoke-Control Delete; Assert-Toast $wait; Start-Sleep -Seconds 13; Assert-Toast 'Checking the recycle bin...' # back after the other message
+    Clear-Selection; Select-Named $other; Set-Demo hold-bin -Off # the question is about what was selected when the user asked
+    Assert-Text "Delete ""$(& $file $asked)""?*"; Assert-Missing Toast; Close-Dialog CloseButton; Assert-Photo $asked; Assert-Photo $other
+    Clear-Selection; Set-Focus; Send-SelectAll; Assert-Text '20,000 of 20,000 items selected'; Set-Demo hold-pages
+    Invoke-Control (Open-More More Selected.AddToAlbum); Assert-Toast 'Loading the selected photos...'; Assert-Missing Album.Name
+    Invoke-Control Toast.Action; Assert-Gone Toast; Set-Demo hold-pages -Off; Start-Sleep -Seconds 1; Assert-Missing Album.Name; Assert-Missing Toast
+    Set-Demo hold-pages; Clear-Selection; Invoke-Control Sync; Start-Sleep -Seconds 1; Set-Focus; Send-SelectAll # a sync loads the list again, so its pages are missing again
+    Invoke-Control (Open-More More Selected.AddToAlbum); Assert-Toast 'Loading the selected photos...'
+    Set-Demo hold-pages -Off; Assert-Text 'Add 20,000 items to an album'; Assert-Missing Toast; Close-Dialog CloseButton; Clear-Selection
+
+    Write-Step 'A list that receives a photo while another one is selected'
+    Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 })
+    $inside = @(Find-Photos | ForEach-Object { $_.Current.Name })
+    Invoke-Control Nav.Library; Assert-Text '20,000 items'; [void](Get-Name 5)
+    $comes = @(Find-Photos | ForEach-Object { $_.Current.Name } | Where-Object { $_ -notin $inside })[0]
+    Set-Demo hold-changes; Start-Change $comes Selected.Favorite; Assert-Toast 'Adding to Favorites...'
+    Invoke-Control Nav.Favorites; [void](Wait-For 'the favorites' { (Find-Id Title).Current.Name -eq 'Favorites' -and @(Find-Photos).Count -gt 0 })
+    $stays = Get-Name 1; Select-Named $stays; Set-Demo hold-changes -Off; Assert-Toast '1 item added to Favorites'; Start-Sleep -Seconds 1
+    Assert-Text '1 of * selected'; Assert-NoPhoto $comes # the places must not move under the selection
+    if ((Find-Named $stays).Current.Name -notlike '*, selected') { throw 'Another photo is selected now.' }; $script:checks++
+    Clear-Selection; Assert-Photo $comes; Assert-Photo $stays
+
     Write-Step 'Settings and sign out'
     Invoke-Control Nav.Library; Assert-Text '20,000 items'; Set-Demo hold-changes # hangs on into the next session
     Start-Change $held[4] Selected.Favorite; Assert-Toast 'Adding to Favorites...'

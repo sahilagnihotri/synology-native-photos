@@ -180,12 +180,12 @@ public sealed partial class LibraryPage : UserControl
 
     // Actions work on what was selected, or on nothing when the list changed meanwhile.
 
-    private async Task<IReadOnlyList<Asset>?> SelectedAsync()
+    private async Task<IReadOnlyList<Asset>?> SelectedAsync(CancellationToken cancel = default)
     {
         Photos.StopSelectingAll(); // the action is about what is selected now
         var account = _services.Collections.Account;
-        var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration, Selection.Shown);
-        if (assets is null && account == _services.Collections.Account) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
+        var assets = await _source.ResolveAsync(Selection.Items.ToArray(), Photos.SelectionGeneration, Selection.Shown, cancel);
+        if (assets is null && !cancel.IsCancellationRequested && account == _services.Collections.Account) _actions.Tell("The list changed or could not be loaded completely. Nothing was done. Select again.", InfoBarSeverity.Warning);
         return assets;
     }
 

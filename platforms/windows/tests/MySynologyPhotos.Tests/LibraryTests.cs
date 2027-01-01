@@ -262,6 +262,20 @@ public class PhotoSourceTests
     });
 
     [Fact]
+    public void A_cancelled_selection_asks_for_no_more_pages() => UiThread.Run(async () =>
+    {
+        await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));
+        using var gate = new ManualResetEventSlim();
+        _fake.On("FetchAssets", a => { gate.Wait(5000); return new[] { Make.Asset((uint)a[1]!) }; });
+        using var cancel = new CancellationTokenSource();
+        var selected = _source.ResolveAsync([0, 10, 20], _source.Generation, cancel: cancel.Token);
+        cancel.Cancel();
+        gate.Set();
+        Assert.Null(await selected);
+        Assert.Equal(1, _fake.Count("FetchAssets"));
+    });
+
+    [Fact]
     public void A_selection_does_not_resolve_when_the_list_changes_meanwhile() => UiThread.Run(async () =>
     {
         await _source.ShowAsync(new PhotoQuery.Library(Space.Personal));

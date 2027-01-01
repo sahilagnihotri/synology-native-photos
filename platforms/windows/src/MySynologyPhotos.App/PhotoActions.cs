@@ -33,7 +33,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
         var account = services.Delete.Account;
         try
         {
-            switch (await services.Delete.CheckAsync(space, assets))
+            switch (await BeforeAskingAsync(account, _ => services.Delete.CheckAsync(space, assets), "Checking the recycle bin..."))
             {
                 case DeleteCheck.Refuse refuse:
                     await TellAsync(refuse.Title, refuse.Message);
@@ -79,31 +79,31 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     // Albums and favorites. The photos are loaded in here, so that a sign out while they load is noticed too.
 
-    public async Task SetFavoriteAsync(Func<Task<IReadOnlyList<Asset>?>> photos, bool favorite)
+    public async Task SetFavoriteAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos, bool favorite)
     {
         if (await ChangeAsync(async account =>
             {
                 window.ShowWorking(favorite ? "Adding to Favorites..." : "Removing from Favorites...");
-                return await photos() is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
+                return await photos(default) is { Count: > 0 } assets ? await services.Collections.SetFavoriteAsync(account, assets, favorite) : null;
             })) FavoritesChanged?.Invoke(!favorite);
     }
 
-    public async Task RemoveFromAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos, long album)
+    public async Task RemoveFromAlbumAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos, long album)
     {
         if (await ChangeAsync(async account =>
             {
                 window.ShowWorking("Removing from the album...");
-                return await photos() is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
+                return await photos(default) is { Count: > 0 } assets ? await services.Collections.RemoveAsync(account, album, assets) : null;
             })) AlbumsChanged?.Invoke(album, true);
     }
 
     /// <summary>Asks for an album, or for the name of a new one.</summary>
-    public async Task AddToAlbumAsync(Func<Task<IReadOnlyList<Asset>?>> photos)
+    public async Task AddToAlbumAsync(Func<CancellationToken, Task<IReadOnlyList<Asset>?>> photos)
     {
         long? changed = null;
         if (await ChangeAsync(async account =>
             {
-                if (await photos() is not { Count: > 0 } assets || account != services.Collections.Account) return null;
+                if (await BeforeAskingAsync(account, photos, "Loading the selected photos...") is not { Count: > 0 } assets || account != services.Collections.Account) return null;
                 var ask = new AlbumDialog(window, services.Collections, assets.Count);
                 if (await window.ShowDialogAsync(ask.Dialog) != ContentDialogResult.Primary) return null;
                 window.ShowWorking("Adding to the album...");
@@ -155,6 +155,20 @@ public sealed class PhotoActions(MainWindow window, Services services)
     {
         TellIfBusy();
         return _turns.Start();
+    }
+
+    /// <summary>
+    /// For what has to be known before the user can be asked. Says so only when it takes more than a moment,
+    /// and can be cancelled: nothing was changed yet. Null then, and an answer that still comes is not used.
+    /// </summary>
+    private async Task<T?> BeforeAskingAsync<T>(int account, Func<CancellationToken, Task<T?>> load, string text) where T : class
+    {
+        var cancel = new CancellationTokenSource();
+        var task = load(cancel.Token);
+        if (await Task.WhenAny(task, Task.Delay(300)) != task && account == services.Delete.Account) window.ShowWorking(text, "Cancel", cancel.Cancel);
+        await Task.WhenAny(task, Task.Delay(Timeout.Infinite, cancel.Token));
+        if (account == services.Delete.Account) window.EndWorking();
+        return cancel.IsCancellationRequested ? null : await task;
     }
 
     private void End(IDisposable turn, int account)

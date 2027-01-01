@@ -258,13 +258,14 @@ public sealed class PhotoSource(PhotosClient client, int pageSize = 200)
     /// </summary>
     /// <param name="generation">The <see cref="Generation"/> the places were selected in.</param>
     /// <param name="shown">The photos the user saw there, by id. Another one there now also gives null.</param>
-    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices, int generation, IReadOnlyDictionary<int, long>? shown = null)
+    /// <param name="cancel">Gives null too, and no further page is asked for.</param>
+    public async Task<IReadOnlyList<Asset>?> ResolveAsync(IReadOnlyCollection<int> indices, int generation, IReadOnlyDictionary<int, long>? shown = null, CancellationToken cancel = default)
     {
         if (generation != _generation) return null;
         foreach (var page in indices.Select(i => i / pageSize).Distinct().Order())
         {
             if (!_loaded.Contains(page)) await LoadPageAsync(page);
-            if (generation != _generation) return null;
+            if (generation != _generation || cancel.IsCancellationRequested) return null;
         }
         var found = new List<Asset>(indices.Count);
         var ids = new HashSet<long>();
