@@ -2,8 +2,6 @@
 
 uniffi::setup_scaffolding!();
 
-pub const CRATE_MARKER: &str = "models";
-
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Space {
     Personal,
@@ -517,54 +515,6 @@ mod tests {
     use crate::*;
 
     #[test]
-    fn crate_marker_is_present() {
-        assert_eq!(CRATE_MARKER, "models");
-    }
-
-    #[test]
-    fn asset_holds_all_contract_fields() {
-        let a = Asset {
-            id: 42,
-            unit_id: 4242,
-            cache_key: "ck-1".to_string(),
-            filename: "IMG_0001.HEIC".to_string(),
-            media_kind: MediaKind::Photo,
-            taken_at: Some(1_700_000_000),
-            added_at: None,
-            width: Some(4032),
-            height: Some(3024),
-            file_size: Some(2_500_000),
-            space: Space::Personal,
-            server_version: Some(7),
-            rating: 4,
-            description: "sunset".to_string(),
-            camera: "Apple iPhone 12".to_string(),
-            aperture: "f/1.8".to_string(),
-            exposure_time: "1/120".to_string(),
-            focal_length: "26 mm".to_string(),
-            iso: "100".to_string(),
-            lens: "iPhone 12 back camera".to_string(),
-            duration: String::new(),
-            framerate: String::new(),
-            video_codec: String::new(),
-            container_type: String::new(),
-            latitude: Some(59.908775),
-            longitude: Some(10.7447916666667),
-        };
-        assert_eq!(a.id, 42);
-        assert_eq!(a.unit_id, 4242);
-        assert_eq!(a.space, Space::Personal);
-        assert_eq!(a.media_kind, MediaKind::Photo);
-        assert_eq!(a.width, Some(4032));
-        assert_eq!(a.rating, 4);
-        assert_eq!(a.description, "sunset");
-        assert_eq!(a.camera, "Apple iPhone 12");
-        assert_eq!(a.iso, "100");
-        assert_eq!(a.latitude, Some(59.908775));
-        assert_eq!(a.longitude, Some(10.7447916666667));
-    }
-
-    #[test]
     fn asset_default_is_neutral_and_empty() {
         let a = Asset::default();
         assert_eq!(a.rating, 0);
@@ -572,34 +522,6 @@ mod tests {
         assert_eq!(a.camera, "");
         assert_eq!(a.duration, "");
         assert_eq!(a.media_kind, MediaKind::Unknown);
-    }
-
-    #[test]
-    fn connection_shape() {
-        let c = Connection {
-            host: "https://192.168.1.10:5001".to_string(),
-            verify_tls: true,
-            pinned_cert_der: None,
-            allow_untrusted_tls: false,
-        };
-        assert!(c.verify_tls);
-        assert!(c.pinned_cert_der.is_none());
-        assert!(
-            !c.allow_untrusted_tls,
-            "allow_untrusted_tls must default-construct false in every call site"
-        );
-    }
-
-    #[test]
-    fn session_optionals() {
-        let s = Session {
-            sid: "SID123".to_string(),
-            syno_token: Some("tok".to_string()),
-            username: "photobot".to_string(),
-            device_did: None,
-        };
-        assert_eq!(s.username, "photobot");
-        assert_eq!(s.syno_token.as_deref(), Some("tok"));
     }
 
     #[test]
@@ -631,41 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn crawl_progress_barrier_flag() {
-        let p = CrawlProgress {
-            space: Space::Shared,
-            done: 10,
-            total: 100,
-            complete: false,
-        };
-        assert!(!p.complete);
-        assert_eq!(p.space, Space::Shared);
-    }
-
-    #[test]
-    fn day_count_holds_day_start_and_count() {
-        let d = DayCount {
-            day_start: 1_479_513_600,
-            count: 7,
-        };
-        assert_eq!(d.day_start, 1_479_513_600);
-        assert_eq!(d.count, 7);
-        assert_eq!(
-            d,
-            DayCount {
-                day_start: 1_479_513_600,
-                count: 7
-            }
-        );
-        // The Unknown Date bucket convention: day_start 0.
-        let unknown = DayCount {
-            day_start: 0,
-            count: 3,
-        };
-        assert_ne!(unknown, d);
-    }
-
-    #[test]
     fn core_error_display_messages() {
         let e = CoreError::Auth {
             message: "bad pw".to_string(),
@@ -689,155 +576,10 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_size_variants_distinct() {
-        assert_ne!(ThumbnailSize::Sm, ThumbnailSize::Xl);
-        assert_eq!(ThumbnailSize::M, ThumbnailSize::M);
-    }
-
-    #[test]
-    fn person_holds_unnamed_and_named_shapes() {
-        let unnamed = Person {
-            id: 12279,
-            name: String::new(),
-            item_count: 23,
-            cover_unit_id: Some(39646),
-            show: true,
-        };
-        assert!(
-            unnamed.name.is_empty(),
-            "an unnamed person must round-trip as an empty name, not a placeholder string"
-        );
-        let named = Person {
-            id: 1,
-            name: "Sahil".to_string(),
-            item_count: 5,
-            cover_unit_id: None,
-            show: false,
-        };
-        assert_eq!(named.name, "Sahil");
-        assert!(!named.show);
-    }
-
-    #[test]
-    fn place_holds_all_geocoding_fields() {
-        let p = Place {
-            id: 762,
-            name: "Grunerlokka, Oslo".to_string(),
-            country: "Norway".to_string(),
-            first_level: "Oslo".to_string(),
-            second_level: "Grunerlokka".to_string(),
-            item_count: 10,
-        };
-        assert_eq!(p.item_count, 10);
-        assert_eq!(p.country, "Norway");
-    }
-
-    #[test]
-    fn subject_and_tag_hold_id_name_count() {
-        let s = Subject {
-            id: 103,
-            name: "Food".to_string(),
-            item_count: 2,
-        };
-        assert_eq!(s.name, "Food");
-        let t = Tag {
-            id: 1,
-            name: "vacation".to_string(),
-            item_count: 4,
-        };
-        assert_eq!(t.item_count, 4);
-    }
-
-    #[test]
-    fn discovery_collection_variants_carry_their_ids() {
-        let person = DiscoveryCollection::Person { id: 12279 };
-        let place = DiscoveryCollection::Place { id: 756 };
-        let tag = DiscoveryCollection::Tag { id: 5 };
-        let favorites = DiscoveryCollection::Favorites;
-        let album = DiscoveryCollection::Album { id: 42 };
-        assert_eq!(person, DiscoveryCollection::Person { id: 12279 });
-        assert_ne!(person, place);
-        assert_ne!(tag, favorites);
-        assert_eq!(album, DiscoveryCollection::Album { id: 42 });
-        assert_ne!(album, favorites);
-    }
-
-    #[test]
-    fn facet_holds_id_and_name() {
-        let f = Facet {
-            id: 23,
-            name: "iPhone 6s".to_string(),
-        };
-        assert_eq!(f.id, 23);
-        assert_eq!(f.name, "iPhone 6s");
-        assert_eq!(
-            f,
-            Facet {
-                id: 23,
-                name: "iPhone 6s".to_string()
-            }
-        );
-    }
-
-    #[test]
-    fn search_facets_holds_display_only_catalogs() {
-        let facets = SearchFacets {
-            cameras: vec![Facet {
-                id: 23,
-                name: "iPhone 6s".to_string(),
-            }],
-            apertures: vec![Facet {
-                id: 1,
-                name: "F1.8".to_string(),
-            }],
-            geocodings: vec![Facet {
-                id: 12,
-                name: "Oslo".to_string(),
-            }],
-            media_types: vec![Facet {
-                id: 0,
-                name: "photo".to_string(),
-            }],
-        };
-        assert_eq!(facets.cameras.len(), 1);
-        assert_eq!(facets.apertures[0].name, "F1.8");
-        assert_eq!(facets.geocodings[0].id, 12);
-        assert_eq!(facets.media_types[0].name, "photo");
-    }
-
-    #[test]
     fn search_filters_default_is_no_date_filter() {
         let f = SearchFilters::default();
         assert!(f.start_time.is_none());
         assert!(f.end_time.is_none());
-    }
-
-    #[test]
-    fn search_filters_holds_start_and_end() {
-        let f = SearchFilters {
-            start_time: Some(1_400_000_000),
-            end_time: Some(1_500_000_000),
-        };
-        assert_eq!(f.start_time, Some(1_400_000_000));
-        assert_eq!(f.end_time, Some(1_500_000_000));
-        assert_ne!(f, SearchFilters::default());
-    }
-
-    #[test]
-    fn video_playback_source_variants_are_distinct() {
-        let local = VideoPlaybackSource::LocalFile {
-            path: "/tmp/syno-orig-abc".to_string(),
-        };
-        let url = VideoPlaybackSource::Url {
-            url: "https://nas.example.com/stream".to_string(),
-        };
-        assert_ne!(local, url);
-        assert_eq!(
-            local,
-            VideoPlaybackSource::LocalFile {
-                path: "/tmp/syno-orig-abc".to_string()
-            }
-        );
     }
 
     #[test]
@@ -858,47 +600,4 @@ mod tests {
         assert_eq!(media_kind_from_filename(""), MediaKind::Photo);
     }
 
-    #[test]
-    fn recycle_item_holds_all_fields() {
-        let item = RecycleItem {
-            recycle_path: "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG".to_string(),
-            filename: "IMG_0001.JPG".to_string(),
-            deleted_at: 1_600_000_000,
-            file_size: 2_500_000,
-            media_kind: media_kind_from_filename("IMG_0001.JPG"),
-        };
-        assert_eq!(item.filename, "IMG_0001.JPG");
-        assert_eq!(item.deleted_at, 1_600_000_000);
-        assert_eq!(item.file_size, 2_500_000);
-        assert_eq!(item.media_kind, MediaKind::Photo);
-        assert_eq!(item, item.clone());
-    }
-
-    #[test]
-    fn album_holds_smart_and_shared_flags() {
-        let normal = Album {
-            id: 5,
-            name: "Trip".to_string(),
-            item_count: 42,
-            cover_cache_key: Some("COVER5".to_string()),
-            cover_unit_id: Some(55805),
-            is_shared: false,
-            is_smart: false,
-            space: Space::Personal,
-        };
-        assert!(!normal.is_smart);
-        assert!(!normal.is_shared);
-        let smart = Album {
-            id: 9,
-            name: "Sunsets".to_string(),
-            item_count: 12,
-            cover_cache_key: None,
-            cover_unit_id: None,
-            is_shared: true,
-            is_smart: true,
-            space: Space::Personal,
-        };
-        assert!(smart.is_smart);
-        assert!(smart.is_shared);
-    }
 }

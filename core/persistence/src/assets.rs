@@ -312,7 +312,13 @@ impl Store {
     /// so the local mirror matches server reality. This only ever removes
     /// local rows; it never talks to the NAS and never deletes anything
     /// server-side.
+    ///
+    /// An empty `keep_ids` removes nothing: it means the listing brought
+    /// nothing, and must never read as "every photo is gone".
     pub fn delete_assets_not_in(&self, space: Space, keep_ids: &[i64]) -> Result<u64, CoreError> {
+        if keep_ids.is_empty() {
+            return Ok(0);
+        }
         self.conn.execute_batch("BEGIN").map_err(map_sql)?;
         let deleted = match self.sweep_not_in(space, keep_ids) {
             Ok(n) => n,
@@ -1025,7 +1031,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_assets_not_in_with_empty_keep_list_clears_the_space() {
+    fn delete_assets_not_in_with_an_empty_keep_list_removes_nothing() {
         let store = Store::open_in_memory().unwrap();
         store
             .upsert_asset(&asset(Space::Personal, 1, Some(100), Some(1)))
@@ -1035,8 +1041,8 @@ mod tests {
             .unwrap();
 
         let deleted = store.delete_assets_not_in(Space::Personal, &[]).unwrap();
-        assert_eq!(deleted, 1);
-        assert_eq!(store.asset_count(Space::Personal).unwrap(), 0);
+        assert_eq!(deleted, 0);
+        assert_eq!(store.asset_count(Space::Personal).unwrap(), 1);
         assert_eq!(store.asset_count(Space::Shared).unwrap(), 1);
     }
 
