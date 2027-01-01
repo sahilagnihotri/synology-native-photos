@@ -11,7 +11,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 TAG=main
 if [ "${1:-}" = "-t" ]; then TAG="$2"; shift 2; fi
 IMAGE=mysynologyphotos-linux
-docker build -q -t "$IMAGE" scripts/linux >/dev/null
+# The image needs these two files and not the rest of the repo.
+tar -cf - -C scripts/linux Dockerfile -C ../.. rust-toolchain.toml | docker build -q -t "$IMAGE" - >/dev/null
 mkdir -p build/linux/out
 HERE="$(pwd -W 2>/dev/null || pwd)"
 MSYS_NO_PATHCONV=1 exec docker run --rm --init -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-12}" \

@@ -12,7 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo DOTNET_ROOT=/opt/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
     PATH=/opt/cargo/bin:/opt/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy -c rustfmt \
+# The Rust that rust-toolchain.toml names, with its components and targets, and no other.
+COPY rust-toolchain.toml /opt/rust/
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none \
+ && cd /opt/rust && rustup toolchain install \
  && chmod -R a+rwX /opt/rustup /opt/cargo
 # The SDK that the Windows app is built with, and the .NET that both apps run on.
 RUN curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
