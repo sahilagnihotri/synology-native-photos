@@ -211,6 +211,68 @@ public partial class AlbumScreens
         Assert.Null(Toast(s));
     });
 
+    private static async Task CancelRunning(Screen s, string running)
+    {
+        await Toast(s, running);
+        s.Window.ShowToast("Something else");
+        s.Window.OnToastEnded(); // it comes back with its button
+        Assert.Equal(running, Toast(s));
+        s.Frame();
+        var button = ((NoticeBar)s.Now("Toast")!).Action;
+        Assert.Equal("Cancel", button.Content);
+        s.Click(button);
+        await Toast(s, null);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_recycle_bin_check_that_was_given_up_asks_nothing_when_it_ends(bool signOut) => RunHeld(async (s, gates) =>
+    {
+        gates.Hold("RecycleBinStatus");
+        s.Click(s.Photos[0]);
+        s.Press(Key.Delete);
+        if (signOut) { await Toast(s, "Checking the recycle bin..."); await SignInAgain(s); }
+        else await CancelRunning(s, "Checking the recycle bin...");
+        gates.Release("RecycleBinStatus");
+        await Task.Delay(300);
+        Assert.Null(s.Now("Dialog"));
+        Assert.Null(Toast(s));
+        if (signOut) return;
+        await s.Text("1 of 20,000 items selected");
+        s.Press(Key.Delete); // the photos have the keyboard, and the next delete asks as ever
+        await s.Text("Delete \"*");
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Selected_photos_that_are_no_longer_wanted_are_not_loaded_further(bool signOut)
+    {
+        SlowCore core = null!;
+        return Screen.Run(async s =>
+        {
+            s.Every<PhotoGrid>().Single().Focus();
+            s.Press(Key.A, RawInputModifiers.Control);
+            await s.Text("20,000 of 20,000 items selected");
+            await s.Click("More");
+            await s.Menu("Add to album...");
+            await s.Until(() => core.Waiting.ContainsKey(1000), "a page on its way");
+            if (signOut) { await Toast(s, "Loading the selected photos..."); s.Services.SignIn.SessionLost(); await s.Text("Sign in to your NAS"); }
+            else await CancelRunning(s, "Loading the selected photos...");
+            core.Release(1000);
+            await Task.Delay(300);
+            Assert.False(core.Waiting.ContainsKey(1200));
+            Assert.Null(s.Now("Dialog"));
+            Assert.Null(Toast(s));
+            if (signOut) return;
+            s.Press(Key.Escape); // the photos have the keyboard
+            await s.Text("20,000 items");
+        }, slow: c => { core = c; c.Hold(1000); c.Hold(1200); });
+    }
+
     [Fact]
     public Task A_photo_that_loads_too_late_to_open_says_nothing_while_a_question_is_open() => RunHeld(async (s, gates) =>
     {

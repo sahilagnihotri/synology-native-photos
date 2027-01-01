@@ -467,14 +467,15 @@ public sealed class MainWindow : Window
         if (!_toast.IsVisible || (!_toast.HasAction && _toast.Severity != Severity.Error)) ShowToast(message, severity);
     }
 
-    private string? _running;
+    /// <summary>What is going on, with what its button does.</summary>
+    private (string Message, string? Action, Action? Run)? _running;
 
     /// <summary>For a change that is going on: it stays until <c>null</c> says that it is over, and comes back after another message.</summary>
-    public void ShowRunning(string? text)
+    public void ShowRunning(string? text, string? action = null, Action? run = null)
     {
-        if (text is null && _toast.IsVisible && _toast.Message == _running) _toast.IsVisible = false;
-        _running = text;
-        if (text is not null) ShowToast(text);
+        if (text is null && _toast.IsVisible && _toast.Message == _running?.Message) _toast.IsVisible = false;
+        _running = text is null ? null : (text, action, run);
+        if (text is not null) ShowToast(text, action: action, run: run);
     }
 
     /// <summary>A test calls it, to not wait for the timer.</summary>
@@ -482,12 +483,18 @@ public sealed class MainWindow : Window
     {
         _toastTimer.Stop();
         if (!_toast.IsVisible) return; // the user closed it
-        if (_running is not null) ShowToast(_running); else _toast.IsVisible = false;
+        if (_running is { } now) ShowToast(now.Message, action: now.Action, run: now.Run); else _toast.IsVisible = false;
     }
 
     public void ShowToast(string message, Severity severity = Severity.Info, string? action = null, Action? run = null)
     {
-        _toast.Show(message, severity, action, () => { _toast.IsVisible = false; run!(); });
+        _toast.Show(message, severity, action, () =>
+        {
+            _toast.IsVisible = false;
+            // The button had the keyboard and is gone.
+            if (FocusManager?.GetFocusedElement() is null) { if (Viewer is { } viewer) viewer.Focus(); else _library.FocusPhotos(); }
+            run!();
+        });
         _toastTimer.Stop();
         _toastTimer.Start();
     }

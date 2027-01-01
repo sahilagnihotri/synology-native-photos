@@ -261,12 +261,12 @@ public sealed class ViewerPage : UserControl
         yield return ("Add to album...", () => { _player.Pause(); Change(_actions.AddToAlbumAsync); });
     }
 
-    private async void Change(Func<Func<Task<IReadOnlyList<Asset>?>>, Task> change)
+    private async void Change(Func<Func<CancellationToken, Task<IReadOnlyList<Asset>?>>, Task> change)
     {
         if (!CanStart()) return;
         IReadOnlyList<Asset> photo = [_asset];
         Focus(); // from the button or the menu: the keys go on with the photos, also after a dialog
-        await change(() => Task.FromResult<IReadOnlyList<Asset>?>(photo));
+        await change(_ => Task.FromResult<IReadOnlyList<Asset>?>(photo));
     }
 
     private async void SaveCopy() => await _actions.SaveCopiesAsync(Space, [_asset]);
