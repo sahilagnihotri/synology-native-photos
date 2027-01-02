@@ -194,7 +194,9 @@ struct PhotoDragExportTests {
         try await cache.ingest(
             cacheKey: OriginalKey.of(photo, in: .personal), preferredFilename: "sunset.jpg", sourcePath: source.path)
         let delegate = PhotoExportPromiseDelegate(
-            asset: photo, space: .shared, client: PhotosCoreClient(core: fake), originalCache: cache)
+            asset: photo, space: .shared, client: PhotosCoreClient(core: fake), originalCache: cache,
+            // The default shows a real alert, which stops all later tests.
+            onFailure: { _, _ in })
         let url = drop.appendingPathComponent("sunset.jpg")
 
         #expect(await write(delegate, to: url) != nil)

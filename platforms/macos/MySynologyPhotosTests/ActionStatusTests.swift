@@ -2,10 +2,15 @@ import Testing
 import PhotosCore
 @testable import MySynologyPhotos
 
-/// Waits until something became true, so no test depends on a fixed time.
+/// Waits until something became true, so no test depends on a fixed time. It
+/// stops at once: `for ... where` would ask all 2000 times, and a condition
+/// that draws a window then takes minutes.
 @MainActor
 func waitUntil(_ condition: () -> Bool) async {
-    for _ in 0..<2000 where !condition() { try? await Task.sleep(for: .milliseconds(1)) }
+    for _ in 0..<2000 {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
     #expect(condition())
 }
 
