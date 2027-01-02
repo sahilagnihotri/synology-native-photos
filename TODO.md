@@ -60,6 +60,28 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
 - [ ] MAC-20 (low): Clear Cache while a photo or a video loads ends that load with
   an error. Try Again helps.
 
+Found in the second round of 2027-01-02 (notes in `agent-notes/`):
+
+- [ ] AV-12 (medium, touches delete, found by reading): another NAS that answers
+  at the same address with the same user name gets the old rows once its
+  certificate is approved. Item ids are per NAS, so a delete could hit another
+  photo. Covered by the plan `documentation/plans/2027-01-02-account-identity-by-nas.md`
+  (also AV-5), which first needs six facts from the real NAS and two decisions.
+- [ ] CORE-1 (low): a sign out that could not clear the index reads as "the NAS did
+  not confirm" on the Mac and is dropped on Windows and Linux. The core repeats the
+  clear at the next start and sign in. Needs its own error, together with REV-F5 and
+  the outdated doc comment of `sign_out`, in one change of the bindings.
+- [ ] CORE-2 (low): a switch of account without a sign out deletes the rows but does
+  not overwrite them, so old file names can stay readable in the database file.
+- [ ] CORE-3 (low): a sign in right after a sign out during a sync can wait up to 15
+  seconds and then say that the store is busy.
+- [ ] MAC-25 (low): one zoom step of the grid takes 18 to 36 ms with 100,000 photos
+  (debug build, busy Mac), because the flow layout places every tile again. A layout
+  of our own would avoid it. Select All takes about 0.4 s there.
+- [ ] MAC-26 (decision for Sahil): signing in again by itself after a session expired
+  needs the password, which is not stored. Running assumption: leave it, the form asks
+  for the password and no code.
+
 ## 2026-12-31: Linux app 1.0.0
 
 Built and tested (`Fixed.md`), a `.deb` and a `.rpm` in `build/linux/out` only,
