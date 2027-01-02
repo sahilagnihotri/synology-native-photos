@@ -180,7 +180,7 @@ installer takes its version from there.
 
 | App | Signed with | What the user sees |
 |---|---|---|
-| macOS | an "Apple Development" identity, not notarized | macOS blocks the first start on another Mac, see [how to allow it](../platforms/macos.md#install) |
+| macOS | an "Apple Development" identity, not notarized | macOS blocks the first start on another Mac: System Settings, Privacy & Security, Open Anyway. [More](../platforms/macos.md#install) |
 | Windows | a self signed certificate that `cert.ps1` makes on the PC that builds | "Windows protected your PC", then More info and Run anyway |
 | Linux | nothing. A `.sha256` file lies next to the package | nothing |
 
@@ -193,11 +193,13 @@ Never commit a key, a password or a session.
 
 ## Make a release
 
-1. Raise the version, see above. `TODO.md` shows whether something serious is open.
+1. Raise the version, see above. On the Mac raise `CURRENT_PROJECT_VERSION` too,
+   then run `xcodegen generate` and commit both files. `TODO.md` shows whether something serious is open.
 2. `scripts/shared/audit-deps.sh`: known security problems in the libraries.
 3. Run the whole gate: `ci.sh` on the Mac, `ci.ps1` on Windows, `test.sh` for Linux.
-4. Commit, and tag the commit, for example `v1.1.0`. The Mac installer takes a
-   clean, tagged commit, or it adds the commit hash to its name.
+4. Commit, and tag the commit, for example `git tag -a v1.1.0`. For a Mac release
+   the tag must equal `MARKETING_VERSION`: nothing checks it. The installer takes
+   its name from the app, and adds the commit hash when the commit has no tag.
 5. Build the installers, see [Build](#build).
 6. Test them: `test-installer.ps1` on Windows (it stops when the app is already
    in use on that PC), `test-package.sh` for Linux, and by hand on a Mac.

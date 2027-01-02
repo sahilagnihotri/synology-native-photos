@@ -444,7 +444,8 @@ The order is: Rust library, bindings, xcframework, target `PhotosCore`, target `
 ### Versions
 
 `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. Both are there twice, for the framework
-and for the app. The app's value names the installer. The version of the core is in its Cargo files, and
+and for the app. Raise all four for a release. The app's `MARKETING_VERSION` names the installer, and the tag must
+equal it: nothing checks that. The version of the core is in its Cargo files, and
 `CoreBridgeSmokeTests` expects it. The minimum macOS is `MACOSX_DEPLOYMENT_TARGET` in `project.yml` and again
 in the `Makefile`. Keep the two equal.
 
@@ -469,7 +470,7 @@ again after every build. `ADHOC_SIGN=1` signs without a team, for tests only.
    the commit has no tag.
 
 The scheme `Installer` in Xcode packs with the same script. The app is not notarized, so macOS
-blocks the first start on another Mac, see [Install](../platforms/macos.md#install). For notarization you need a "Developer ID Application" certificate and an
+blocks the first start on another Mac until the user chooses Open Anyway, see [Install](../platforms/macos.md#install). For notarization you need a "Developer ID Application" certificate and an
 extra step that does not exist yet.
 
 `make clean` removes `target` and the whole `build` folder, also the results of the other platforms.
