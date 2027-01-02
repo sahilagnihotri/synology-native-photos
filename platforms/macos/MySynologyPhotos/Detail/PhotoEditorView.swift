@@ -273,17 +273,14 @@ struct PhotoEditorView: View {
     static func loadSource(
         asset: Asset,
         originalCache: OriginalImageCache,
-        download: () async throws -> String
+        download: @escaping () async throws -> String
     ) async throws -> PhotoEditSource? {
         let filename = QuickLookFilename.derive(for: asset)
-        let url: URL
-        if let cached = await originalCache.cachedFileURL(cacheKey: asset.cacheKey, preferredFilename: filename) {
-            url = cached
-        } else {
-            url = try await originalCache.ingest(
-                cacheKey: asset.cacheKey, preferredFilename: filename, sourcePath: try await download())
+        let details = try await originalCache.withOriginal(
+            cacheKey: asset.cacheKey, preferredFilename: filename, download: download
+        ) { url in
+            await Task.detached(priority: .userInitiated) { PhotoDetails(fileURL: url) }.value
         }
-        let details = await Task.detached(priority: .userInitiated) { PhotoDetails(fileURL: url) }.value
         let image = try await originalCache.fullImage(
             cacheKey: asset.cacheKey, preferredFilename: filename, download: download)
         guard let details, let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)

@@ -222,6 +222,190 @@ struct OriginalImageCacheTests {
         #expect(counter.count == 2)
     }
 
+    // MARK: - Memory limit
+
+    /// Opens A, then B, then A again with the files gone from disk, and returns
+    /// the number of downloads: 2 when memory still held A, 3 when it did not.
+    private func downloadsForABA(ramLimitBytes: Int) async throws -> Int {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 500, height: 500) // 1 MB decoded
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: ramLimitBytes, diskLimitBytes: 100_000_000)
+        let counter = CallCounter()
+        for key in ["A", "B", "A"] {
+            _ = try await cache.displayImage(
+                cacheKey: key, maxPixel: 500, preferredFilename: "x.png",
+                download: { counter.count += 1; return path })
+            try? FileManager.default.removeItem(
+                at: dir.appendingPathComponent(OriginalDiskName.name(cacheKey: key, preferredFilename: "x.png")))
+        }
+        return counter.count
+    }
+
+    @Test func theMemoryLimitIsInForce() async throws {
+        #expect(try await downloadsForABA(ramLimitBytes: 1_500_000) == 3, "B pushed A out")
+        #expect(try await downloadsForABA(ramLimitBytes: 50_000_000) == 2, "both fit")
+    }
+
+    // MARK: - Files in use, shared downloads, sign out
+
+    /// Opens once, for all who wait or will wait.
+    private actor Gate {
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        func pass() async {
+            if isOpen { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        func open() {
+            isOpen = true
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+    }
+
+    /// R4-13: neither another photo nor a lower limit may take a file from
+    /// under the task that reads it. It goes as soon as that task is done.
+    @Test func aFileInUseIsNotEvictedUntilItsReaderIsDone() async throws {
+        let dir = freshCacheDir()
+        let a = writeBytes(1000), b = writeBytes(1000), c = writeBytes(1000)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [a, b, c] { try? FileManager.default.removeItem(atPath: p) }
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_500)
+        try await cache.withOriginal(cacheKey: "a", preferredFilename: "a.jpg", download: { a }) { url in
+            try await cache.ingest(cacheKey: "b", preferredFilename: "b.jpg", sourcePath: b)
+            try await cache.ingest(cacheKey: "c", preferredFilename: "c.jpg", sourcePath: c)
+            await cache.setDiskLimit(1)
+            #expect(try Data(contentsOf: url).count == 1000)
+            #expect(await cache.diskFileCount() == 2, "only the one in use and the newest stay")
+        }
+        #expect(await cache.cachedFileURL(cacheKey: "a", preferredFilename: "a.jpg") == nil)
+        #expect(await cache.diskFileCount() == 1)
+    }
+
+    @Test func parallelRequestsForOneOriginalShareOneDownload() async throws {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 80, height: 60)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        let counter = CallCounter(), gate = Gate(), begun = Gate()
+        @Sendable func open(_ maxPixel: Int) async throws -> NSImage? {
+            try await cache.displayImage(
+                cacheKey: "one", maxPixel: maxPixel, preferredFilename: "x.png",
+                download: {
+                    counter.count += 1
+                    await begun.open()
+                    await gate.pass()
+                    return path
+                })
+        }
+        // Two sizes, as the viewer and the editor ask for.
+        async let small = open(20)
+        await begun.pass()
+        async let large = open(40)
+        try await Task.sleep(for: .milliseconds(100))
+        await gate.open()
+        #expect(try await small?.size.width == 20)
+        #expect(try await large?.size.width == 40)
+        #expect(counter.count == 1)
+    }
+
+    /// A failed download is not remembered: the next request tries again.
+    @Test func aFailedDownloadCanBeRetried() async throws {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 80, height: 60)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        await #expect(throws: CoreError.self) {
+            try await cache.fullImage(
+                cacheKey: "k", preferredFilename: "x.png", download: { throw CoreError.Network(message: "offline") })
+        }
+        #expect(try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { path }) != nil)
+    }
+
+    /// A download that ends after sign out belongs to the previous user. Also,
+    /// the next user must not join it.
+    @Test func aDownloadThatEndsAfterClearLeavesNothing() async throws {
+        let dir = freshCacheDir()
+        let old = writePNG(width: 80, height: 60), new = writePNG(width: 40, height: 30)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [old, new] { try? FileManager.default.removeItem(atPath: p) }
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        let gate = Gate(), begun = Gate()
+        let late = Task {
+            try await cache.fullImage(
+                cacheKey: "k", preferredFilename: "x.png",
+                download: { await begun.open(); await gate.pass(); return old })
+        }
+        await begun.pass()
+        await cache.clear()
+
+        let next = Task { try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { new }) }
+        try await Task.sleep(for: .milliseconds(100))
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await late.value }
+        #expect(try await next.value?.size.width == 40)
+        #expect(!FileManager.default.fileExists(atPath: old), "the late download is removed")
+        await cache.clear()
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(left.isEmpty)
+    }
+
+    /// The same for a decode that is still going.
+    @Test func aReaderThatEndsAfterClearPutsNothingInMemory() async throws {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 3000, height: 3000)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        let begun = Gate()
+        let late = Task {
+            try await cache.fullImage(
+                cacheKey: "k", preferredFilename: "x.png", download: { await begun.open(); return path })
+        }
+        await begun.pass()
+        // Long enough to reach the decode, which takes longer than this.
+        try await Task.sleep(for: .milliseconds(5))
+        await cache.clear()
+        _ = try? await late.value
+        // Memory would answer this without a download.
+        let counter = CallCounter()
+        _ = try? await cache.fullImage(
+            cacheKey: "k", preferredFilename: "x.png",
+            download: { counter.count += 1; throw CoreError.Network(message: "offline") })
+        #expect(counter.count == 1)
+    }
+
+    /// macOS may empty the Caches folder while the app runs.
+    @Test func aFileThatVanishedIsDownloadedAgain() async throws {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 80, height: 60)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        let stored = try await cache.ingest(cacheKey: "k", preferredFilename: "x.png", sourcePath: path)
+        try FileManager.default.removeItem(at: stored)
+        #expect(try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { path }) != nil)
+        #expect(await cache.diskFileCount() == 1)
+    }
+
     // MARK: - Disk name hardening
 
     @Test func diskNameIsASingleSafeComponentEvenForHostileInput() {
