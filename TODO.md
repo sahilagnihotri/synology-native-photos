@@ -331,7 +331,14 @@ Bigger bets:
 
 ## Security (before real use)
 
-- [ ] HIGH: change the DSM password.
+- [ ] HIGH, owner, before anything else: change the DSM password. The old one is readable in
+  the public history of this repo (an old `TODO.md`, also in the tag v1.0.2), as is the
+  real name of the NAS. Changing it is what helps; a rewrite of the history does not
+  reach copies that others made.
+- [ ] REL-1 (before the 1.1.0 installer): no path of the build machine in the core's
+  library, as on Windows and Linux (`--remap-path-prefix` in the `Makefile`), and
+  `rust-docs` in `rust-toolchain.toml` for the license step. Waits until the workers
+  are done, because either change rebuilds the core in all their copies.
 - [ ] Switch the app from the main DSM account to a dedicated least-privilege `photosclient` user (Photos-only). Main account used during dev only. Steps in `documentation/phase0-probe-results.md`.
 
 ## Empirical NAS probes
