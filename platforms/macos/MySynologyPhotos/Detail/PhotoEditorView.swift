@@ -14,14 +14,6 @@ import PhotosCore
 /// the button reads "Save as New Photo" so there is no chance of a user thinking
 /// this overwrites the original.
 struct PhotoEditorView: View {
-    let space: Space
-    let client: PhotosCoreClient
-    let cache: TempFileCache
-    /// The shared two tier original cache the detail viewer reads through. When
-    /// present the editor loads its source from here (so re-opening the editor
-    /// for a photo already viewed or edited never downloads again); `nil` falls
-    /// back to a direct download into `cache`.
-    let originalCache: OriginalImageCache?
     /// Dismisses the editor sheet.
     let onClose: () -> Void
     /// Refreshes the library after a successful save so the new photo shows up
@@ -37,18 +29,15 @@ struct PhotoEditorView: View {
         asset: Asset,
         space: Space,
         client: PhotosCoreClient,
-        cache: TempFileCache,
-        originalCache: OriginalImageCache? = nil,
+        cache: TempFileCache? = nil,
+        originalCache: OriginalImageCache,
         onClose: @escaping () -> Void,
         onSaved: @escaping () async -> Void
     ) {
-        self.space = space
-        self.client = client
-        self.cache = cache
-        self.originalCache = originalCache
         self.onClose = onClose
         self.onSaved = onSaved
-        _model = State(initialValue: PhotoEditorModel(asset: asset, space: space, client: client))
+        _model = State(initialValue: PhotoEditorModel(
+            asset: asset, space: space, client: client, originalCache: originalCache))
     }
 
     var body: some View {
@@ -64,7 +53,8 @@ struct PhotoEditorView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         // Load the original READ-ONLY, decode it, and hand it to the model.
         .task {
-            await loadOriginal()
+            await model.load()
+            await updatePreview()
         }
         // Re-render the preview whenever the rotation changes.
         .onChange(of: model.rotationSteps) { _, _ in
@@ -223,70 +213,6 @@ struct PhotoEditorView: View {
     }
 
     // MARK: - Loading + preview
-
-    /// Downloads the original READ-ONLY, decodes it orientation-correct at a
-    /// generous working resolution, and hands the pixels to the model. Nothing
-    /// here writes to the NAS.
-    private func loadOriginal() async {
-        do {
-            let asset = model.asset
-            let source: PhotoEditSource?
-            if let originalCache {
-                source = try await Self.loadSource(
-                    asset: asset, originalCache: originalCache,
-                    download: { [client, space] in
-                        try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
-                    })
-            } else {
-                let path = try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
-                let filename = QuickLookFilename.derive(for: asset)
-                let url = await cache.store(path: path, preferredFilename: filename)
-                // Decode off-main. A large maxPixel keeps full resolution for
-                // typical photos while capping absurdly large images; the
-                // thumbnail transform applies EXIF orientation so the pixels
-                // match what the viewer showed.
-                source = await Task.detached(priority: .userInitiated) { () -> PhotoEditSource? in
-                    guard let image = ImageDownsample.downsample(fileURL: url, maxPixel: 8192),
-                          let details = PhotoDetails(fileURL: url) else { return nil }
-                    return PhotoEditSource(image: image, details: details)
-                }.value
-            }
-            model.setSource(source)
-            await updatePreview()
-        } catch {
-            model.setSource(nil)
-        }
-    }
-
-    /// Resolves the editor's working pixels through the shared `OriginalImageCache`
-    /// (RAM decode, then disk original, then a single `download` on a full miss),
-    /// at the same 8192 cap the detail viewer's zoomed decode uses so the two
-    /// share one RAM entry. READ-ONLY with respect to the cache: this only reads
-    /// and, on a miss, lets the cache ingest a COPY of the downloaded file. The
-    /// decoded image is a fresh bitmap; edits happen on it and are saved as a new
-    /// asset, so the cached original is never written to or altered.
-    ///
-    /// The decoded image carries no metadata, so that is read from the file. The
-    /// file is fetched first: the RAM tier can still hold the pixels after the
-    /// disk tier dropped the original. Nil if either part cannot be read, since
-    /// a copy that silently lost its date is worse than an edit that won't open.
-    static func loadSource(
-        asset: Asset,
-        originalCache: OriginalImageCache,
-        download: @escaping () async throws -> String
-    ) async throws -> PhotoEditSource? {
-        let filename = QuickLookFilename.derive(for: asset)
-        let details = try await originalCache.withOriginal(
-            cacheKey: asset.cacheKey, preferredFilename: filename, download: download
-        ) { url in
-            await Task.detached(priority: .userInitiated) { PhotoDetails(fileURL: url) }.value
-        }
-        let image = try await originalCache.fullImage(
-            cacheKey: asset.cacheKey, preferredFilename: filename, download: download)
-        guard let details, let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { return nil }
-        return PhotoEditSource(image: pixels, details: details)
-    }
 
     /// Recomputes `previewImage` from the source rotated by the current steps,
     /// off the main thread.

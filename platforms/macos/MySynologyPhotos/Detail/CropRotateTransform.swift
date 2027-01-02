@@ -57,6 +57,18 @@ enum CropRotateMath {
         return CGRect(x: px, y: py, width: pw, height: ph)
     }
 
+    /// Where `rect`, a pixel rect of the image after `steps` quarter-turns, lies
+    /// in the image before them. `size` is the size before. Top-left origins.
+    static func beforeRotation(_ rect: CGRect, steps: Int, size: CGSize) -> CGRect {
+        switch normalizedSteps(steps) {
+        case 1: return CGRect(x: rect.minY, y: size.height - rect.maxX, width: rect.height, height: rect.width)
+        case 2: return CGRect(
+            x: size.width - rect.maxX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
+        case 3: return CGRect(x: size.width - rect.maxY, y: rect.minX, width: rect.height, height: rect.width)
+        default: return rect
+        }
+    }
+
     /// The final OUTPUT pixel size of a rotate-then-crop compose: rotate the
     /// input by `steps`, then apply `normalizedCrop` (in the rotated image's
     /// space). Equal to the pixel crop rect's size.
@@ -148,12 +160,6 @@ struct PhotoDetails: @unchecked Sendable {
     }
 }
 
-/// What the editor works on: upright pixels plus the original's metadata.
-struct PhotoEditSource: @unchecked Sendable {
-    let image: CGImage
-    let details: PhotoDetails
-}
-
 /// Applies a `CropRotateMath` transform to real pixels: rotates a `CGImage` by
 /// whole quarter-turns, crops it to a normalized rect, and encodes JPEG bytes.
 ///
@@ -219,14 +225,15 @@ enum PhotoTransformRenderer {
     }
 
     /// Rotate `image` by `steps` quarter-turns, then crop to `normalizedCrop`
-    /// (expressed in the rotated image's space). Returns the resulting image.
+    /// (expressed in the rotated image's space). Cuts first, so that a turn
+    /// needs memory only for the part that is kept.
     static func rotatedAndCropped(_ image: CGImage, steps: Int, normalizedCrop: CGRect) -> CGImage? {
-        guard let rotated = rotate(image, steps: steps) else { return nil }
-        let size = CGSize(width: rotated.width, height: rotated.height)
-        let cropRect = CropRotateMath.pixelCropRect(normalized: normalizedCrop, in: size)
-        // A full-square crop leaves the image as-is; skip the copy in that case.
-        if cropRect == CGRect(origin: .zero, size: size) { return rotated }
-        return rotated.cropping(to: cropRect) ?? rotated
+        let size = CGSize(width: image.width, height: image.height)
+        let cropRect = CropRotateMath.pixelCropRect(
+            normalized: normalizedCrop, in: CropRotateMath.rotatedPixelSize(size, steps: steps))
+        let part = CropRotateMath.beforeRotation(cropRect, steps: steps, size: size)
+        guard let kept = image.cropping(to: part) else { return nil }
+        return rotate(kept, steps: steps)
     }
 
     /// Encode `image` as JPEG bytes with its colour profile and `details`.
@@ -249,14 +256,40 @@ enum PhotoTransformRenderer {
         return data as Data
     }
 
-    /// The full rotate-then-crop-then-encode pipeline used by the editor's
-    /// Save: returns JPEG bytes of the edited image, or nil on any step's
-    /// failure.
+    enum RenderError: LocalizedError {
+        case unreadable, tooLarge, notEncoded
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: return "The original could not be read."
+            case .tooLarge: return "This photo is too large to edit on this Mac."
+            case .notEncoded: return "Could not render the edited photo."
+            }
+        }
+    }
+
+    /// An edit needs up to two bitmaps of 4 bytes a pixel. They may take half
+    /// of the memory.
+    static let pixelLimit = Int(ProcessInfo.processInfo.physicalMemory / 16)
+
+    /// Renders the edit from the original file at its full size, as JPEG bytes
+    /// with the original's metadata. Never scales down: a photo over
+    /// `pixelLimit` is refused instead.
     static func renderJPEG(
-        from source: PhotoEditSource, steps: Int, normalizedCrop: CGRect,
-        takenAt: Int64? = nil, quality: CGFloat = 0.9
-    ) -> Data? {
-        guard let out = rotatedAndCropped(source.image, steps: steps, normalizedCrop: normalizedCrop) else { return nil }
-        return jpegData(from: out, details: source.details, takenAt: takenAt, quality: quality)
+        fileURL: URL, steps: Int, normalizedCrop: CGRect,
+        takenAt: Int64? = nil, quality: CGFloat = 0.9, pixelLimit: Int = Self.pixelLimit
+    ) throws -> Data {
+        // Without the pool the decoded original stays until the thread is done.
+        try autoreleasepool {
+            guard let size = ImageDownsample.pixelSize(fileURL: fileURL),
+                  let details = PhotoDetails(fileURL: fileURL) else { throw RenderError.unreadable }
+            guard size.width * size.height <= pixelLimit else { throw RenderError.tooLarge }
+            guard let image = ImageDownsample.downsample(fileURL: fileURL, maxPixel: max(size.width, size.height))
+            else { throw RenderError.unreadable }
+            guard let out = rotatedAndCropped(image, steps: steps, normalizedCrop: normalizedCrop),
+                  let jpeg = jpegData(from: out, details: details, takenAt: takenAt, quality: quality)
+            else { throw RenderError.notEncoded }
+            return jpeg
+        }
     }
 }

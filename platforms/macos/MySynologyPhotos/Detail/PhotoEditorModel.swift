@@ -42,15 +42,16 @@ final class PhotoEditorModel {
     /// top-left origin). The full unit square means "no crop".
     var normalizedCrop: CGRect = CropRotateMath.fullCrop
 
-    /// The decoded original, set once the view's download+decode resolves.
-    /// Editing controls are only meaningful once this is present.
-    var sourceImage: CGImage? { source?.image }
-    private var source: PhotoEditSource?
+    /// The decoded original for the screen, at most 8192 pixels on its long
+    /// side. Save renders from the file instead. Editing controls are only
+    /// meaningful once this is present.
+    private(set) var sourceImage: CGImage?
 
     let asset: Asset
     let space: Space
     private let client: PhotosCoreClient
-    private let render: (PhotoEditSource, Int, CGRect) -> Data?
+    private let originalCache: OriginalImageCache
+    private let render: ((Int, CGRect) async throws -> Data)?
     private let now: () -> Date
 
     /// `render` and `now` are injectable so a test can pin the rendered bytes
@@ -59,16 +60,15 @@ final class PhotoEditorModel {
         asset: Asset,
         space: Space,
         client: PhotosCoreClient,
-        render: ((PhotoEditSource, Int, CGRect) -> Data?)? = nil,
+        originalCache: OriginalImageCache,
+        render: ((Int, CGRect) async throws -> Data)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.asset = asset
         self.space = space
         self.client = client
-        self.render = render ?? { source, steps, crop in
-            PhotoTransformRenderer.renderJPEG(
-                from: source, steps: steps, normalizedCrop: crop, takenAt: asset.takenAt)
-        }
+        self.originalCache = originalCache
+        self.render = render
         self.now = now
     }
 
@@ -87,12 +87,40 @@ final class PhotoEditorModel {
         return CropRotateMath.rotatedPixelSize(size, steps: rotationSteps)
     }
 
-    /// Records the decoded original (or a load failure when `source` is nil) and
-    /// moves out of `.loading`. Injected by the view once its async
-    /// download+decode resolves.
-    func setSource(_ source: PhotoEditSource?) {
-        if let source {
-            self.source = source
+    /// Downloads (at most once, see `OriginalImageCache`) and decodes the
+    /// original. Only reads. The 8192 cap is the one of the zoomed viewer, so
+    /// the two share one decoded image.
+    func load() async {
+        let image = try? await originalCache.fullImage(
+            cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download)
+        setSourceImage(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    }
+
+    private var download: () async throws -> String {
+        { [client, space, asset] in
+            try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
+        }
+    }
+
+    /// Renders the full size original off the main thread. The cache keeps the
+    /// file while it is read, and downloads it again if it is gone.
+    private func renderOriginal(steps: Int, crop: CGRect) async throws -> Data {
+        let takenAt = asset.takenAt
+        return try await originalCache.withOriginal(
+            cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download
+        ) { url in
+            try await Task.detached(priority: .userInitiated) {
+                try PhotoTransformRenderer.renderJPEG(
+                    fileURL: url, steps: steps, normalizedCrop: crop, takenAt: takenAt)
+            }.value
+        }
+    }
+
+    /// Records the decoded original (or a load failure when `image` is nil) and
+    /// moves out of `.loading`.
+    func setSourceImage(_ image: CGImage?) {
+        if let image {
+            sourceImage = image
             state = .ready
         } else {
             state = .failed("This photo could not be opened for editing.")
@@ -131,19 +159,17 @@ final class PhotoEditorModel {
     /// ONLY on success. The original is never touched. A no-op that makes no
     /// core call when there is no loaded image.
     func save(onSaved: @escaping () async -> Void) async {
-        guard let source else { return }
+        guard sourceImage != nil else { return }
         state = .saving
-        guard let jpeg = render(source, rotationSteps, normalizedCrop) else {
-            state = .failed("Could not render the edited photo.")
-            return
-        }
         let filename = Self.editedFilename(originalFilename: asset.filename, date: now())
         do {
+            let jpeg = try await (render ?? renderOriginal)(rotationSteps, normalizedCrop)
             try await client.saveEditedPhoto(filename: filename, jpeg: jpeg)
             state = .saved
             await onSaved()
         } catch {
-            state = .failed((error as? CoreError)?.userMessage ?? "Could not save the edited photo.")
+            state = .failed((error as? CoreError)?.userMessage ?? (error as? PhotoTransformRenderer.RenderError)?.errorDescription
+                ?? "Could not save the edited photo.")
         }
     }
 

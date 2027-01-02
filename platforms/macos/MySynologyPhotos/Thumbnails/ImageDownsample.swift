@@ -20,6 +20,17 @@ enum ImageDownsample {
         return CGImageSourceCreateThumbnailAtIndex(src, 0, options(maxPixel: maxPixel))
     }
 
+    /// The stored size in pixels, before the camera's orientation. Reads only
+    /// the header.
+    static func pixelSize(fileURL: URL) -> (width: Int, height: Int)? {
+        let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(fileURL as CFURL, srcOpts),
+              let all = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let width = all[kCGImagePropertyPixelWidth] as? Int,
+              let height = all[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (width, height)
+    }
+
     static func downsample(fileURL: URL, maxPixel: Int) -> CGImage? {
         let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let src = CGImageSourceCreateWithURL(fileURL as CFURL, srcOpts) else { return nil }

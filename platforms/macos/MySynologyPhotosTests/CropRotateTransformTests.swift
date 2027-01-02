@@ -101,9 +101,8 @@ struct CropRotateTransformTests {
     }
 
     @Test func renderJPEGProducesDecodableBytesAtExpectedSize() {
-        let data = PhotoTransformRenderer.renderJPEG(
-            from: PhotoEditSource(image: makeImage(width: 100, height: 60), details: .none),
-            steps: 1, normalizedCrop: CropRotateMath.fullCrop)!
+        let data = PhotoTransformRenderer.jpegData(
+            from: PhotoTransformRenderer.rotate(makeImage(width: 100, height: 60), steps: 1)!, details: .none)!
         #expect(!data.isEmpty)
         let decoded = ImageDownsample.downsample(data: data, maxPixel: 4096)!
         #expect(decoded.width == 60)
@@ -125,10 +124,13 @@ struct CropRotateTransformTests {
         return ctx.makeImage()!
     }
 
-    private func save(_ image: CGImage, details: PhotoDetails = .none, steps: Int, crop: CGRect = CropRotateMath.fullCrop)
+    private func save(_ image: CGImage, steps: Int, crop: CGRect = CropRotateMath.fullCrop)
         throws -> (data: Data, source: CGImageSource, props: [CFString: Any]) {
-        let data = try #require(PhotoTransformRenderer.renderJPEG(
-            from: PhotoEditSource(image: image, details: details), steps: steps, normalizedCrop: crop))
+        let part = try #require(PhotoTransformRenderer.rotatedAndCropped(image, steps: steps, normalizedCrop: crop))
+        return try read(try #require(PhotoTransformRenderer.jpegData(from: part, details: .none)))
+    }
+
+    private func read(_ data: Data) throws -> (data: Data, source: CGImageSource, props: [CFString: Any]) {
         let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         return (data, source, try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]))
     }
@@ -216,10 +218,8 @@ struct CropRotateTransformTests {
         #expect(CGImageDestinationFinalize(dest))
         #expect(jpegCount(try Data(contentsOf: url)) == 2, "the fixture has an embedded thumbnail")
 
-        let upright = try #require(ImageDownsample.downsample(fileURL: url, maxPixel: 8192))
-        let out = try save(
-            upright, details: try #require(PhotoDetails(fileURL: url)), steps: 0,
-            crop: CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        let out = try read(PhotoTransformRenderer.renderJPEG(
+            fileURL: url, steps: 0, normalizedCrop: CGRect(x: 0, y: 0, width: 1, height: 0.5)))
 
         let exif = out.props[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let tiff = out.props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
@@ -240,5 +240,52 @@ struct CropRotateTransformTests {
         #expect(exif?[kCGImagePropertyExifPixelYDimension] as? Int == 20)
         #expect(exif?[kCGImagePropertyExifSubjectArea] == nil)
         #expect(jpegCount(out.data) == 1, "no embedded thumbnail")
+    }
+
+    // MARK: - Full size rendering
+
+    /// Every pixel has its own value, so a shift of one pixel or a wrong turn
+    /// shows. Compared with the definition of a clockwise turn, pixel by pixel.
+    @Test(arguments: [0, 1, 2, 3]) func theKeptPartIsExactlyWhatTheFrameShowed(steps: Int) throws {
+        let w = 7, h = 5
+        var rows = (0..<h).map { y in (0..<w).map { x in UInt8(y * w + x) * 7 } }
+        let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!
+        let image = CGImage(
+            width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: gray,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: CGDataProvider(data: Data(rows.flatMap { $0 }) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        for _ in 0..<steps {
+            let old = rows
+            rows = (0..<old[0].count).map { x in old.reversed().map { $0[x] } }
+        }
+        let crop = CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.3)
+        let px = CropRotateMath.pixelCropRect(
+            normalized: crop, in: CGSize(width: rows[0].count, height: rows.count))
+        let expected = rows[Int(px.minY)..<Int(px.maxY)].map { Array($0[Int(px.minX)..<Int(px.maxX)]) }
+
+        let out = try #require(PhotoTransformRenderer.rotatedAndCropped(image, steps: steps, normalizedCrop: crop))
+        var bytes = [UInt8](repeating: 0, count: out.width * out.height)
+        let ctx = CGContext(
+            data: &bytes, width: out.width, height: out.height, bitsPerComponent: 8, bytesPerRow: out.width,
+            space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+        let actual = stride(from: 0, to: bytes.count, by: out.width).map { Array(bytes[$0..<$0 + out.width]) }
+        #expect(actual == expected)
+    }
+
+    /// A photo that does not fit in memory is refused, never made smaller.
+    @Test func aPhotoOverTheMemoryLimitIsRefused() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("large-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, makeImage(width: 100, height: 60), nil)
+        #expect(CGImageDestinationFinalize(dest))
+        func render(limit: Int) throws -> Data {
+            try PhotoTransformRenderer.renderJPEG(
+                fileURL: url, steps: 1, normalizedCrop: CropRotateMath.fullCrop, pixelLimit: limit)
+        }
+        #expect(try !render(limit: 6000).isEmpty)
+        #expect(throws: PhotoTransformRenderer.RenderError.tooLarge) { try render(limit: 5999) }
     }
 }
