@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import AppKit
 import PhotosCore
@@ -192,6 +193,102 @@ struct SearchSessionTests {
         #expect(session.activeKeyword == "beach")
         session.cancel()
         #expect(session.activeKeyword == nil)
+    }
+}
+
+/// The whole window over a fake NAS, with the grid controller the view made.
+@MainActor
+final class HostedLibrary {
+    let env: AppEnvironment
+    let fake: FakePhotosCore
+    let window: NSWindow
+    /// What the bubble at the bottom shows.
+    let status: ActionStatus
+    private let dir: URL
+    private let suite = "hosted-\(UUID())"
+
+    init(photos: Int, itemSize: Double? = nil) async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<photos).map {
+            Asset(id: Int64($0), unitId: Int64($0) + 10_000, cacheKey: "v", filename: "\($0).jpg", mediaKind: .photo,
+                  takenAt: 1_700_000_000, addedAt: nil, width: 1, height: 1,
+                  fileSize: nil, space: .personal, serverVersion: 1)
+        }
+        fake.progressBySpace[.personal] = CrawlProgress(
+            space: .personal, done: UInt64(photos), total: UInt64(photos), complete: true)
+        fake.loginResult = .success(Session(sid: "S", synoToken: nil, username: "anna", deviceDid: nil))
+        let defaults = UserDefaults(suiteName: suite)!
+        if let itemSize { defaults.set(itemSize, forKey: GridZoomModel.storageKey) }
+        env = AppEnvironment(core: fake, accountCacheDir: dir, host: "https://hosted.local:5001", defaults: defaults)
+        await env.auth.attemptLogin(
+            host: env.host, username: "anna", password: "pw", otpCode: nil, pinnedCertDer: nil, rememberMe: false)
+        let watch = env.client.sessionWatch
+        status = ActionStatus(account: { watch.epoch })
+        window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = NSHostingView(rootView: LibraryView(env: env, status: status))
+        window.orderBack(nil)
+    }
+
+    func close() {
+        window.close()
+        env.defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// Once the grid is on screen.
+    func controller() async throws -> PhotoGridController {
+        var found: PhotoGridController?
+        _ = await Self.becomes { [self] in
+            found = Self.views(in: window.contentView).lazy
+                .compactMap { ($0 as? NSCollectionView)?.delegate as? PhotoGridController }.first
+            return found != nil
+        }
+        return try #require(found)
+    }
+
+    static func becomes(_ check: () -> Bool) async -> Bool {
+        for _ in 0..<300 {
+            if check() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    private static func views(in view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return [view] + view.subviews.flatMap { views(in: $0) }
+    }
+}
+
+/// What the library view connects to the grid.
+@MainActor
+struct LibraryGridHookupTests {
+    @Test func theWindowSaysHowManyPhotosTheLibraryHas() async throws {
+        let library = try await HostedLibrary(photos: 12); defer { library.close() }
+        #expect(await HostedLibrary.becomes { library.window.subtitle == "12 items" })
+    }
+
+    @Test func theGridStartsWithTheTileSizeOfTheLastLaunchAndKeepsANewOne() async throws {
+        let library = try await HostedLibrary(photos: 12, itemSize: 220); defer { library.close() }
+        let controller = try await library.controller()
+        #expect(controller.zoom.itemSize == 220)
+        controller.applyZoom(itemSize: 100)
+        #expect(library.env.defaults.double(forKey: GridZoomModel.storageKey) == 100)
+    }
+
+    @Test func aLostSelectionIsSaidOnScreen() async throws {
+        let library = try await HostedLibrary(photos: 12); defer { library.close() }
+        let controller = try await library.controller()
+        #expect(await HostedLibrary.becomes { controller.onSelectionLost != nil })
+        #expect(library.status.notice == nil)
+        controller.onSelectionLost?()
+        #expect(library.status.notice == PhotoGridController.selectionLostMessage)
     }
 }
 

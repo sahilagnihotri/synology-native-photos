@@ -169,8 +169,11 @@ final class AppEnvironment {
     let quickFilter: QuickFilterModel
     let host: String
     let accountCacheDir: URL
+    /// Where the library keeps how it looks between launches.
+    let defaults: UserDefaults
 
-    init(core: PhotosCoreProtocol, accountCacheDir: URL, host: String) {
+    init(core: PhotosCoreProtocol, accountCacheDir: URL, host: String, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         let c = PhotosCoreClient(core: core)
         self.client = c
         self.coreClient = core
@@ -294,7 +297,6 @@ struct LibraryView: View {
     /// set synchronously in `syncLibrary`.
     @State private var isSyncing = false
     @State private var sidebarSelection: SidebarItem? = .library
-    @State private var zoom = GridZoomModel()
     /// Sidebar column visibility, owned here so the View > Show/Hide Sidebar
     /// menu item can toggle it (and any toolbar sidebar control stays in sync).
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
@@ -357,16 +359,19 @@ struct LibraryView: View {
     /// starts, so it only ever applies to the library grid it was set from.
     @State private var activeFilter: FilterQuery?
 
-    init(env: AppEnvironment) {
+    /// `status` is what albums, favorites and the grid report to.
+    init(env: AppEnvironment, status: ActionStatus? = nil) {
         self.env = env
         let c = PhotoGridController(
-            dataSource: env.dataSource, cache: env.thumbnailCache, client: env.client, originalCache: env.originalCache)
+            dataSource: env.dataSource, cache: env.thumbnailCache, client: env.client, originalCache: env.originalCache,
+            zoom: GridZoomModel(defaults: env.defaults))
         _controller = State(initialValue: c)
         _deleteController = State(initialValue: DeleteController(client: env.client))
         _recentlyDeletedModel = State(initialValue: RecentlyDeletedModel(client: env.client))
         let client = env.client
         let account = { client.sessionWatch.epoch }
-        _collections = State(initialValue: CollectionsController(client: client, status: ActionStatus(account: account)))
+        _collections = State(initialValue: CollectionsController(
+            client: client, status: status ?? ActionStatus(account: account)))
         _saveCopy = State(initialValue: SaveCopyController(
             status: ActionStatus(account: account),
             chooseFolder: { await CopyFolderPanel.choose(count: $0) },
@@ -418,6 +423,7 @@ struct LibraryView: View {
         // Shared, a search, a drilled-in person/place). The header controls
         // that used to sit in a custom bar are now real toolbar items.
         .navigationTitle(headerTitle)
+        .navigationSubtitle(countSubtitle)
         .toolbar { libraryToolbar }
         // Publish the running library/viewer's menu-command closures so the
         // app's menu bar (`LibraryCommands`) can invoke them. Recomputed on
@@ -679,6 +685,7 @@ struct LibraryView: View {
         // photo grid, so there is no in-trash special case here anymore.
         controller.onDeleteRequested = { _ in requestDeleteSelected() }
         controller.photoMenuItems = { photoActions.menuItems() }
+        controller.onSelectionLost = { collections.status.notice = PhotoGridController.selectionLostMessage }
         controller.onSelectAllFailed = { collections.status.errorMessage = ActionStatus.selectAllFailedMessage }
         // Cmd-Z undoes the most recent delete, restoring those photos from
         // the recycle bin. A safe no-op when there is nothing to undo.
@@ -896,6 +903,13 @@ struct LibraryView: View {
             return tile.title
         }
         return currentSpaceRoute.title
+    }
+
+    /// How many photos the grid on screen has. The title of an open map group
+    /// says it already.
+    private var countSubtitle: String {
+        guard mapClusterAssets == nil, case .grid = libraryDisplay else { return "" }
+        return env.dataSource.countText ?? ""
     }
 
     /// Title shown above the grid, matching Photos' own content-area
@@ -1186,7 +1200,7 @@ struct LibraryView: View {
             }
             if isShowingPhotoGrid {
                 ToolbarItem(placement: .automatic) {
-                    ZoomSliderView(zoom: zoom) { size in
+                    ZoomSliderView(zoom: controller.zoom) { size in
                         controller.applyZoom(itemSize: size)
                     }
                 }
@@ -1280,8 +1294,8 @@ struct LibraryView: View {
     /// Nudges the grid's zoom by `delta` and applies it live, the menu-bar
     /// equivalent of dragging the zoom slider.
     private func stepGridZoom(by delta: CGFloat) {
-        zoom.step(by: delta)
-        controller.applyZoom(itemSize: zoom.itemSize)
+        controller.zoom.step(by: delta)
+        controller.applyZoom(itemSize: controller.zoom.itemSize)
     }
 
     /// Toggles the sidebar for the View > Show/Hide Sidebar menu item.
