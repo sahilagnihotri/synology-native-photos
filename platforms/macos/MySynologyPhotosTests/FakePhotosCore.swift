@@ -288,15 +288,40 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         endedSessions.append("\(session.sid) \(connection.host)")
     }
 
-    // MARK: - Albums and favorites (the Mac app does not call these yet)
+    // MARK: - Albums and favorites
+
+    /// Every call that changes an album or a favorite, in order.
+    enum CollectionCall: Equatable {
+        case create(String)
+        case add(Int64, [Int64])
+        case remove(Int64, [Int64])
+        case delete(Int64)
+        case favorite([Int64], Bool)
+    }
+    private(set) var collectionCalls: [CollectionCall] = []
+    /// The id of the album that `createAlbum` makes, or why it does not.
+    var createAlbumResult: Result<Int64, CoreError> = .success(900)
+    /// The answer to every other change of an album or a favorite.
+    var collectionChangeResult: Result<Void, CoreError> = .success(())
+    /// Runs inside every such call, before it answers.
+    var onCollectionCall: (@MainActor () async -> Void)?
 
     func createAlbum(name: String) async throws -> Album {
-        throw CoreError.CapabilityUnavailable(api: "createAlbum is not set up in this fake")
+        collectionCalls.append(.create(name))
+        await onCollectionCall?()
+        return Album(
+            id: try createAlbumResult.get(), name: name, itemCount: 0, coverCacheKey: nil, coverUnitId: nil,
+            isShared: false, isSmart: false, space: .personal)
     }
-    func addToAlbum(albumId: Int64, assetIds: [Int64]) async throws {}
-    func removeFromAlbum(albumId: Int64, assetIds: [Int64]) async throws {}
-    func deleteAlbum(albumId: Int64) async throws {}
-    func setFavorite(assetIds: [Int64], favorite: Bool) async throws {}
+    func addToAlbum(albumId: Int64, assetIds: [Int64]) async throws { try await changeCollection(.add(albumId, assetIds)) }
+    func removeFromAlbum(albumId: Int64, assetIds: [Int64]) async throws { try await changeCollection(.remove(albumId, assetIds)) }
+    func deleteAlbum(albumId: Int64) async throws { try await changeCollection(.delete(albumId)) }
+    func setFavorite(assetIds: [Int64], favorite: Bool) async throws { try await changeCollection(.favorite(assetIds, favorite)) }
+    private func changeCollection(_ call: CollectionCall) async throws {
+        collectionCalls.append(call)
+        await onCollectionCall?()
+        try collectionChangeResult.get()
+    }
 
     // MARK: - Capability
 
@@ -339,8 +364,12 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         return Array(all[start..<end])
     }
 
+    /// Makes the count of the local index fail.
+    var assetCountError: CoreError?
+
     func assetCount(space: Space) throws -> UInt64 {
-        UInt64((assets[space] ?? []).count)
+        if let assetCountError { throw assetCountError }
+        return UInt64((assets[space] ?? []).count)
     }
 
     /// Buckets `assets[space]` by UTC calendar day, newest day first, with a

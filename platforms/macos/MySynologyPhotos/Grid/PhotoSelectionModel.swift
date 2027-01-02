@@ -97,6 +97,21 @@ final class PhotoSelectionModel {
         set([])
     }
 
+    /// True when the user saw every selected photo. Select All also takes the
+    /// ones that are not loaded, and those cannot be followed to a new place.
+    var isAllShown: Bool { shown.count == selected.count }
+
+    /// The list changed under the selection: follows each photo to its new
+    /// place and leaves out the ones that are gone.
+    func follow(_ place: (Int64) -> Int?) {
+        let anchorId = anchor.flatMap { shown[$0] }
+        var next: [Int: Int64] = [:]
+        for id in shown.values { if let now = place(id) { next[now] = id } }
+        shown = next
+        selected = Set(next.keys)
+        anchor = anchorId.flatMap(place)
+    }
+
     /// A stable, sorted view of the current selection, for callers (the
     /// toolbar count, keyboard navigation) that need a deterministic order
     /// rather than the set's arbitrary iteration order.

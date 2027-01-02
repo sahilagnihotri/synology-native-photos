@@ -478,7 +478,7 @@ struct ZoomableImageView: NSViewRepresentable {
             // A new photo (paging reuses this same NSView): swap the image
             // and reset zoom to fit, matching Photos' per-photo zoom reset.
             // The binding itself is reset to fit by `DetailViewerHost`'s
-            // `onChange(of: currentIndex)`, so nothing writes the binding
+            // `onChange` of the photo, so nothing writes the binding
             // here (writing it during a view update is what SwiftUI warns
             // about); the guard keeps `resetZoom`'s callback from doing so.
             context.coordinator.lastAssetId = assetId
@@ -776,9 +776,10 @@ struct DetailViewerHost: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: isShowingInfo)
-        .onChange(of: currentIndex) { _, _ in
+        .onChange(of: assetAt(currentIndex)?.id) { _, _ in
             // Every paging move opens the next photo fitted, never carrying a
             // previous zoom over to a random crop of a photo never zoomed.
+            // By photo and not by place: a sync moves the same photo.
             magnification = DetailZoomModel.fitScale
         }
         .background(KeyCatcher { event in

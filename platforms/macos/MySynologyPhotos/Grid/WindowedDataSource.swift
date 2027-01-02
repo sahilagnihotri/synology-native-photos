@@ -82,9 +82,10 @@ final class WindowedDataSource {
     let pageSize: Int
     private(set) var totalCount: Int = 0
     private(set) var isReady: Bool = false
-    /// Why the last read of a live source (collection, search, server side
-    /// filter) failed, or `nil`. Without it such a page would show its
-    /// spinner forever, because only an answer makes the source ready.
+    /// Why the last page of a live source (collection, search, server side
+    /// filter) or the last count of a local one failed, or `nil`. Without it
+    /// a live page would show its spinner forever, because only an answer
+    /// makes the source ready, and a local one would look like "No photos".
     private(set) var loadError: String?
 
     /// The date-section geometry for the current source, or `nil` when the
@@ -162,11 +163,13 @@ final class WindowedDataSource {
                 totalCount = Int(count)
                 isReady = progress.complete
                 dateSections = GridDateSections(histogram: histogram)
+                loadError = nil
             } catch {
                 guard asked == generation else { return }
                 totalCount = 0
                 isReady = false
                 dateSections = nil
+                loadError = Self.message(for: error)
             }
         case .filter(let space, let query):
             do {
@@ -185,11 +188,13 @@ final class WindowedDataSource {
                 // never date-sectioned, so its section geometry is cleared.
                 isReady = true
                 dateSections = nil
+                loadError = nil
             } catch {
                 guard asked == generation else { return }
                 totalCount = 0
                 isReady = false
                 dateSections = nil
+                loadError = Self.message(for: error)
             }
         case .fixed(_, let assets):
             // The map-cluster set is already in memory: its count is exact and
@@ -270,7 +275,7 @@ final class WindowedDataSource {
             guard asked == generation else { return [] }
             switch source {
             case .collection, .search, .remoteFilter:
-                loadError = (error as? CoreError)?.userMessage ?? "Could not load these photos."
+                loadError = Self.message(for: error)
             case .space, .filter, .fixed:
                 break
             }
@@ -370,6 +375,70 @@ final class WindowedDataSource {
         default: break
         }
         await refreshCount()
+    }
+
+    /// Like `reload()` for the plain library, but what is on screen stays until
+    /// the new rows are here, so the grid and an open photo do not blink.
+    /// Loads the pages of `places` and the ones around where they went. Calls
+    /// `moved` in the same turn in which the new rows take over.
+    ///
+    /// - Returns: false when the new state cannot be read or another source
+    ///   took over. Then nothing changed.
+    func reload(keeping places: [Int], moved: (Moves) -> Void) async -> Bool {
+        guard case .space(let space) = source else { return false }
+        let asked = generation
+        do {
+            let count = Int(try await client.assetCount(space: space))
+            let progress = try await client.crawlProgress(space: space)
+            let histogram = try await client.dateHistogram(space: space)
+            // Most syncs add or remove a few photos above these places.
+            let lastPage = max(0, pageIndex(for: count - 1))
+            var pages: Set<Int> = [0]
+            for place in places {
+                for now in [place, place + count - totalCount] {
+                    let page = pageIndex(for: max(0, now))
+                    pages.formUnion((page - 1...page + 1).filter { (0...lastPage).contains($0) })
+                }
+            }
+            var rows: [Int: Asset] = [:]
+            for page in pages.sorted() {
+                let offset = page * pageSize
+                let found = try await client.fetchAssets(
+                    space: space, offset: UInt32(offset), limit: UInt32(pageSize))
+                for (i, asset) in found.enumerated() { rows[offset + i] = asset }
+            }
+            guard asked == generation else { return false }
+            let before = resident
+            resetResident()
+            resident = rows
+            loadedPages = pages
+            totalCount = count
+            isReady = progress.complete
+            dateSections = GridDateSections(histogram: histogram)
+            moved(Moves(before: before, now: rows))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Where photos went in a `reload(keeping:moved:)`.
+    struct Moves {
+        private let before: [Int: Asset]
+        private let places: [Int64: Int]
+
+        init(before: [Int: Asset], now: [Int: Asset]) {
+            self.before = before
+            places = Dictionary(now.map { ($0.value.id, $0.key) }, uniquingKeysWith: min)
+        }
+
+        func place(ofPhoto id: Int64) -> Int? { places[id] }
+        /// The new place of the photo that was at `old`, nil when it is gone.
+        func place(ofOldPlace old: Int) -> Int? { before[old].flatMap { places[$0.id] } }
+    }
+
+    private static func message(for error: Error) -> String {
+        (error as? CoreError)?.userMessage ?? "Could not load these photos."
     }
 
     /// Switches to windowing one discovery-browse `collection` instead of a

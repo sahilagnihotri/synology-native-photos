@@ -872,4 +872,31 @@ struct PhotoGridControllerTests {
         controller.selection.click(3)
         #expect(await controller.resolveSelection()?.map(\.id) == [ds.residentItem(at: 3)!.id])
     }
+
+    /// R5-14: a sync used to clear the selection and to shift an open photo.
+    @Test func aSyncKeepsTheSelectionAndTheOpenPhoto() async {
+        let (controller, ds, fake) = await pagedController(30, pageSize: 10)
+        await ds.loadWindow(offset: 0, limit: 30)
+        await controller.applySnapshot()
+        let ids = [3, 5, 7].map { ds.residentItem(at: $0)!.id }
+        controller.selection.click(3)
+        controller.selection.toggle(5)
+        controller.selection.toggle(7)
+        fake.assets[.personal]?.removeAll { $0.id == ids[1] }
+        fake.assets[.personal]?.insert(asset(500), at: 0)
+
+        var open: Int?
+        await controller.reloadInPlace(viewing: 7) { open = $0.place(ofOldPlace: 7) }
+        #expect(open.flatMap { ds.residentItem(at: $0)?.id } == ids[2])
+        #expect(await controller.resolveSelection()?.map(\.id) == [ids[0], ids[2]])
+        #expect(controller.collectionView.selectionIndexPaths.count == 2)
+    }
+
+    @Test func aSelectAllWithPhotosThatAreNotLoadedIsNotAllShown() async {
+        let (controller, _, _) = await pagedController(25, pageSize: 10)
+        controller.selection.click(1)
+        #expect(controller.selection.isAllShown)
+        controller.perform(.selectAll)
+        #expect(!controller.selection.isAllShown)
+    }
 }

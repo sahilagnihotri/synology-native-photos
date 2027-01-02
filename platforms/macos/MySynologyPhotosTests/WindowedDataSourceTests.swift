@@ -617,6 +617,48 @@ struct WindowedDataSourceTests {
         return (ds, fake)
     }
 
+    /// R5-13: a library that cannot be read must not look empty.
+    @Test func aCountThatFailsSaysSoUntilTheNextOneWorks() async {
+        let (ds, fake) = await library(10)
+        fake.assetCountError = .Network(message: "x")
+        await ds.reload()
+        #expect(ds.loadError != nil)
+        fake.assetCountError = nil
+        await ds.reload()
+        #expect(ds.loadError == nil)
+        #expect(ds.totalCount == 10)
+    }
+
+    @Test func aReloadInPlaceKeepsEverythingWhenItFails() async {
+        let (ds, fake) = await library(10)
+        await ds.loadWindow(offset: 0, limit: 50)
+        let before = ds.generation
+        fake.assetCountError = .Network(message: "x")
+        #expect(await ds.reload(keeping: [3]) { _ in Issue.record("nothing moved") } == false)
+        #expect(ds.totalCount == 10)
+        #expect(ds.residentItem(at: 3)?.id == 3)
+        #expect(ds.generation == before)
+    }
+
+    @Test func aReloadInPlaceFollowsPhotosFarDownTheLibrary() async {
+        let (ds, fake) = await library(1000)
+        await ds.loadWindow(offset: 700, limit: 50)
+        // 120 new photos in front, more than two pages.
+        fake.assets[.personal]?.insert(contentsOf: (5000..<5120).map { asset(Int64($0)) }, at: 0)
+        var place: Int?
+        #expect(await ds.reload(keeping: [720]) { place = $0.place(ofOldPlace: 720) })
+        #expect(place == 840)
+        #expect(ds.residentItem(at: 840)?.id == 720)
+        #expect(ds.totalCount == 1120)
+        #expect(ds.residentItem(at: 400) == nil, "only the pages around are read")
+    }
+
+    @Test func aReloadInPlaceLeavesAnotherSourceAlone() async {
+        let (ds, _) = await library(10)
+        await ds.setSearch("dog")
+        #expect(await ds.reload(keeping: [1]) { _ in } == false)
+    }
+
     /// R5-3: an answer for the previous source must not land in the new one.
     @Test func aPageThatArrivesAfterASwitchIsDropped() async {
         let (ds, fake) = await library(10)

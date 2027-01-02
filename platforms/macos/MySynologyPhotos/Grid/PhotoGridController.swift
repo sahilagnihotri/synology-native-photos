@@ -725,6 +725,23 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         diffable.apply(snapshot, animatingDifferences: false)
     }
 
+    /// Shows the library again after a sync. The selection stays on its
+    /// photos, and `moved` lets an open viewer stay on its own. When the new
+    /// state cannot be read, everything stays as it is.
+    func reloadInPlace(viewing: Int?, moved: (WindowedDataSource.Moves) -> Void) async {
+        var places = selection.sortedIndices
+        if let viewing { places.append(viewing) }
+        if isViewLoaded { places += collectionView.indexPathsForVisibleItems().map(absoluteIndex(for:)) }
+        let isNew = await dataSource.reload(keeping: places) { moves in
+            selection.follow(moves.place(ofPhoto:))
+            moved(moves)
+        }
+        guard isNew else { return }
+        await applySnapshot()
+        refreshVisibleCells()
+        if diffable != nil { syncSelectionHighlight() }
+    }
+
     /// Configures the visible cells again from the rows that are loaded now.
     /// A photo that changed on the NAS keeps its id, so the snapshot stays
     /// equal and `applySnapshot()` leaves its cell alone, with the old

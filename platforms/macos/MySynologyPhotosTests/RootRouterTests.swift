@@ -93,6 +93,8 @@ struct LibraryContentRouteTests {
     /// barrier has actually flipped: completion is authoritative and wins.
     @Test func completeIgnoresStaleFailure() {
         #expect(LibraryContentRoute.route(isComplete: true, itemCount: 0, failure: "stale") == .empty)
+        #expect(LibraryContentRoute.route(isComplete: true, itemCount: 0, readFailure: "broken") == .failed(message: "broken"))
+        #expect(LibraryContentRoute.route(isComplete: true, itemCount: 5, readFailure: "broken") == .grid)
         #expect(LibraryContentRoute.route(isComplete: true, itemCount: 5, failure: "stale") == .grid)
     }
 }

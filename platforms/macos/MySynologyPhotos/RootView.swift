@@ -230,11 +230,17 @@ extension LibraryContentRoute {
     /// though the barrier never got to flip, so it must not look identical
     /// to a healthy crawl still in flight. It has no bearing once `isComplete`
     /// is true, since a completed crawl already has an authoritative answer.
-    static func route(isComplete: Bool, itemCount: Int, failure: String? = nil) -> LibraryContentRoute {
+    ///
+    /// `readFailure` says why the local library could not be counted. Without
+    /// it that would look like an empty library.
+    static func route(
+        isComplete: Bool, itemCount: Int, failure: String? = nil, readFailure: String? = nil
+    ) -> LibraryContentRoute {
         guard isComplete else {
             if let failure { return .failed(message: failure) }
             return .importing
         }
+        if itemCount == 0, let readFailure { return .failed(message: readFailure) }
         return itemCount > 0 ? .grid : .empty
     }
 }
@@ -731,7 +737,8 @@ struct LibraryView: View {
             switch LibraryContentRoute.route(
                 isComplete: env.crawl.isComplete,
                 itemCount: env.dataSource.totalCount,
-                failure: env.crawl.failure) {
+                failure: env.crawl.failure,
+                readFailure: env.dataSource.loadError) {
             case .importing: return .importing(label: env.crawl.statusText, accessibilityId: "crawl.progressview")
             case .empty: return .empty(.library(env.spaceSelection.current))
             case .grid: return .grid
@@ -974,7 +981,14 @@ struct LibraryView: View {
     private func reconcileAndReloadGrid() async {
         lastAutoSyncAt = Date()
         await env.crawl.reconcile(space: env.spaceSelection.current)
-        await refreshCurrentGrid()
+        guard env.dataSource.isShowingSpace(env.spaceSelection.current) else {
+            await refreshCurrentGrid()
+            return
+        }
+        await controller.reloadInPlace(viewing: detailIndex) { moves in
+            // A photo that is gone closes the viewer.
+            if let open = detailIndex { detailIndex = moves.place(ofOldPlace: open) }
+        }
     }
 
     /// The visible Refresh action for the library, guarded against overlapping
@@ -1000,6 +1014,8 @@ struct LibraryView: View {
     private func autoSyncTick() async {
         guard isLibraryGridRoute else { return }
         guard env.crawl.isComplete else { return }
+        // It would shrink a Select All to the photos that are loaded.
+        guard controller.selection.isAllShown else { return }
         guard AutoSyncGate.shouldSync(lastSyncAt: lastAutoSyncAt, now: Date()) else { return }
         await syncLibrary()
     }
