@@ -58,6 +58,38 @@ struct ActionStatusTests {
         gate.open()
     }
 
+    /// MAC-14: the request goes on, which is said without taking the turn.
+    @Test func aCancelledStepCountsUntilTheNASAnswered() async {
+        let status = ActionStatus(account: { 1 }, loadDelay: .zero), gate = Gate()
+        #expect(status.begin())
+        let load = Task { await status.load { await gate.pass(); return nil } }
+        await waitUntil { gate.isWaiting && status.canCancel }
+        #expect(status.finishing == 0)
+        status.cancel()
+        status.cancel()
+        #expect(await load.value == nil)
+        status.finish()
+        #expect(status.finishing == 1 && !status.isBusy)
+        #expect(status.begin(), "the next action can start")
+        status.finish()
+        gate.open()
+        await waitUntil { status.finishing == 0 }
+        #expect(status.notice == nil && status.errorMessage == nil, "the late answer changes nothing")
+    }
+
+    @Test func aStepThatAnsweredBeforeTheCancelDoesNotCount() async {
+        let status = ActionStatus(account: { 1 })
+        #expect(status.begin())
+        // Runs after the answer and before `run` goes on with it.
+        let result = await status.run("Working...") {
+            Task { status.cancel() }
+            return 7
+        }
+        #expect(result == 7)
+        await Task.yield()
+        #expect(status.finishing == 0)
+    }
+
     @Test func aQuickLoadIsNotShown() async {
         let status = ActionStatus(account: { 1 }, loadDelay: .seconds(20))
         _ = status.begin()
@@ -91,6 +123,25 @@ struct ActionStatusTests {
         #expect(await load.value == nil)
         #expect(!status.begin())
         #expect(status.notice == nil && status.errorMessage == nil && status.working == nil)
+        #expect(status.finishing == 0)
         gate.open()
+    }
+
+    /// Cancelled first: its late answer does not count below zero either.
+    @Test func aSignOutForgetsACancelledStep() async {
+        let status = ActionStatus(account: { 1 }), gate = Gate()
+        _ = status.begin()
+        var hasAnswered = false
+        let load = Task { await status.load { await gate.pass(); hasAnswered = true; return [testPhoto(1)] } }
+        await waitUntil { gate.isWaiting }
+        status.cancel()
+        #expect(await load.value == nil)
+        #expect(status.finishing == 1)
+        status.signedOut()
+        #expect(status.finishing == 0)
+        gate.open()
+        await waitUntil { hasAnswered }
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(status.finishing == 0)
     }
 }

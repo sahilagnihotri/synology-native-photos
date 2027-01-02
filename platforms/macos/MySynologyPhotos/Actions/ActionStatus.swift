@@ -11,6 +11,8 @@ final class ActionStatus {
     private(set) var working: String?
     private(set) var canCancel = false
     private(set) var isBusy = false
+    /// Cancelled steps that the NAS has not answered yet. They take no turn.
+    private(set) var finishing = 0
     /// Good news, which goes away by itself.
     var notice: String?
     var errorMessage: String?
@@ -22,6 +24,7 @@ final class ActionStatus {
     @ObservationIgnored private var onCancel: (() -> Void)?
 
     static let busyMessage = "Another change is still running. Try again when it is done."
+    static let finishingText = "Cancelled. Your NAS is still finishing the last request."
     static let loadingText = "Loading the selected photos..."
     static let selectAllFailedMessage = "Not all photos could be loaded, so nothing was selected. Try again."
     static let listChangedMessage =
@@ -66,13 +69,15 @@ final class ActionStatus {
         hasEnded = true
         cancel()
         finish()
+        finishing = 0
         notice = nil
         errorMessage = nil
     }
 
     /// Runs a step that the user can cancel. Nil after a cancel or a sign out.
     /// Does not wait for a cancelled step: that one sees `Task.isCancelled`
-    /// when it goes on and has to clean up after itself.
+    /// when it goes on and has to clean up after itself. Until then it counts
+    /// as `finishing`, because a request that is on its way cannot be stopped.
     func run<T>(_ text: String, after delay: Duration = .zero, _ step: @escaping @MainActor () async -> T) async -> T? {
         let message = Task {
             if delay > .zero { try? await Task.sleep(for: delay) }
@@ -86,9 +91,18 @@ final class ActionStatus {
                 waiting?.resume(returning: value)
                 waiting = nil
             }
-            let task = Task { answer(await step()) }
+            var isLate = false
+            let task = Task {
+                let value = await step()
+                if isLate, !hasEnded { finishing -= 1 }
+                answer(value)
+            }
             onCancel = {
                 task.cancel()
+                if waiting != nil {
+                    isLate = true
+                    self.finishing += 1
+                }
                 answer(nil)
             }
         }

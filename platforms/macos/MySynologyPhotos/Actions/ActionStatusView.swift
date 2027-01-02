@@ -18,6 +18,12 @@ struct ActionStatusView: View {
                     }
                 }
                 .modifier(Bubble())
+            } else if status.finishing > 0 {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(ActionStatus.finishingText).accessibilityIdentifier("action.finishing")
+                }
+                .modifier(Bubble())
             }
             // Also beside the progress: it says why a second action is refused.
             if let notice = status.notice {

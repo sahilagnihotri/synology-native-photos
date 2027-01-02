@@ -143,11 +143,13 @@ final class SaveCopyTests {
         save.status.cancel()
         await run.value
         #expect(save.status.notice == "Saving was cancelled.")
+        #expect(save.status.finishing == 1)
         gate.open()
         // It went to the cache, under the name of the cache.
         await waitUntil { self.files(self.cache).count == 1 && !self.files(self.cache)[0].hasPrefix("syno") }
-        try? await Task.sleep(for: .milliseconds(50))
+        await waitUntil { save.status.finishing == 0 }
         #expect(files(folder).isEmpty)
+        #expect(save.status.notice == "Saving was cancelled.")
     }
 
     @Test func aSignOutEndsItWithoutAWord() async {

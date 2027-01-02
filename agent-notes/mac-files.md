@@ -22,8 +22,7 @@
 - A download that began under another sign in is thrown away, and a decoded image
   is not shown after one (needs the `account:` argument in `RootView`).
 - After a cancel the late download stays in the cache, within its limit.
-- Waits for `mac-session`: `RootView` still uses the old init of
-  `SaveCopyController`, which goes when that is switched.
+- `RootView` uses it since 3fac004; the old init of `SaveCopyController` is gone.
 - For the core: the name of its file has no space in it (`download_original`), so
   a personal and a shared photo with equal unit id and cache key would share it.
   The cache makes those two wait for each other. Adding the space is cleaner.
@@ -35,8 +34,7 @@
 - A cached file is used only if its size is the one the NAS reports. Otherwise it
   is downloaded again, so a cut off file is never saved. When the NAS reports no
   size, the file is trusted: files get their name in one step, when complete.
-- Waits for `mac-viewer` and `mac-grid`, who pass the key to the cache. Until
-  then Save a Copy finds nothing of theirs and downloads, as before.
+- The viewer, the editor, videos and drags pass the same key.
 - Not checked: whether the reported size of a Live Photo is that of the still or
   of both files. If it is of both, such a photo is downloaded again each time.
 
@@ -66,3 +64,13 @@
 - The unit test host opened the REAL index and cache folders of the user. Early
   test runs of this change did so too, and did not change the real folder: its
   date is from July 2026. Since d723624 test runs use temporary folders.
+
+## MAC-14: a cancelled step that the NAS is still working on
+
+- `ActionStatus.finishing` counts cancelled steps without an answer. While
+  nothing else runs, `ActionStatusView` says that the NAS is still finishing the
+  last request, without Cancel. The turn is free, so the next action can start.
+- A step that answered before the cancel does not count, and a sign out clears it.
+- A download that ends after the cancel writes nothing to the chosen folder. It
+  stays in the cache of originals, within the limit.
+- Not checked: the message on screen, as the app was not launched.

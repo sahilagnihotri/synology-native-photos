@@ -37,21 +37,6 @@ final class SaveCopyController {
         }
     }
 
-    /// Until `RootView` uses the one above.
-    init(
-        status: ActionStatus,
-        chooseFolder: @escaping @MainActor (Int) async -> URL?,
-        download: @escaping (Space, Asset) async throws -> String
-    ) {
-        self.status = status
-        self.chooseFolder = chooseFolder
-        withOriginal = { space, asset, copy in
-            let source = URL(fileURLWithPath: try await download(space, asset))
-            defer { try? FileManager.default.removeItem(at: source) }
-            return try await copy(source)
-        }
-    }
-
     func save(in space: Space, photos: @escaping @MainActor () async -> [Asset]?) async {
         guard status.begin() else { return }
         defer { status.finish() }
