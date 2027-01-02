@@ -448,7 +448,7 @@ final class HostedLibrary {
         return false
     }
 
-    private static func views(in view: NSView?) -> [NSView] {
+    static func views(in view: NSView?) -> [NSView] {
         guard let view else { return [] }
         return [view] + view.subviews.flatMap { views(in: $0) }
     }
@@ -477,6 +477,32 @@ struct LibraryGridHookupTests {
         #expect(library.status.notice == nil)
         controller.onSelectionLost?()
         #expect(library.status.notice == PhotoGridController.selectionLostMessage)
+    }
+
+    @Test func theGridTakesTheKeysBackAfterTheViewerButNotFromTheSearchField() async throws {
+        let library = try await HostedLibrary(photos: 12); defer { library.close() }
+        let controller = try await library.controller()
+        #expect(await HostedLibrary.becomes { controller.onOpenDetail != nil && library.env.dataSource.item(at: 5) != nil })
+        let window = library.window
+        func isViewerUp() -> Bool {
+            HostedLibrary.views(in: window.contentView).contains { $0 is KeyCatcherView }
+        }
+
+        controller.onOpenDetail?(5)
+        #expect(await HostedLibrary.becomes { isViewerUp() && window.firstResponder is KeyCatcherView })
+        controller.onClearSelection?()
+        #expect(await HostedLibrary.becomes { window.firstResponder === controller.collectionView })
+
+        controller.onOpenDetail?(5)
+        #expect(await HostedLibrary.becomes { isViewerUp() && window.firstResponder is KeyCatcherView })
+        let field = NSTextField(string: "beach")
+        window.contentView?.addSubview(field)
+        #expect(window.makeFirstResponder(field))
+        #expect(window.firstResponder is NSText)
+        controller.onClearSelection?()
+        #expect(await HostedLibrary.becomes { !isViewerUp() })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(window.firstResponder is NSText, "still typing")
     }
 }
 

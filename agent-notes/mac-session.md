@@ -95,3 +95,9 @@ sign out, and a failure leads to the form.
   menu item and the sidebar call `closeUnlessItAsks`, and that the sync timer runs.
 - `DetailViewerKeyTests.plusAndMinusZoomThePhotoOnScreen` failed once in about ten full runs,
   before b423d69 fixed the focus of the viewer. Not seen since.
+
+## Release 1.1.0: MAC-19 and the grid focus
+
+- MAC-19 is in 1b4b53b. Not tested: the notice on the sign in screen as drawn, the line in the app file that tells Quit about kept editors, and that the Sign Out menu and the sidebar call `closeUnlessItAsks` (the function itself is tested). The empty setter of the editor sheet is a precaution: no test fails without it.
+- After the viewer closes, the grid takes the keys back, but not from a text that is being edited. The test opens the viewer in the hosted library view and was seen failing without the check.
+- Two full runs stood still at load 45 to 57 in `PhotoEditorSourceLoadTests`, in two different tests that show an editor window. At load 35 the suite and the full run pass. The cause is not known.

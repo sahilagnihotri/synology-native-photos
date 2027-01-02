@@ -806,7 +806,10 @@ struct LibraryView: View {
     private func restoreGridFocus() {
         Task { @MainActor in
             let collectionView = controller.collectionView
-            collectionView.window?.makeFirstResponder(collectionView)
+            // Not from a text that is being edited: the next Backspace there
+            // would ask to delete a photo.
+            guard let window = collectionView.window, !(window.firstResponder is NSText) else { return }
+            window.makeFirstResponder(collectionView)
         }
     }
 
