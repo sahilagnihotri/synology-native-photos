@@ -6,20 +6,19 @@ import PhotosCore
 /// `DiscoveryTile` shape the tile grid renders, independent of any SwiftUI
 /// view.
 struct DiscoveryTileTests {
-    @Test func unnamedPersonIsMarkedNamelessAndCarriesItsCollection() {
+    @Test func unnamedPersonIsCalledUnnamedAndCarriesItsCollection() {
         let person = Person(id: 12279, name: "", itemCount: 23, coverUnitId: 39646, show: true)
         let tile = DiscoveryTile(person: person)
-        #expect(tile.isNameless)
+        #expect(tile.title == "Unnamed")
         #expect(tile.displayName.isEmpty)
         #expect(tile.coverUnitId == 39646)
         #expect(tile.collection == .person(id: 12279))
     }
 
-    @Test func namedPersonIsNotNameless() {
+    @Test func namedPersonKeepsTheName() {
         let person = Person(id: 1, name: "Sahil", itemCount: 5, coverUnitId: nil, show: true)
         let tile = DiscoveryTile(person: person)
-        #expect(!tile.isNameless)
-        #expect(tile.displayName == "Sahil")
+        #expect(tile.title == "Sahil")
         #expect(tile.coverUnitId == nil)
     }
 
@@ -27,7 +26,6 @@ struct DiscoveryTileTests {
         let place = Place(id: 756, name: "Sentrum, Norway", country: "Norway", firstLevel: "Norway", secondLevel: "Sentrum", itemCount: 16)
         let tile = DiscoveryTile(place: place)
         #expect(tile.coverUnitId == nil)
-        #expect(!tile.isNameless)
         #expect(tile.collection == .place(id: 756))
         #expect(tile.itemCount == 16)
     }
@@ -43,7 +41,6 @@ struct DiscoveryTileTests {
         let tag = Tag(id: 5, name: "vacation", itemCount: 4)
         let tile = DiscoveryTile(tag: tag)
         #expect(tile.collection == .tag(id: 5))
-        #expect(!tile.isNameless)
     }
 
     @Test func normalAlbumCarriesCoverAndRoutesToItsOwnId() {
@@ -54,7 +51,6 @@ struct DiscoveryTileTests {
         #expect(tile.coverCacheKey == "COVER5")
         #expect(!tile.isSmart)
         #expect(!tile.isShared)
-        #expect(!tile.isNameless)
     }
 
     @Test func smartSharedAlbumCarriesBothBadgeFlags() {

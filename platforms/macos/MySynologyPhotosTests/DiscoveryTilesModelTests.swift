@@ -81,6 +81,27 @@ struct DiscoveryTilesModelTests {
         #expect(model.tiles.count == 501)
     }
 
+    @Test(arguments: [DiscoveryKind.people, .places, .subjects, .tags])
+    func whatComesAfterTheFirstPageIsLoadedToo(kind: DiscoveryKind) async {
+        let fake = FakePhotosCore(), ids = (1...501).map { Int64($0) }
+        fake.peopleResult = .success(ids.map { Person(id: $0, name: "P", itemCount: 1, coverUnitId: nil, show: true) })
+        fake.placesResult = .success(ids.map { Place(id: $0, name: "P", country: "", firstLevel: "", secondLevel: "", itemCount: 1) })
+        fake.subjectsResult = .success(ids.map { Subject(id: $0, name: "S", itemCount: 1) })
+        fake.tagsResult = .success(ids.map { Tag(id: $0, name: "T", itemCount: 1) })
+        let model = DiscoveryTilesModel(client: PhotosCoreClient(core: fake), kind: kind)
+        await model.load()
+        #expect(model.tiles.map(\.id) == ids)
+    }
+
+    /// The hidden ones still count for where the next page starts.
+    @Test func peopleHiddenInDsmAreNotShown() async {
+        let fake = FakePhotosCore()
+        fake.peopleResult = .success((1...501).map { Person(id: $0, name: "P", itemCount: 1, coverUnitId: nil, show: $0 > 2) })
+        let model = DiscoveryTilesModel(client: PhotosCoreClient(core: fake), kind: .people)
+        await model.load()
+        #expect(model.tiles.map(\.id) == (3...501).map { Int64($0) })
+    }
+
     /// The list loads again after a change, also while it is still loading.
     @Test func aSlowOlderAnswerDoesNotReplaceANewerOne() async {
         let fake = FakePhotosCore(), gate = Gate()

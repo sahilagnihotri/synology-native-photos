@@ -16,8 +16,8 @@ enum DiscoveryTilesRoute: Equatable {
 /// Fetches and holds the tile list for one discovery-browse kind
 /// (People/Places/Subjects/Tags). Unlike `WindowedDataSource`, these
 /// collections have no local index in this pass and are typically small
-/// (a handful to a few hundred rows), so this fetches the whole list in one
-/// call rather than windowing it.
+/// (a handful to a few hundred rows), so this fetches the whole list, page
+/// after page, rather than windowing it.
 @MainActor
 @Observable
 final class DiscoveryTilesModel {
@@ -27,13 +27,6 @@ final class DiscoveryTilesModel {
     private(set) var route: DiscoveryTilesRoute = .loading
     /// A slow older answer must not replace a newer one.
     @ObservationIgnored private var loads = 0
-
-    /// Ceiling on how many rows a single fetch asks for. Discovery
-    /// collections are not expected to run into the tens of thousands the
-    /// way a photo library can, so one bounded page covers the realistic
-    /// case; a library with more than this many people/places/tags would
-    /// need real windowing, which is out of scope for this pass.
-    private static let fetchLimit: UInt32 = 500
 
     init(client: PhotosCoreClient, kind: DiscoveryKind) {
         self.client = client
@@ -47,19 +40,7 @@ final class DiscoveryTilesModel {
         let load = loads
         route = .loading
         do {
-            let fetched: [DiscoveryTile]
-            switch kind {
-            case .people:
-                fetched = try await client.fetchPeople(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(person:))
-            case .places:
-                fetched = try await client.fetchPlaces(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(place:))
-            case .subjects:
-                fetched = try await client.fetchSubjects(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(subject:))
-            case .tags:
-                fetched = try await client.fetchTags(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(tag:))
-            case .albums:
-                fetched = try await DiscoveryTile.allAlbums(client)
-            }
+            let fetched = try await DiscoveryTile.all(kind, client)
             guard load == loads else { return }
             tiles = fetched
             route = fetched.isEmpty ? .empty : .tiles

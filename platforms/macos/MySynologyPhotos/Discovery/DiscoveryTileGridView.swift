@@ -10,8 +10,7 @@ import PhotosCore
 /// view is the right tool here.
 ///
 /// Selecting a tile calls `onSelectCollection` with the tile's
-/// `DiscoveryCollection`, or does nothing for a tile with no collection
-/// (an unnamed person's disabled "Add Name" placeholder).
+/// `DiscoveryCollection`.
 struct DiscoveryTileGridView: View {
     let model: DiscoveryTilesModel
     let cache: DiscoveryCoverCache
@@ -56,11 +55,8 @@ struct DiscoveryTileGridView: View {
     }
 }
 
-/// One tile: a square cover (photo or glyph placeholder), a name (or the
-/// disabled "Add Name" placeholder for an unnamed person), and an item
-/// count. Read-only: tapping a nameless person or a subject with no
-/// collection to route to is visibly disabled rather than silently doing
-/// nothing, so the user is not left guessing why nothing happened.
+/// One tile: a cover (photo or glyph placeholder), a name and an item count.
+/// A tile with no collection to open is visibly disabled.
 private struct DiscoveryTileView: View {
     let tile: DiscoveryTile
     let cache: DiscoveryCoverCache
@@ -91,7 +87,11 @@ private struct DiscoveryTileView: View {
                     .frame(width: 120, height: 120)
                     .clipShape(tileShape)
                     .overlay(alignment: .topTrailing) { badgeView }
-                nameView
+                Text(tile.title)
+                    .font(.callout)
+                    .foregroundStyle(tile.displayName.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text("\(tile.itemCount) item\(tile.itemCount == 1 ? "" : "s")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -150,21 +150,6 @@ private struct DiscoveryTileView: View {
             .padding(4)
             .background(.black.opacity(0.55), in: Capsule())
             .padding(5)
-        }
-    }
-
-    @ViewBuilder
-    private var nameView: some View {
-        if tile.isNameless {
-            Label("Add Name", systemImage: "plus.circle")
-                .font(.callout)
-                .foregroundStyle(.tertiary)
-                .accessibilityIdentifier("discovery.tile.\(tile.id).addname")
-        } else {
-            Text(tile.displayName)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.tail)
         }
     }
 }
