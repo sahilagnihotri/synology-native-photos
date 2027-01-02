@@ -248,6 +248,10 @@ final class EditorQuitGuard: NSObject, NSApplicationDelegate {
     /// The editor on screen, if any.
     static weak var openEditor: PhotoEditorModel?
 
+    /// For whatever would take the editor away. False while it saves, and when
+    /// it has unsaved edits, which then raises its question.
+    static func mayCloseEditor() -> Bool { openEditor?.requestClose() ?? true }
+
     /// Whether the app uses this delegate.
     private(set) static var isInstalled = false
 

@@ -29,7 +29,6 @@ struct PhotoEditorView: View {
         asset: Asset,
         space: Space,
         client: PhotosCoreClient,
-        cache: TempFileCache? = nil,
         originalCache: OriginalImageCache,
         onClose: @escaping () -> Void,
         onSaved: @escaping () async -> Void

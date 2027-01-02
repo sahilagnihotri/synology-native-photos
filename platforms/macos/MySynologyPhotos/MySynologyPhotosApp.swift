@@ -79,6 +79,9 @@ struct MySynologyPhotosApp: App {
     /// "About MySynology Photos" item (see the `.commands` block below).
     static let aboutWindowID = "about"
 
+    /// Asks before Quit drops the edits of an open editor.
+    @NSApplicationDelegateAdaptor(EditorQuitGuard.self) private var quitGuard
+
     private let outcome: LaunchOutcome
 
     init() {

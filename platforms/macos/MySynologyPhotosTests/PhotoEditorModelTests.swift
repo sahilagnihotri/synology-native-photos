@@ -170,6 +170,26 @@ struct PhotoEditorModelTests {
         #expect(quit(model, firstButton: false) == (.terminateNow, ["Keep Editing"]))
     }
 
+    /// The test host is the real app, so this is its real delegate.
+    @Test func theAppUsesTheQuitGuard() {
+        #expect(EditorQuitGuard.isInstalled)
+    }
+
+    /// What the sidebar asks before it takes the viewer and editor away.
+    @Test func anotherSidebarRowWaitsForUnsavedEdits() {
+        let before = EditorQuitGuard.openEditor
+        defer { EditorQuitGuard.openEditor = before }
+        EditorQuitGuard.openEditor = nil
+        #expect(EditorQuitGuard.mayCloseEditor())
+        let (model, _) = makeModel()
+        model.setSourceImage(makeImage())
+        EditorQuitGuard.openEditor = model
+        #expect(EditorQuitGuard.mayCloseEditor())
+        model.rotateRight()
+        #expect(!EditorQuitGuard.mayCloseEditor())
+        #expect(model.isAskingToDiscard)
+    }
+
     @Test func quittingWaitsForASave() async {
         var result: (reply: NSApplication.TerminateReply, asked: [String])?
         let model = await duringASave { result = self.quit($0, firstButton: false) }

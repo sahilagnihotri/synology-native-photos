@@ -359,7 +359,8 @@ struct LibraryView: View {
 
     init(env: AppEnvironment) {
         self.env = env
-        let c = PhotoGridController(dataSource: env.dataSource, cache: env.thumbnailCache, client: env.client)
+        let c = PhotoGridController(
+            dataSource: env.dataSource, cache: env.thumbnailCache, client: env.client, originalCache: env.originalCache)
         _controller = State(initialValue: c)
         _deleteController = State(initialValue: DeleteController(client: env.client))
         _recentlyDeletedModel = State(initialValue: RecentlyDeletedModel(client: env.client))
@@ -376,7 +377,7 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(selection: $sidebarSelection)
+            SidebarView(selection: sidebarChoice)
         } detail: {
             // The detail viewer renders INLINE in the split view's detail
             // column (not in a `.sheet`), so it fills the pane with the
@@ -563,11 +564,26 @@ struct LibraryView: View {
                 asset: target.asset,
                 space: env.dataSource.space,
                 client: env.client,
-                cache: env.tempCache,
                 originalCache: env.originalCache,
                 onClose: { editorTarget = nil },
                 onSaved: { await reconcileAndReloadGrid() })
         }
+    }
+
+    /// Another sidebar row puts other photos in the grid, so the viewer closes,
+    /// or it would show whatever is at its place there. An editor with unsaved
+    /// edits asks first, and the row stays as it was.
+    private var sidebarChoice: Binding<SidebarItem?> {
+        Binding(
+            get: { sidebarSelection },
+            set: { choice in
+                if choice != nil, choice != sidebarSelection {
+                    guard EditorQuitGuard.mayCloseEditor() else { return }
+                    editorTarget = nil
+                    detailIndex = nil
+                }
+                sidebarSelection = choice
+            })
     }
 
     /// The inline detail viewer shown over the grid when `detailIndex` is set.
@@ -1381,6 +1397,7 @@ struct LibraryView: View {
             dataSource: env.dataSource, filters: env.searchFilters.currentFilters,
             queryText: { searchQuery },
             prepare: {
+                detailIndex = nil
                 controller.clearSelection()
                 // Search and the Quick Filter are mutually exclusive overlays; a
                 // search takes over, so drop any active filter first.
@@ -1404,6 +1421,7 @@ struct LibraryView: View {
             await clearQuickFilter()
             return
         }
+        detailIndex = nil
         controller.clearSelection()
         // People/Geolocation are server-side Browse.Item clusters with no local
         // index, so a query that `usesServerFilter` routes to a live remote
@@ -1434,6 +1452,7 @@ struct LibraryView: View {
     private func clearQuickFilter() async {
         env.quickFilter.clear()
         activeFilter = nil
+        detailIndex = nil
         controller.clearSelection()
         await env.dataSource.setSpace(env.spaceSelection.current)
         await env.dataSource.loadWindow(offset: 0, limit: env.dataSource.pageSize)
@@ -1445,6 +1464,7 @@ struct LibraryView: View {
     /// `.search` source and it needs to go back to the space/collection the
     /// sidebar (or a drilled-in tile) was already showing.
     private func restoreCurrentRoute() async {
+        detailIndex = nil
         switch currentRoute {
         case .grid(let space):
             await switchSpace(to: space)
