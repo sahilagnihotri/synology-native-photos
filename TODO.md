@@ -19,14 +19,15 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   unsaved edits and during a save, Tab through the crop handles, Escape, the
   questions and Try Again. Change the sidebar row, search and filter with a photo
   open. Drag a photo and a video to the Finder. Arrow keys in Recently Deleted.
-- [ ] MAC-5 (medium, touches delete): undo on Windows and Linux. The core lists
-  at most 5000 files of the recycle bin (`MAX_FILES` in `recycle.rs`), and skips
-  without a word what it cannot read or what is deeper than 6 folders. `DeleteModel`
-  expects up to 10,000 (`RecycleBin.Maximum`), so with a large bin the right file
-  can be missing and another one with its name and size looks like the only match.
-  They also send all ids in one request, which can run into the time limit. The
-  Mac app restores nothing from a full list, but does not know about skipped
-  folders either: the core should say that the list is not complete.
+  Undo on all three systems: the core compares the `total` of File Station with what
+  it listed. That was never seen from the real NAS. If it counts differently, undo
+  restores nothing and says so.
+- [ ] MAC-22: build the Windows app and its installer again. `PhotoActions.cs` of
+  the WinUI app changed with MAC-5 and cannot be compiled on a Mac. The same
+  change is built and tested in the Linux app.
+- [ ] MAC-23 (low): on Windows and Linux a delete can start while an undo still
+  restores, because `Undo()` in both `PhotoActions.cs` takes no turn. The core runs
+  one after the other and never for another account, so nothing is lost.
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
 - [ ] MAC-7 (low): a page of the library that cannot be read from the local index
@@ -62,9 +63,6 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   unsaved edits without a question. The sign in screen takes the place of the library.
 - [ ] MAC-20 (low): Clear Cache while a photo or a video loads ends that load with
   an error. Try Again helps.
-- [ ] MAC-21 (low): Save a Copy on Windows and Linux names formats that are not in
-  its list `.jpg`, for example `.psd`, `.jxl` and rare raw files. The list is in
-  `OriginalsStore.cs`, the Mac has the longer one in `CopyFile.swift`.
 
 ## 2026-12-31: Linux app 1.0.0
 

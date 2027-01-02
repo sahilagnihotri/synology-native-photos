@@ -4,6 +4,13 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Undo from a recycle bin list with gaps, all three systems: MAC-5 (`5b160cf`).
+  The core says when the list is not complete (too many files, a folder that is too
+  deep or cannot be read, a count that does not fit), and then undo restores nothing.
+  Windows and Linux delete in parts of 100, check the bin again after the question,
+  and sync when the NAS did not answer. Found by the review and older than this work:
+  a delete that waited for another one could run with the session of the next user.
+- Save a Copy on Windows and Linux knows rare formats: MAC-21 (`2930ad2`).
 - Delete and undo: R5-3, R5-8, R5-10, R5-11 (`e8ed3a3`). A delete acts on exactly
   the photos that were selected or on none. Undo restores a file only when one
   entry fits by name and size. A review of that found more (`06f9be4`): deletes go

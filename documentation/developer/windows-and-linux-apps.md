@@ -96,7 +96,7 @@ the same rules and the rules can be tested.
 | `Editing/ImageEditor.cs` | `ImageEditor` | Turns and crops with the Windows image library. Linux has its own class with the same name. |
 | `Map/MapModel.cs` | `MapModel`, `Projection`, `MapPhoto`, `MapCluster` | Positions on the map and groups of near photos. |
 | `Map/World.cs` | `World` | Reads the outlines and city names in `world.bin`. |
-| `Trash/DeleteModel.cs` | `DeleteModel`, `DeleteCheck`, `DeleteRequest`, `UndoResult`, `RecycleBin` | The everyday delete and its undo. |
+| `Trash/DeleteModel.cs` | `DeleteModel`, `DeleteCheck`, `DeleteRequest`, `DeleteResult`, `UndoResult`, `RecycleBin` | The everyday delete and its undo. |
 | `Trash/RecentlyDeletedModel.cs` | `RecentlyDeletedModel` | The list Recently Deleted: restore, and delete for good. |
 
 ### The important classes
@@ -399,14 +399,18 @@ sequenceDiagram
         A-->>User: question
         User->>A: Delete
         A->>D: ConfirmAsync(request)
-        D->>C: Remote(DeleteAssets)
-        A-->>W: LibraryChanged
+        D->>C: Remote(RecycleBinStatus) again
+        loop parts of 100
+            D->>C: Remote(DeleteAssets)
+        end
+        D-->>A: DeleteResult: a problem or none, and the photos that are gone
         A-->>User: message with Undo
+        A-->>W: LibraryChanged
     end
     opt Undo
         User->>A: Undo
         A->>D: UndoAsync
-        D->>C: Remote(FetchRecentlyDeleted)
+        D->>C: Remote(RecycleBinContents)
         D->>D: Match by name and size
         D->>C: Remote(RestoreRecentlyDeleted)
         A-->>W: Undone, then a sync
@@ -418,7 +422,12 @@ sequenceDiagram
 - The question warns when the state of the bin is not known. This is always so
   for the Shared Space, which also has no undo.
 - `Match` restores a file only when name and size fit exactly one entry. It never
-  guesses.
+  guesses. It gets nothing when the core says that the list of the bin has gaps.
+- When the state of the bin is not known, the files in it are read before the
+  delete, and the undo leaves those alone.
+- A part that fails stops the delete. The parts before it can be undone. Without
+  an answer from the NAS the message says that photos may be gone, and a sync
+  finds out (`DeleteResult.IsUnclear`).
 - Deleting for good exists only in Recently Deleted: `RequestEmpty`, question,
   `ConfirmEmptyAsync`.
 

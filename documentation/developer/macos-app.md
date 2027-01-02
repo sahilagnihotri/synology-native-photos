@@ -315,7 +315,7 @@ sequenceDiagram
         Del-->>Lib: reload the grid, close the viewer if its photo is gone
     end
     Lib->>Del: undoLastDelete
-    Del->>Core: fetchRecentlyDeleted, all pages
+    Del->>Core: recycleBinContents
     Del->>Del: entries whose name and size fit one photo only
     Del->>Core: restoreRecentlyDeleted
     Del-->>Lib: sync and reload
@@ -336,8 +336,8 @@ account changes.
 
 Only the last delete can be undone. An item in the recycle bin has no photo id, so it is found by name and
 size, and only when exactly one entry fits. What was in the bin before does not count when its state was
-unknown. The core lists 5000 files at most. With more than that nothing is restored, because the right file can
-be missing from the list. The user is then sent to Recently Deleted. Shared photos have no undo, their bin is
+unknown. The core says whether its list of the bin has gaps (more than 5000 files, a folder that is too deep or
+cannot be read). From such a list nothing is restored, because the right file can be the missing one. The user is then sent to Recently Deleted. Shared photos have no undo, their bin is
 another one.
 
 `RecentlyDeletedModel.confirmEmpty` is the only place that deletes for good, and it always asks first.
