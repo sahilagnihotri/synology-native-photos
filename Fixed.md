@@ -2,6 +2,30 @@
 
 Completed work with commit hashes. Newest at top.
 
+## Session 2027-01-02: the Mac app gets on par with Windows
+
+- Delete and undo: R5-3, R5-8, R5-10, R5-11 (`e8ed3a3`). A delete acts on exactly
+  the photos that were selected or on none. Undo restores a file only when one
+  entry fits by name and size. A review of that found more (`06f9be4`): deletes go
+  in parts of 100 with progress, no answer from the NAS is not called a failure,
+  the recycle bin is checked again after the question, files that were in the bin
+  before are never restored, a full list of the bin restores nothing.
+- Sync: R5-13, R5-14 (`c8ef669`, `06f9be4`). Selection and open photo are followed
+  by id. Select All with photos that are not loaded is cleared, not shrunk.
+- Sign in: R4-8, MAC-1, REV-F4 (`87bd543`).
+- Accounts: filters, people, places and covers are gone for the next user, and a
+  list that cannot be read says so (`405d296`). Also there: a cleared search inside
+  a map cluster shows the cluster again, and the filter button shows what is
+  applied, not what is only chosen. These two have no test, they are in the view.
+- Editor: R4-9 (`d9b134c`), full size panoramas (`5a24cca`, `1324e1e`).
+- R4-13, and the memory limit of the originals had no effect (`4975dbf`). R2-9 was
+  fixed before: a video is looked up in that cache first.
+- Every test run has Keychain entries of its own (`b881d41`). Before, a run hung
+  for minutes in a sign in test.
+- New tests were run against copies without the fixes and failed there, except:
+  Command click (MAC-10), the addresses in `LoginHost`, and no upscaling and the
+  pixel size in the editor (`d9b134c`).
+
 ## Session 2027-01-01: the small open items
 
 - Core: CORE-3 a download over http whose end cannot be known is an error

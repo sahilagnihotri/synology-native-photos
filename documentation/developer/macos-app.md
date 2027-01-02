@@ -197,6 +197,10 @@ sequenceDiagram
     end
 ```
 
+Each time the library appears, `LibraryStartup` drops the rows, the filters and the covers, because they may
+be another account's. `sessionWatch.epoch` changes at every sign in and sign out: a longer action compares it
+after each wait and stops when it changed.
+
 `RootRouter` shows the library only in the state `valid`. Every other state shows the sign in form. If the
 index cannot be opened, `StoreFailedView` is shown instead, and only a new start tries again.
 
@@ -223,6 +227,13 @@ sequenceDiagram
 The grid appears when the core says the import is complete, never earlier. Later, `autoSyncTick` runs a
 lighter sync (`reconcileDelta`) when the app becomes active and every 150 seconds, at least 20 seconds apart,
 and only while the library grid is on screen. The Refresh button does the same without waiting.
+
+After a sync `WindowedDataSource.reload(keeping:moved:)` reads the new rows first and then swaps them in one
+step, so the grid does not blink. It follows the selected photos and the open one by id to their new places.
+If the index changes while it reads, it changes nothing and the grid is loaded from the start. A Select All with
+photos that were never loaded is cleared, because it cannot be followed.
+
+Every switch of source raises `generation`. An answer that belongs to an older one is dropped.
 
 A `WindowedDataSource` has one source at a time: a space, a collection, a search, a local filter, a server
 filter or a fixed list (a cluster of the map). The space and the local filter know their exact number of rows.
@@ -279,25 +290,42 @@ sequenceDiagram
     participant Lib as LibraryView
     participant Del as DeleteController
     participant Core as Rust core
-    Lib->>Del: requestDelete with ids and names
+    Lib->>Del: requestDelete, which resolves the selection
+    Del->>Del: stop when a photo is missing or another one
     Del->>Core: recycleBinStatus, every time
     alt the bin is off
         Del-->>Lib: notice, nothing is deleted
     else on or unknown
         Del-->>Lib: confirmation, with a warning when unknown
         Lib->>Del: confirmDelete
-        Del->>Core: deleteAssets
+        Del->>Core: recycleBinStatus again
+        loop parts of 100
+            Del->>Core: deleteAssets
+        end
         Del-->>Lib: close the viewer, reload the grid
     end
     Lib->>Del: undoLastDelete
-    Del->>Core: fetchRecentlyDeleted
-    Del->>Del: newest entries with the same names
+    Del->>Core: fetchRecentlyDeleted, all pages
+    Del->>Del: entries whose name and size fit one photo only
     Del->>Core: restoreRecentlyDeleted
     Del-->>Lib: sync and reload
 ```
 
-Only the last delete can be undone. It is found by file name, because an item in the recycle bin has no photo
-id. `RecentlyDeletedModel.confirmEmpty` is the only place that deletes for good, and it always asks first.
+A selection is a set of places, and each place remembers the id of the photo the user saw there.
+`WindowedDataSource.resolve` loads what is missing and gives all the photos or none. A delete never runs on a
+part, or on a photo that moved into a selected place.
+
+The setting of the recycle bin is read again after the question, because it can be switched off in DSM
+meanwhile. When the NAS does not answer a delete, nobody knows whether it ran: the app says so and syncs. A
+delete stops between two parts when the account changes.
+
+Only the last delete can be undone. An item in the recycle bin has no photo id, so it is found by name and
+size, and only when exactly one entry fits. What was in the bin before does not count when its state was
+unknown. The core lists 5000 files at most. With more than that nothing is restored, because the right file can
+be missing from the list. The user is then sent to Recently Deleted. Shared photos have no undo, their bin is
+another one.
+
+`RecentlyDeletedModel.confirmEmpty` is the only place that deletes for good, and it always asks first.
 
 ### Editor
 
@@ -436,7 +464,8 @@ Testing, where the function name ends in `()`, so put the argument in quotes. In
 beside the test.
 
 The tests are in `platforms/macos/MySynologyPhotosTests/`. They use `FakePhotosCore`, so they need no NAS.
-Under a test the Keychain entries have another name and the certificates go to a temporary folder, so a test
+Under a test the Keychain entries have a name with the number of the process, and are removed at its end, so
+an entry of a build with another signature cannot stop a run with a question. The certificates go to a temporary folder, so a test
 cannot touch a real sign in.
 
 | Files | What they cover |
@@ -452,7 +481,7 @@ cannot touch a real sign in.
 | `DetailVideoPlayerViewTests` | video, and also `DetailImageLoader` for pictures |
 | `DetailKeyActionTests`, `DetailPagingModelTests`, `DetailZoomModelTests`, `AssetInfoFormatterTests`, `PhotoDragExportTests` | the rest of the viewer, drag to the Finder |
 | `PhotoEditorModelTests`, `CropRotateTransformTests` | editor |
-| `DiscoveryTileTests`, `DiscoveryTilesModelTests`, `MapModelTests`, `SidebarItemTests` | tiles, map, sidebar |
+| `DiscoveryTileTests`, `DiscoveryTilesModelTests`, `DiscoveryCoverCacheTests`, `MapModelTests`, `SidebarItemTests` | tiles, map, sidebar |
 | `SearchFilterModelTests`, `QuickFilterModelTests` | filters |
 | `LibraryCommandsTests`, `AboutInfoTests` | menu bar, About window |
 | `CoreBridgeSmokeTests`, `PhotosCoreClientTests`, `FakePhotosCoreTests` | the bridge, and the fake itself |

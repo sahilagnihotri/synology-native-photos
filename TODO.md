@@ -2,7 +2,40 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2027-01-01 (small open items closed, see `Fixed.md`; packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`. Mac gates owed, see WIN-4)
+Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: album screens, editor guard. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
+
+## 2027-01-02: the Mac app gets on par with Windows
+
+What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
+
+- [ ] MAC-3: `scripts/ci/ci.sh` cannot run its Swift stage inside the agent
+  sandbox (xcodebuild may not write `info.plist` in its own build folder). Run
+  that stage as a bare `xcodebuild test`, or the script from a normal terminal.
+- [ ] MAC-4: nothing of this work was tried in the running app or against the
+  real NAS, only with unit tests and a fake core (as REV-F7). Try: delete more
+  than 100 photos and undo, sync with a selection and an open photo, sign out and
+  in as another user, save a turned panorama.
+- [ ] MAC-5 (medium, touches delete): undo on Windows and Linux. The core lists
+  at most 5000 files of the recycle bin (`MAX_FILES` in `recycle.rs`), and skips
+  without a word what it cannot read or what is deeper than 6 folders. `DeleteModel`
+  expects up to 10,000 (`RecycleBin.Maximum`), so with a large bin the right file
+  can be missing and another one with its name and size looks like the only match.
+  They also send all ids in one request, which can run into the time limit. The
+  Mac app restores nothing from a full list, but does not know about skipped
+  folders either: the core should say that the list is not complete.
+- [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
+  are left out on purpose, they hold positions in the old file.
+- [ ] MAC-7 (low): a page of the library that cannot be read from the local index
+  stays grey without a message.
+- [ ] MAC-8 (low): when the Keychain refuses to remove the session at a sign out,
+  nobody is told. The NAS has ended that session by then, unless it was offline.
+- [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; originals are
+  on disk twice and Clear Cache leaves the copies of the core (see R4-7); keys of
+  the viewer, Retry for a video; the tile size is not remembered, no length on
+  video tiles, no total count; settings have no theme, no licences and no note
+  about the trusted device.
+- [ ] MAC-10 (low): no test for a Command click on a cell that AppKit took for
+  selected, because a test cannot set `NSApp.currentEvent`.
 
 ## 2026-12-31: Linux app 1.0.0
 
@@ -40,9 +73,6 @@ Developer guide: `documentation/developer/`. Open:
 - [ ] ALB-7 (low): when a change of an album fails half way, the count says
   "about" the old number until the list is loaded to its end. On purpose, because
   nobody knows which photos left.
-- [ ] MAC-1: on the Mac nothing calls `forgetPin`, so after the certificate of
-  the NAS changes its file has to be deleted by hand. Found by reading. Unused
-  too: `markExpired`, `PathMonitor`, `HostSelector`, `PhotoGridScreen`.
 
 ## 2026-12-31: Windows app 1.0.0
 
@@ -120,31 +150,18 @@ Dispatch state and owned paths are in `tasks.md`.
   with evidence and suggested fixes:
   `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
   - [ ] R1-12 (low, remainder): the tests in `recycle`, `file_station`, `session_expiry` and `redirect` still accept any parameters. The others check what is sent (`2c62856`).
-  - [ ] R2-9 (medium): the Mac app downloads an original again each time it plays a video. The part about memory is fixed in the core (`d939b6c`).
   - [ ] R3-8 (low): reconcile loads the entire library into memory.
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
-  - [ ] R4-8 (medium): Session expiry during use never routes back to login (`markExpired` has no callers).
-  - [ ] R4-9 (medium): Edited copy loses colour profile and metadata, and the decode path may upscale small originals.
   - [ ] R4-10 (medium): Sign-out leaves the local asset index of the previous account on disk and in the running core. Partly done: signing in as another account or NAS now clears the index (`5945810`, `0c3271c`). Open: Sign Out itself leaves the index on disk.
-  - [ ] R4-13 (low): `OriginalImageCache` can delete or replace a file another task is about to decode.
-  - [ ] R5-3 (high): No generation check in `loadWindow` or `schedulePageLoad`: a page fetched under an old snapshot of the data can land beside pages from a newer one,.
-  - [ ] R5-8 (medium): Cmd-Z undo restores by filename and by the recycle entry's "deletedAt", which is the file mtime, so it can restore a different photo than the one j.
-  - [ ] R5-10 (medium): `prefetchItemsAt` calls `loadWindow` directly, bypassing the loaded-page and in-flight dedupe, so every prefetch tick refetches a page and rebuilds.
-  - [ ] R5-11 (medium): Delete resolves the selection by index against a data source that may already have switched under a still-visible old grid.
-  - [ ] R5-13 (low): A failed count read replaces the library with "No photos", and a failed page read is invisible.
-  - [ ] R5-14 (low): The periodic and activation sync clears the user's selection and shifts the photo shown in an open detail viewer.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
-- [ ] REV-F1: session expiry (DSM codes 106, 107, 119) now surfaces as an auth
-  error (`e942def`), but nothing signs in again with the saved device token, and
-  the app never routes back to login (same root as R4-8).
+- [ ] REV-F1 (remainder): a session that expires during use leads back to the
+  sign in form on the Mac now (`87bd543`), but nothing signs in again by itself
+  with the saved device token.
 - [ ] REV-F3: after `25fac1e` a live grid (search, collection, server filter)
   holds one spare trailing cell while more pages may follow. When the result
   count is an exact multiple of the page size the blank cell shows briefly and
   Select All counts it. Not seen in the running app. Alternative: an explicit
   unknown-total mode.
-- [ ] REV-F4: with several stored hosts or users, `loadMostRecentAccount` can
-  pick an arbitrary stored session (login does not clear the others). Single
-  account assumed.
 - [ ] REV-F5: a sync refused because its session belongs to the previous
   account (`07c86b4`) shows the right reason, but with "Local storage problem" in
   front. A better one needs a new error in the bindings, so also in Swift: do it
