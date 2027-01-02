@@ -5,7 +5,7 @@ import AppKit
 /// Exercises the pure key-event-to-action mapping behind the keyboard map,
 /// independent of any live `NSResponder`.
 struct GridKeyActionTests {
-    private func event(keyCode: UInt16, command: Bool = false, shift: Bool = false) -> NSEvent {
+    private func event(keyCode: UInt16, command: Bool = false, shift: Bool = false, repeated: Bool = false) -> NSEvent {
         var flags: NSEvent.ModifierFlags = []
         if command { flags.insert(.command) }
         if shift { flags.insert(.shift) }
@@ -18,7 +18,7 @@ struct GridKeyActionTests {
             context: nil,
             characters: "",
             charactersIgnoringModifiers: "",
-            isARepeat: false,
+            isARepeat: repeated,
             keyCode: keyCode
         )!
     }
@@ -39,6 +39,13 @@ struct GridKeyActionTests {
 
     @Test func spaceMapsToToggleQuickLook() {
         #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.space)) == .toggleQuickLook)
+    }
+
+    /// Space closes an open photo. Held a moment longer, it reached the grid and
+    /// opened the photo again. Arrow keys still repeat.
+    @Test func aHeldSpaceDoesNotOpenThePhotoAgain() {
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.space, repeated: true)) == nil)
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.rightArrow, repeated: true)) == .next)
     }
 
     @Test func cmdDownOpensDetailWhilePlainAndShiftDownAreUnchanged() {

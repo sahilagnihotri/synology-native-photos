@@ -62,6 +62,9 @@ enum GridKeyMapper {
         case KeyCode.downArrow:
             if shift { return .extendDown }
             return command ? .openDetail : .down
+        // Still held down from closing the photo, which must not open it again.
+        // The collection view does nothing with it, and makes no sound.
+        case KeyCode.space where event.isARepeat: return nil
         case KeyCode.space: return .toggleQuickLook
         case KeyCode.returnKey, KeyCode.keypadEnter: return .openDetail
         case KeyCode.escape: return .clearSelectionOrClose
