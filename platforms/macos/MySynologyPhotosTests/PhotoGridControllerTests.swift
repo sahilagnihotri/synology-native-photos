@@ -226,7 +226,7 @@ struct PhotoGridControllerTests {
         cell.configure(asset: asset(2), space: .personal, cache: cache)
         #expect(cell.representedAssetId == 2)
 
-        try await Task.sleep(for: .milliseconds(60))
+        await waitUntil { cell.displayedImage != nil }
         let afterB = try #require(cell.displayedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         #expect(afterB.width == afterB.height) // B's square aspect ratio, not A's 4:1.
 
