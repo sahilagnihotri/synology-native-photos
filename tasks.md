@@ -3,9 +3,20 @@
 Live dispatch only. `TODO.md` says what needs doing; this file says who owns what right now.
 Status: queued, in-progress, awaiting-verification, verified, abandoned.
 
-## CURRENT (2027-01-02): nothing in flight
+## CURRENT (2027-01-02): six workers, one area each
 
-MAC-5, 7, 8, 15, 18 and 21 are verified and in `Fixed.md`. Next without the user: MAC-16,
-MAC-19, MAC-20, MAC-11, MAC-12, MAC-14. With the user: MAC-4, try it by hand.
+`RootView.swift` belongs to `mac-session`; others ask it for a hookup. No new Swift files
+without asking the main session, because the Xcode project would change under everybody.
+Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or this file.
 
-Blocked on the user: DSM password change, `photosclient` user.
+| Worker | Items | Owned paths | Status |
+| --- | --- | --- | --- |
+| core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | in-progress |
+| mac-session | MAC-19, MAC-14, REV-F1, hookups, MAC-13 | `RootView.swift`, `MySynologyPhotosApp.swift`, `Auth/`, `Session/`, `Map/`, `Menu/`, `Sidebar/`, `CoreBridge/` and their tests | in-progress |
+| mac-grid | MAC-16, selection badge, scrubber jump, Home and End, tile size, video length, count | `Grid/`, `Filter/`, `Search/` and their tests | in-progress |
+| mac-viewer | crop presets and flip, viewer keys, Retry for a video, swipe paging | `Detail/` and its tests | in-progress |
+| mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | in-progress |
+| dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | in-progress |
+
+Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
+`photosclient` user.
