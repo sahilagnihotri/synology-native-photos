@@ -81,6 +81,14 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   filter when the sidebar changes while the filter loads (`activeFilter` in `RootView`).
 - [ ] MAC-31 (low): the About windows name old versions of `SYNO.Foto.Browse.Item`. The core
   asks for 2, 4 and 7.
+- [ ] MAC-32 (low): small points of the viewer and the editor. The viewer keys do nothing while
+  the search field keeps the focus, until the field lets go and the viewer updates. A
+  square crop can be one pixel off when the long side is over 8192 pixels. Retry on a
+  broken video reads the same cached file again. Not checked: whether Clear Cache can
+  disturb a video that plays. `PhotoEditorView.init(asset:)` can go if nobody uses it.
+- [ ] MAC-33 (after 1.1.0): swipe between photos in the viewer and the larger info panel are
+  written and wait in the scratch folder of the session (stages `s6` and `s7`). Their
+  tests were not seen failing. Also missing: a dial to straighten a photo.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] ACC-3 (low, Mac, found by reading): Undo does not check the account again after it
@@ -319,7 +327,7 @@ Medium:
 - [ ] Section headers carry a location line + select-whole-section (pairs with
   Map/geocoding) (review #14).
 - [ ] Appearance-adaptive info panel (or `.popover`) with a mini-map (review #16).
-- [ ] Straighten dial + flip in the crop tool (review #17).
+- [ ] Straighten dial in the crop tool (review #17). Flip is in (`72141a3`).
 - [ ] Dynamic Type in the AppKit header/scrubber (review #18).
 - [ ] Press-and-hold Live Photo playback; grid hover-scrub (review #15).
 - [ ] Inline Favorite/rating and Share/export once the write API lands

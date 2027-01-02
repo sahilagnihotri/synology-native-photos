@@ -38,16 +38,16 @@ Findings of `round-review`, each a fix before this round counts as done:
 | RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | awaiting-verification (`8f413e3`) |
 | RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, mac-files | verified (`ae15038`, full run of 824 tests, seen failing without it); only the required parameter is left |
 | RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | verified (`c8f1333`, `a30296a`) |
-| RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | in-progress |
+| RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | verified (`034f339`, read by the main session) |
 | RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | queued |
 | RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
-| RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | in-progress |
+| RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | awaiting-verification (`c94d3fb`, `e7d149d`) |
 | FR-1 | A drag of a large selection leaves out photos that are not loaded, without a word (older) | mac-grid | queued |
-| FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | queued |
-| FR-3 | Each zoom step can decode the large picture again (older) | final-review-mac | in-progress |
-| FR-4 | Space held down closes a photo and opens it again | final-review-mac | in-progress |
+| FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | viewer half awaiting-verification (`6d5ffce`), grid half in-progress |
+| FR-3 | Each zoom step can decode the large picture again (older) | final-review-mac | verified (`d9e3951`) |
+| FR-4 | Space held down closes a photo and opens it again | final-review-mac | verified (`2bd6ab0`) |
 | FR-5 | A drag takes a damaged cached file (older) | nobody | moved to MAC-29 |
-| FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | in-progress |
+| FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | one line left (`9b2f638`), mac-grid |
 | TEST-3 | The Mac unit run hung now and then: a drag test showed a real alert (`c94d3fb`) | main session | verified (`c2fd140`) |
 | ACC-1 | The Mac forgets the session only after the NAS answered the sign out, so a quit meanwhile signs in again (older) | mac-files | queued |
 | ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | queued |
