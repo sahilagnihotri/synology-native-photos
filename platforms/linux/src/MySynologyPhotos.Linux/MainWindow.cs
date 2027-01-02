@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MySynologyPhotos.Auth;
 using MySynologyPhotos.Library;
+using MySynologyPhotos.Map;
 
 namespace MySynologyPhotos.Desktop;
 
@@ -76,7 +77,7 @@ public sealed class MainWindow : Window
         _actions.LibraryChanged += (space, deleted) =>
         {
             _gone.UnionWith(deleted.Select(id => (space, id)));
-            if (_source.Query is PhotoQuery.Fixed list && list.Space == space && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
+            if (_source.Query is PhotoQuery.Fixed list && list.Space == space) _ = deleted.Count > 0 ? _source.ShowAsync(list.Without(deleted)) : _source.ReloadAsync();
             else Reload(space == _source.Query.Home ? deleted : null);
         };
         Closing += OnClosing;
@@ -270,7 +271,17 @@ public sealed class MainWindow : Window
     {
         _reloadWaiting = false;
         if (_services.SignIn.Stage != SignInStage.SignedIn) return;
-        if (_source.Query is not PhotoQuery.Fixed) _ = _source.ReloadAsync(left);
+        _ = _source.Query is PhotoQuery.Fixed marker ? DropGoneAsync(marker) : _source.ReloadAsync(left);
+    }
+
+    /// <summary>The photos of a map marker are a list of their own, so a sync does not take out what the library no longer has.</summary>
+    private async Task DropGoneAsync(PhotoQuery.Fixed marker)
+    {
+        var gone = await MapModel.GoneAsync(_services.Client, marker);
+        if (gone.Count == 0 || !ReferenceEquals(_source.Query, marker)) return; // another list, or signed out
+        if (!IsIdle) { _reloadWaiting = true; return; }
+        _gone.UnionWith(gone.Select(id => (marker.Space, id)));
+        _ = _source.ShowAsync(marker.Without(gone));
     }
 
     // Navigation

@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using MySynologyPhotos.Auth;
 using MySynologyPhotos.Library;
+using MySynologyPhotos.Map;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
@@ -77,7 +78,7 @@ public sealed partial class MainWindow : Window
         _actions.LibraryChanged += (space, deleted) =>
         {
             _gone.UnionWith(deleted.Select(id => (space, id)));
-            if (_source.Query is PhotoQuery.Fixed list && list.Space == space && deleted.Count > 0) _ = _source.ShowAsync(list.Without(deleted));
+            if (_source.Query is PhotoQuery.Fixed list && list.Space == space) _ = deleted.Count > 0 ? _source.ShowAsync(list.Without(deleted)) : _source.ReloadAsync();
             else Reload(space == _source.Query.Home ? deleted : null);
         };
         AppWindow.Closing += OnClosing;
@@ -213,7 +214,17 @@ public sealed partial class MainWindow : Window
     {
         _reloadWaiting = false;
         if (_services.SignIn.Stage != SignInStage.SignedIn) return;
-        if (_source.Query is not PhotoQuery.Fixed) _ = _source.ReloadAsync(left);
+        _ = _source.Query is PhotoQuery.Fixed marker ? DropGoneAsync(marker) : _source.ReloadAsync(left);
+    }
+
+    /// <summary>The photos of a map marker are a list of their own, so a sync does not take out what the library no longer has.</summary>
+    private async Task DropGoneAsync(PhotoQuery.Fixed marker)
+    {
+        var gone = await MapModel.GoneAsync(_services.Client, marker);
+        if (gone.Count == 0 || !ReferenceEquals(_source.Query, marker)) return; // another list, or signed out
+        if (!IsIdle) { _reloadWaiting = true; return; }
+        _gone.UnionWith(gone.Select(id => (marker.Space, id)));
+        _ = _source.ShowAsync(marker.Without(gone));
     }
 
     /// <summary>At once when photos left the list, which also clears the selection. New ones wait until the user is done with the selected photos.</summary>

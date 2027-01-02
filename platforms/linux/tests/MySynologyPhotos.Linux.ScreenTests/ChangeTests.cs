@@ -100,6 +100,69 @@ public partial class AlbumScreens
         Assert.Null(Toast(s));
     });
 
+    private static string Number(Screen s) => s.Every<TextBlock>().First(t => AutomationProperties.GetAutomationId(t) == "Status").Text!;
+
+    /// <summary>The NAS does not answer a delete, so only the library can tell after a sync what is gone.</summary>
+    [Theory]
+    [InlineData("grid", true)]
+    [InlineData("grid", false)]
+    [InlineData("viewer", true)]
+    public Task A_delete_without_an_answer_takes_from_an_open_marker_only_what_is_gone(string from, bool happened) => RunHeld(async (s, gates) =>
+    {
+        await s.Click("Nav.Map");
+        await s.Text("*photos with a location");
+        var map = await s.Find("Map");
+        map.Focus();
+        s.Press(Key.N);
+        s.Press(Key.Enter);
+        await s.Text("*photos on the map");
+        await s.Until(() => s.Photos.Length > 3, "photos");
+        s.Frame();
+        var (before, photo) = (Number(s), s.Photos[1].Asset!);
+        var all = int.Parse(before.Split(' ')[0], System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture);
+        var grid = s.Every<PhotoGrid>().Single();
+        bool Shown() => s.Photos.Any(p => p.Asset!.id == photo.id);
+
+        gates.Hold("DeleteAssets");
+        s.Click(s.Photos[1]);
+        if (from == "viewer") { s.Press(Key.Enter); await s.Find("Viewer.Close"); }
+        s.Press(Key.Delete);
+        await s.Click("Dialog.Action");
+        await s.Until(() => gates.IsWaiting("DeleteAssets"), "the delete");
+        var answer = gates.Forget("DeleteAssets");
+        if (happened) await s.Services.Client.Remote(c => c.DeleteAssets(Space.Personal, [photo.id]));
+        var synced = 0;
+        s.Services.Sync.Completed += () => synced++;
+        answer.SetException(new CoreException.Network("The made up NAS is away."));
+        await s.Until(() => Toast(s)?.Contains("Some of the items may have been deleted") == true, "the warning");
+        var generation = grid.SelectionGeneration;
+        await s.Until(() => synced > 0, "the sync");
+        if (from == "viewer")
+        {
+            await Task.Delay(200);
+            Assert.Equal(generation, grid.SelectionGeneration); // nothing moves under the open photo
+            s.Press(Key.Escape);
+            await s.Gone("Viewer");
+        }
+        if (!happened)
+        {
+            await Task.Delay(300);
+            Assert.Equal(before, Number(s));
+            Assert.True(Shown());
+            return;
+        }
+        await s.Until(() => Number(s) == $"{all - 1:N0} items" && s.Photos.Length > 3, "one photo less");
+        Assert.False(Shown());
+
+        // Nor does it come back with the marker that a search covered.
+        await s.Enter("Search", "IMG_1");
+        await s.Text("Results for*");
+        await s.Enter("Search", "");
+        await s.Text("*photos on the map");
+        await s.Until(() => Number(s) == $"{all - 1:N0} items" && s.Photos.Length > 3, "the marker");
+        Assert.False(Shown());
+    });
+
     private static async Task DeleteFirst(Screen s)
     {
         s.Click(s.Photos[0]);

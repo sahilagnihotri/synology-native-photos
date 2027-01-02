@@ -10,3 +10,19 @@ Windows and Linux apps. The WinUI app cannot be compiled on this machine: every 
 - No deadlock: the turn is never waited for, and the turn inside `DeleteModel` is another one.
 - Linux screen tests, all 115 pass, none skipped. Seen failing: with the old `Undo()`, with the turn
   taken out (3 cases), and with turns that outlive a sign out (the test about the next user).
+
+## MAC-24: an open map marker after a delete without an answer
+
+- After every sync that ends, both apps ask the library which photos of the open marker are gone
+  (`MapModel.GoneAsync`, shared). Nothing vanishes when the library cannot be read or its first
+  import is not complete, nor under a selection or the open viewer: then it waits, as the grid does.
+- It runs after every sync and not only after such a delete: `SyncAsync` can return a sync that
+  started before the delete, and then only the next one knows.
+- "Gone" is measured as on the Mac, with the photos that have a place. A photo that lost only its
+  place on the NAS also leaves the open marker. It stays in the library.
+- A delete that took nothing now clears the selection in a marker too, as it always did in the
+  library. Otherwise the selected photos themselves would keep the list from being loaded again.
+- Tests: 3 shared cases (Debug and Release, 200 pass) and 3 screen cases (118 pass), none skipped.
+  Each seen failing against its own mutation: 8 mutations, 8 caught.
+- Test trap: `rsync -a` brings a file back with its old time, so MSBuild keeps the build of a
+  mutation. Touch the sources after a restore.

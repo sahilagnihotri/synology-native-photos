@@ -682,6 +682,20 @@ public class SmallRulesTests
         Assert.Equal((0.5, 0.5), Projection.Project(0, 0));
     }
 
+    [Theory]
+    [InlineData("complete", new long[] { 2 })]
+    [InlineData("not complete", new long[0])] // the rows, or their places, may still come
+    [InlineData("broken", new long[0])]
+    public async Task A_marker_loses_only_what_the_library_really_no_longer_has(string library, long[] gone)
+    {
+        var (core, fake) = FakeCore.Create();
+        fake.On("CrawlProgress", a => new CrawlProgress((Space)a[0]!, 2, 2, library != "not complete"))
+            .On("LocatedAssets", a => library == "broken" ? throw new CoreException.Storage("disk error")
+                : (Space)a[0]! == Space.Shared ? new[] { Make.Asset(1), Make.Asset(3), Make.Asset(4) } : []);
+        var marker = new PhotoQuery.Fixed(Space.Shared, new[] { Make.Asset(1), Make.Asset(2), Make.Asset(3) });
+        Assert.Equal(gone, await MapModel.GoneAsync(Make.Client(core), marker));
+    }
+
     [Fact]
     public void Settings_survive_a_damaged_file()
     {
