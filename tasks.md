@@ -39,7 +39,7 @@ Findings of `round-review`, each a fix before this round counts as done:
 | RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, mac-files | verified (`ae15038`, full run of 824 tests, seen failing without it); only the required parameter is left |
 | RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | verified (`c8f1333`, `a30296a`) |
 | RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | verified (`034f339`, read by the main session) |
-| RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | queued |
+| RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | verified (`76763f2`, read by the main session) |
 | RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
 | RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | awaiting-verification (`c94d3fb`, `e7d149d`) |
 | FR-1 | A drag of a large selection leaves out photos that are not loaded, without a word (older) | mac-grid | queued |
