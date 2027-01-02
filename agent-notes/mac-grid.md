@@ -50,3 +50,24 @@
   rendered tiles (white, black, accent colored and a 60 point tile) in light and dark: the
   mark can be read on all of them. VoiceOver says "selected" from the label of the tile.
 * At the smallest tile size the length of a video over an hour is cut off ("1:...").
+
+## Pinch to zoom (UX review)
+
+* A pinch on the trackpad resizes the tiles from 60 to 320 points, through the same
+  `controller.zoom` as the slider, so the size is remembered as well. The photo under the
+  fingers stays where it is. Between two photos, the top one on screen stays.
+* Steps under 2 points are left out, as each new size lays out the whole list again.
+* The slider follows once mac-session commits the hookups in RootView (`controller.zoom`,
+  `countText`, `onSelectionLost`). They were in the working tree when this was written.
+* Tested with a made up gesture. A real trackpad was not used.
+
+## Times at 100,000 photos
+
+Debug build, fake core, load of the Mac about 32:
+
+* One pinch step 21 to 36 ms, one slider step 18 to 19 ms: over one frame at 60 Hz. The
+  layout object of AppKit places every tile again. A layout of our own could avoid that.
+* One step of the scrubber 3 to 6 ms, following the top photo 15 ms.
+* Select All 141 ms and its highlight 290 ms, on the main thread, once per Select All.
+* The ids of all photos are known after 2.4 s, in the background. A reload that keeps such
+  a selection takes 2.76 s in all. The time with the real core was not measured.

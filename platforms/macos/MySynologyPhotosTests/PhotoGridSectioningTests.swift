@@ -184,6 +184,70 @@ struct PhotoGridSectioningTests {
         #expect(abs(offset(controller) - end) < 1, "no drag without a grip")
     }
 
+    private final class Pinch: NSMagnificationGestureRecognizer {
+        var (at, now): (NSPoint, NSGestureRecognizer.State) = (.zero, .began)
+        override var state: NSGestureRecognizer.State { get { now } set { now = newValue } }
+        override func location(in view: NSView?) -> NSPoint { at }
+    }
+
+    /// The photo under the fingers stays where it is, and the slider follows.
+    @Test func pinchingResizesTheTilesAroundThePhotoUnderTheFingers() async throws {
+        let (controller, window) = await tallController()
+        defer { window.close() }
+        let grid = controller.collectionView
+        func middle(_ photo: IndexPath) -> CGFloat {
+            grid.layoutAttributesForItem(at: photo)!.frame.midY - offset(controller)
+        }
+        grid.enclosingScrollView!.contentView.scroll(to: NSPoint(x: 0, y: 13_000))
+        grid.layoutSubtreeIfNeeded()
+        let photo = try #require(grid.indexPathsForVisibleItems().first { $0.item == 3 })
+        let frame = try #require(grid.layoutAttributesForItem(at: photo)).frame
+        let before = middle(photo)
+
+        let pinch = Pinch(target: nil, action: nil)
+        pinch.at = NSPoint(x: frame.midX, y: frame.midY)
+        controller.handlePinch(pinch)
+        pinch.now = .changed
+        pinch.magnification = 0.005
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == 160, "too small a step")
+        pinch.magnification = -0.5
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == 80)
+        #expect(abs(middle(photo) - before) < 1)
+        pinch.now = .ended
+        pinch.magnification = 9
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == GridZoomModel.maxItemSize)
+        #expect(abs(middle(photo) - before) < 1)
+        // Nothing runs on without a new beginning.
+        pinch.now = .changed
+        pinch.magnification = -0.5
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == GridZoomModel.maxItemSize)
+        pinch.now = .began
+        controller.handlePinch(pinch)
+        pinch.now = .cancelled
+        controller.handlePinch(pinch)
+        pinch.now = .changed
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == GridZoomModel.maxItemSize, "a cancelled pinch is over")
+        // Between the photos, the top one on screen stays.
+        grid.layoutSubtreeIfNeeded()
+        let top = try #require(grid.indexPathsForVisibleItems().filter {
+            grid.layoutAttributesForItem(at: $0)!.frame.maxY > grid.visibleRect.minY
+        }.min())
+        let topBefore = middle(top)
+        pinch.at = NSPoint(x: -10, y: -10)
+        pinch.now = .began
+        controller.handlePinch(pinch)
+        pinch.now = .ended
+        controller.handlePinch(pinch)
+        #expect(controller.zoom.itemSize == 160)
+        #expect(abs(middle(top) - topBefore) < 1)
+        #expect(grid.gestureRecognizers.contains { $0 is NSMagnificationGestureRecognizer })
+    }
+
     /// A hidden scrubber lies over the photos at the right edge.
     @Test func aHiddenScrubberLetsClicksThrough() {
         let scrubber = DateScrubberView(frame: NSRect(x: 10, y: 10, width: 80, height: 24))

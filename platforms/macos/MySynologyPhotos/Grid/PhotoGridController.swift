@@ -283,6 +283,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(handleDoubleClick(_:)))
         doubleClick.numberOfClicksRequired = 2
         collectionView.addGestureRecognizer(doubleClick)
+        collectionView.addGestureRecognizer(
+            NSMagnificationGestureRecognizer(target: self, action: #selector(handlePinch(_:))))
         scroll.documentView = collectionView
         scroll.hasVerticalScroller = true
 
@@ -614,6 +616,38 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         layout.invalidateLayout()
     }
 
+    /// A running pinch: the tile size it began with, and the photo under the
+    /// fingers with its height in the window, where it stays.
+    private var pinch: (size: CGFloat, photo: Int?, y: CGFloat)?
+    /// Each new size lays out the whole library again, so tiny steps are left out.
+    private static let pinchStep: CGFloat = 2
+
+    @objc func handlePinch(_ gesture: NSMagnificationGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            let point = gesture.location(in: collectionView)
+            let photo = collectionView.indexPathForItem(at: point).map(absoluteIndex(for:)) ?? topmostVisibleAbsoluteIndex()
+            pinch = (zoom.itemSize, photo, photo.flatMap(middle(ofPhoto:)).map { $0 - collectionView.visibleRect.minY } ?? 0)
+        case .changed, .ended:
+            guard let pinch else { return }
+            let size = GridZoomModel.clamp(pinch.size * (1 + gesture.magnification))
+            if abs(size - zoom.itemSize) >= Self.pinchStep || gesture.state == .ended {
+                applyZoom(itemSize: size)
+                // The height of the list must be the new one before it scrolls.
+                collectionView.layoutSubtreeIfNeeded()
+                if let photo = pinch.photo, let middle = middle(ofPhoto: photo) { scroll(toOffset: middle - pinch.y) }
+            }
+            if gesture.state == .ended { self.pinch = nil }
+        default:
+            pinch = nil
+        }
+    }
+
+    private func middle(ofPhoto index: Int) -> CGFloat? {
+        guard index < appliedItems.count else { return nil }
+        return collectionView.collectionViewLayout?.layoutAttributesForItem(at: indexPath(forAbsolute: index))?.frame.midY
+    }
+
     /// The scroll offsets of the top and of the bottom of the list.
     private func scrollRange(in scroll: NSScrollView) -> (top: CGFloat, bottom: CGFloat) {
         let insets = scroll.contentInsets
@@ -625,7 +659,13 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     private func scroll(toFraction fraction: CGFloat) {
         guard let scroll = scrollView else { return }
         let (top, bottom) = scrollRange(in: scroll)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: top + min(max(fraction, 0), 1) * (bottom - top)))
+        self.scroll(toOffset: top + fraction * (bottom - top))
+    }
+
+    private func scroll(toOffset y: CGFloat) {
+        guard let scroll = scrollView else { return }
+        let (top, bottom) = scrollRange(in: scroll)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, top), bottom)))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
