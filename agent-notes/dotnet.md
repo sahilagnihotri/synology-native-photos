@@ -69,3 +69,13 @@ Found by reading only, not fixed and not reproduced:
 
 No fault found: the account checks between the parts of a delete, a late undo or bin list of another
 account, a download that ends after a sign out.
+
+## Review finding in efa330d: a photo that one sync missed
+
+- Confirmed. The way over the map was already right since d97596a. A marker that comes back from under
+  a search still left the photo out, because the id was remembered.
+- Ids that a sync misses are no longer remembered. Every marker asks the library when it is shown, so
+  a photo that is gone can be seen there for a moment until the answer comes.
+- Seen failing: ids remembered (search), no question when shown (two cases of the delete without an
+  answer), and without the fix of d97596a (map).
+- Still so: a marker that stays open does not get the photo back by itself, only when it is opened again.

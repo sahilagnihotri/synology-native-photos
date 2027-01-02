@@ -163,6 +163,41 @@ public partial class AlbumScreens
         Assert.False(Shown());
     });
 
+    /// <summary>A sync can miss a photo for a while. It is a photo of the marker again once the library has it.</summary>
+    [Theory]
+    [InlineData("search")]
+    [InlineData("map")]
+    public Task A_photo_that_one_sync_missed_is_in_the_marker_again(string way) => RunHeld(async (s, gates) =>
+    {
+        async Task OpenMarker()
+        {
+            await s.Click("Nav.Map");
+            await s.Text("*photos with a location");
+            (await s.Find("Map")).Focus();
+            s.Press(Key.N);
+            s.Press(Key.Enter);
+            await s.Text("*photos on the map");
+            await s.Until(() => s.Photos.Length > 3, "photos");
+            s.Frame();
+        }
+        await OpenMarker();
+        var (before, photo) = (Number(s), s.Photos[1].Asset!);
+        await s.Services.Client.Remote(c => c.DeleteAssets(Space.Personal, [photo.id])); // not by this app's user, so nothing is told
+        await s.Services.Sync.SyncAsync();
+        await s.Until(() => Number(s) != before, "one photo less");
+        if (way == "search")
+        {
+            await s.Enter("Search", "IMG_1");
+            await s.Text("Results for*");
+        }
+        var bin = await s.Services.Client.Remote(c => c.RecycleBinContents());
+        await s.Services.Client.Remote(c => c.RestoreRecentlyDeleted([.. bin.items.Select(i => i.recyclePath).Where(p => p.Contains($"/{photo.id}/"))]));
+        await s.Services.Sync.SyncAsync();
+        if (way == "search") await s.Enter("Search", ""); else await OpenMarker();
+        await s.Text("*photos on the map");
+        await s.Until(() => Number(s) == before && s.Photos.Any(p => p.Asset?.id == photo.id), "all photos of the marker");
+    });
+
     [Fact]
     public Task A_photo_restored_from_Recently_Deleted_is_on_the_map_again() => RunHeld(async (s, gates) =>
     {

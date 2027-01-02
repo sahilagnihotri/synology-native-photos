@@ -274,13 +274,12 @@ public sealed class MainWindow : Window
         _ = _source.Query is PhotoQuery.Fixed marker ? DropGoneAsync(marker) : _source.ReloadAsync(left);
     }
 
-    /// <summary>The photos of a map marker are a list of their own, so a sync does not take out what the library no longer has.</summary>
+    /// <summary>The photos of a map marker are a list of their own, so a sync does not take out what the library no longer has. Not remembered: the next sync can find it again.</summary>
     private async Task DropGoneAsync(PhotoQuery.Fixed marker)
     {
         var gone = await MapModel.GoneAsync(_services.Client, marker);
         if (gone.Count == 0 || !ReferenceEquals(_source.Query, marker)) return; // another list, or signed out
         if (!IsIdle) { _reloadWaiting = true; return; }
-        _gone.UnionWith(gone.Select(id => (marker.Space, id)));
         _ = _source.ShowAsync(marker.Without(gone));
     }
 
@@ -389,6 +388,7 @@ public sealed class MainWindow : Window
         if (query is PhotoQuery.Fixed list) query = list.Without(_gone.Where(g => g.Item1 == list.Space).Select(g => g.Item2).ToHashSet());
         ShowPage(_library);
         _library.Show(title, query, back);
+        if (query is PhotoQuery.Fixed marker) _ = DropGoneAsync(marker); // a search can have covered it for long
     }
 
     private void ShowPage(Control page)
