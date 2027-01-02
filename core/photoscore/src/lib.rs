@@ -1,5 +1,6 @@
 //! The UniFFI boundary crate exposing PhotosCore to Swift.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use models::{
@@ -61,6 +62,22 @@ struct ApiPageSource {
     /// `account_identity`). `run_with_store` refuses to let a source write
     /// into an index bound to a different account.
     account: String,
+    /// `PhotosCore::index_clear_due`: true once the user signed out while this
+    /// source was in use.
+    signed_out: Arc<AtomicBool>,
+}
+
+impl ApiPageSource {
+    /// Stops a sync that outlived its sign out, also when the NAS never heard
+    /// of the sign out and would go on answering.
+    fn ensure_signed_in(&self) -> Result<(), CoreError> {
+        if self.signed_out.load(Ordering::SeqCst) {
+            return Err(CoreError::Auth {
+                message: "signed out during the sync".into(),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -89,6 +106,7 @@ impl PageSource for ApiPageSource {
         offset: u32,
         limit: u32,
     ) -> Result<ListedPage, CoreError> {
+        self.ensure_signed_in()?;
         let page = synology_api::list_items_page(
             &self.transport,
             &self.sid,
@@ -99,6 +117,7 @@ impl PageSource for ApiPageSource {
             self.syno_token.as_deref(),
         )
         .await?;
+        self.ensure_signed_in()?;
         // The Browse.Item list does not return a grand total on every DSM build; when
         // absent we treat a short page as the end. Report the running count as total so
         // the barrier still flips on the final short page (offset >= total holds). The
@@ -190,7 +209,12 @@ pub struct PhotosCore {
     pending_local_deletes: Mutex<Vec<(Space, Vec<i64>)>>,
     /// Set when the last drain left removals queued; grid reads then skip
     /// the retry until a hand back or a delete drains again.
-    pending_drain_failed: std::sync::atomic::AtomicBool,
+    pending_drain_failed: AtomicBool,
+    /// A sign out has not cleared the index yet, because a sync had the store
+    /// or because clearing failed. Until it is done no sync starts and nobody
+    /// signs in. `clear_marker` keeps it across a restart.
+    index_clear_due: Arc<AtomicBool>,
+    clear_marker: std::path::PathBuf,
     /// The walk that a recycle bin listing in progress pages through. Never
     /// read by a restore or delete. Lock order: `live`, then this.
     recycle_listing: recycle_listing::RecycleListing,
@@ -204,21 +228,31 @@ impl PhotosCore {
         let db_path = std::path::Path::new(&db_dir).join("photos.sqlite");
         let store = Store::open_at(&db_path)?;
         let reader = Store::open_at(&db_path)?;
+        let clear_marker = std::path::Path::new(&db_dir).join(CLEAR_MARKER);
+        let clear_due = clear_marker.exists();
         // Originals that old builds left in the system temp folder.
         temp_sweep::start(std::path::Path::new(&db_dir));
         // Downloads that a crash cut off.
         let cache = std::path::Path::new(&cache_dir);
         temp_sweep::start_partial([cache.join(ORIGINALS_DIR), cache.join(THUMBS_DIR)]);
-        Ok(Arc::new(PhotosCore {
+        let core = PhotosCore {
             store: Mutex::new(Some(store)),
             reader: Mutex::new(reader),
             cache_dir,
             live: Mutex::new(None),
             trash_lock: tokio::sync::Mutex::new(()),
             pending_local_deletes: Mutex::new(Vec::new()),
-            pending_drain_failed: std::sync::atomic::AtomicBool::new(false),
+            pending_drain_failed: AtomicBool::new(false),
+            index_clear_due: Arc::new(AtomicBool::new(clear_due)),
+            clear_marker,
             recycle_listing: Default::default(),
-        }))
+        };
+        if clear_due {
+            // A sign out of the last run did not get to it. If it fails again
+            // the next sign in repeats it and reports the error.
+            let _ = core.clear_index();
+        }
+        Ok(Arc::new(core))
     }
 
     /// Log in against `connection` with the given credentials.
@@ -377,21 +411,25 @@ impl PhotosCore {
     /// absent) cache dir is a no-op, so calling `sign_out` with nothing to
     /// sign out of always succeeds.
     pub async fn sign_out(&self) -> Result<(), CoreError> {
+        // The index goes too, and first, so that a NAS that cannot be reached
+        // does not hold it up. A session that only expired keeps its index, so
+        // this is never called for one. A running sync has the index: it stops
+        // at its next page, and `return_store` clears. `Err` means that the
+        // clear failed. All else is done then, and the next start and the next
+        // sign in repeat it. (Not in the doc comment above on purpose: a change
+        // there changes the checksum in the bindings of every platform.)
         let taken = {
             let mut guard = self.live.lock().expect("live mutex poisoned");
             self.recycle_listing.forget();
             guard.take()
         };
+        let cleared = self.clear_index();
         if let Some(live) = taken {
             let _ = synology_api::logout(&live.transport, &live.session.sid).await;
         }
-        self.pending_local_deletes
-            .lock()
-            .expect("pending deletes mutex poisoned")
-            .clear();
         // Clear the per-account caches (local teardown only, nothing on the NAS).
         self.clear_account_caches();
-        Ok(())
+        cleared
     }
 
     /// End a session other than the live one on the NAS, for example a
@@ -1718,6 +1756,9 @@ const WRITE_BATCH: usize = 500;
 const BUSY_WAIT: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
+/// Present in the database folder while a sign out still has to clear the index.
+const CLEAR_MARKER: &str = "index-clear-due";
+
 /// The `store` mutex holds `None` while a crawl/reconcile has taken the
 /// `Store` out to run on its blocking thread. Reads use the second connection
 /// then (`read_index`). A second sync, or a sign in to another account, gets
@@ -1768,7 +1809,12 @@ impl PhotosCore {
         }
     }
 
+    /// Whether the index is `identity`'s and stays so. One that a sign out
+    /// still has to clear is nobody's.
     fn reads_index_of(&self, identity: &str) -> Result<bool, CoreError> {
+        if self.index_clear_due.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         let reader = self.reader.lock().expect("reader mutex poisoned");
         Ok(reader.account_identity()?.as_deref() == Some(identity))
     }
@@ -1798,6 +1844,7 @@ impl PhotosCore {
             version,
             syno_token: live.session.syno_token.clone(),
             account: live.account.clone(),
+            signed_out: self.index_clear_due.clone(),
         })
     }
 
@@ -1939,7 +1986,12 @@ impl PhotosCore {
         let reset = {
             let guard = self.store.lock().expect("store mutex poisoned");
             let reset = match guard.as_ref() {
-                Some(store) => store.bind_account(&identity)?,
+                Some(store) => {
+                    if self.index_clear_due.load(Ordering::SeqCst) {
+                        self.finish_index_clear(store)?;
+                    }
+                    store.bind_account(&identity)?
+                }
                 // A sync is running. Its store cannot change accounts, so an
                 // index that is already this account's stays that way.
                 None if self.reads_index_of(&identity)? => false,
@@ -1961,6 +2013,36 @@ impl PhotosCore {
         Ok(identity)
     }
 
+    /// Clears the index for a sign out, or leaves that to `return_store` while
+    /// a sync has the store. The queued row removals go with it: asset ids are
+    /// per NAS, so one must never reach the next account's index.
+    fn clear_index(&self) -> Result<(), CoreError> {
+        let guard = self.store.lock().expect("store mutex poisoned");
+        self.pending_local_deletes
+            .lock()
+            .expect("pending deletes mutex poisoned")
+            .clear();
+        self.index_clear_due.store(true, Ordering::SeqCst);
+        // First, so that a crash in between does not forget it.
+        let marked = std::fs::write(&self.clear_marker, b"").map_err(storage_err);
+        match guard.as_ref() {
+            Some(store) => self.finish_index_clear(store),
+            None => marked,
+        }
+    }
+
+    /// The clear itself. The caller holds the `store` guard. After a failure it
+    /// stays due, also across a restart.
+    fn finish_index_clear(&self, store: &Store) -> Result<(), CoreError> {
+        if let Err(e) = store.clear_account() {
+            tracing::warn!("the local index could not be cleared after a sign out: {e}");
+            return Err(e);
+        }
+        let _ = std::fs::remove_file(&self.clear_marker);
+        self.index_clear_due.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Empties the per-account file caches under `cache_dir`: thumbnails and
     /// downloaded originals. Local files only; best effort, a missing dir is
     /// fine.
@@ -1980,8 +2062,14 @@ impl PhotosCore {
     /// removal that fails stays queued for the next hand back; the rows it
     /// names are already gone from the NAS, so the next reconcile drops them
     /// either way.
+    ///
+    /// After a sign out during the sync the whole index is cleared instead.
     fn return_store(&self, store: Store) {
         let mut guard = self.store.lock().expect("store mutex poisoned");
+        if self.index_clear_due.load(Ordering::SeqCst) {
+            // A failure is logged and repeated by the next sign in or start.
+            let _ = self.finish_index_clear(&store);
+        }
         self.apply_pending_local_deletes(&store, false);
         *guard = Some(store);
     }
@@ -1997,7 +2085,6 @@ impl PhotosCore {
     /// retrying until a store hand back or a delete tries again, so a
     /// failing removal is not redone on every scroll.
     fn apply_pending_local_deletes(&self, store: &Store, from_read: bool) {
-        use std::sync::atomic::Ordering;
         let mut pending = self
             .pending_local_deletes
             .lock()
@@ -2106,7 +2193,9 @@ impl PhotosCore {
                 .as_ref()
                 .ok_or_else(store_busy_err)?
                 .account_identity()?;
-            if bound.as_deref() != Some(account.as_str()) {
+            if self.index_clear_due.load(Ordering::SeqCst)
+                || bound.as_deref() != Some(account.as_str())
+            {
                 return Err(CoreError::Storage {
                     message: "the signed in account changed before this sync could start; \
                               nothing was written, sync again"
@@ -3414,6 +3503,327 @@ mod core_tests {
             core.pending_local_deletes.lock().unwrap().is_empty(),
             "a reset index takes the old account's queue with it"
         );
+    }
+
+    fn connection_to(host: String) -> Connection {
+        Connection {
+            host,
+            verify_tls: true,
+            pinned_cert_der: None,
+            allow_untrusted_tls: false,
+        }
+    }
+
+    fn db_dir_of(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir()
+            .join(format!("photoscore-{label}-{}", std::process::id()))
+            .join("db")
+    }
+
+    /// Makes every clear of `core`'s index fail until `heal_index`. Only the
+    /// test's own database in the temp folder is touched.
+    fn break_index(label: &str) {
+        rusqlite::Connection::open(db_dir_of(label).join("photos.sqlite"))
+            .and_then(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER no_delete BEFORE DELETE ON assets \
+                     BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END;",
+                )
+            })
+            .expect("the test SQL runs");
+    }
+
+    fn heal_index(label: &str) {
+        rusqlite::Connection::open(db_dir_of(label).join("photos.sqlite"))
+            .and_then(|c| c.execute_batch("DROP TRIGGER no_delete;"))
+            .expect("the test SQL runs");
+    }
+
+    struct NoObserver;
+    impl FfiCrawlObserver for NoObserver {
+        fn on_progress(&self, _progress: CrawlProgress) {}
+    }
+
+    /// R4-10: nothing of the library stays after a sign out, and the next sign
+    /// in of the same user reads the whole library again.
+    #[tokio::test]
+    async fn sign_out_clears_the_index_and_the_next_sign_in_crawls_again() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let list = mock_list_page(
+            &mut server,
+            0,
+            list_body(&[list_element(1, true), list_element(2, true)]),
+        )
+        .await
+        .expect(2);
+        let core = logged_in_core("signout-index", &server).await;
+        let crawl = || core.crawl_space(Space::Personal, Box::new(NoObserver));
+        assert!(crawl().await.expect("crawl").complete);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 2);
+
+        core.sign_out().await.expect("sign_out ok");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        assert!(!core.crawl_progress(Space::Personal).unwrap().complete);
+        assert!(!core.clear_marker.exists());
+
+        core.login(
+            connection_to(server.url()),
+            "u".into(),
+            "p".into(),
+            None,
+            None,
+        )
+        .await
+        .expect("login again");
+        assert!(crawl().await.expect("crawl again").complete);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 2);
+        list.assert_async().await;
+    }
+
+    /// The NAS is gone: nothing listens on its port any more.
+    #[tokio::test]
+    async fn sign_out_clears_the_index_when_the_nas_cannot_be_reached() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("signout-offline", &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        let free_port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap()
+        };
+        core.live.lock().unwrap().as_mut().unwrap().transport =
+            Transport::new(&connection_to(format!("http://{free_port}"))).unwrap();
+        core.sign_out().await.expect("sign_out ok");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+    }
+
+    /// A session that the NAS no longer accepts is not a sign out.
+    #[tokio::test]
+    async fn an_expired_session_keeps_the_index() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let _info = server
+            .mock("GET", "/webapi/query.cgi")
+            .match_query(mockito::Matcher::Any)
+            .with_body(r#"{"success":true,"data":{}}"#)
+            .create_async()
+            .await;
+        let _list = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::UrlEncoded("method".into(), "list".into()))
+            .with_body(r#"{"success":false,"error":{"code":119}}"#)
+            .create_async()
+            .await;
+        let core = logged_in_core("expired-keeps-index", &server).await;
+        seed_asset(&core, Space::Personal, 1);
+
+        let sync = core.reconcile_delta(Space::Personal).await;
+        assert!(matches!(sync, Err(CoreError::Auth { .. })), "{sync:?}");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+
+        let session = Session {
+            sid: "S".into(),
+            syno_token: None,
+            username: "u".into(),
+            device_did: None,
+        };
+        let state = core
+            .restore_session(connection_to(server.url()), session)
+            .await
+            .expect("expiry is not an error");
+        assert_eq!(state, SessionState::Expired);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+
+        core.login(
+            connection_to(server.url()),
+            "u".into(),
+            "p".into(),
+            None,
+            None,
+        )
+        .await
+        .expect("the same user signs in again");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+    }
+
+    /// Signs out as soon as the first page of a crawl is stored.
+    struct SignOutOnFirstPage {
+        core: Arc<PhotosCore>,
+        result: Arc<Mutex<Option<Result<(), CoreError>>>>,
+    }
+    impl FfiCrawlObserver for SignOutOnFirstPage {
+        fn on_progress(&self, _progress: CrawlProgress) {
+            let core = self.core.clone();
+            // The crawl already blocks this thread's runtime handle.
+            let signed_out = std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(core.sign_out())
+            })
+            .join()
+            .unwrap();
+            assert!(self.core.clear_marker.exists(), "due until the sync ends");
+            *self.result.lock().unwrap() = Some(signed_out);
+        }
+    }
+
+    /// A sync that is running at the sign out stops at its next page, although
+    /// this NAS would go on answering, and leaves no row behind.
+    #[tokio::test]
+    async fn a_sync_running_at_the_sign_out_leaves_no_rows() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let first: Vec<String> = (1..=200).map(|id| list_element(id, true)).collect();
+        let _page0 = mock_list_page(&mut server, 0, list_body(&first)).await;
+        let page1 = mock_list_page(&mut server, 200, list_body(&[list_element(201, true)]))
+            .await
+            .expect(0);
+        let core = logged_in_core("signout-mid-sync", &server).await;
+        let result = Arc::new(Mutex::new(None));
+        let sync = core
+            .crawl_space(
+                Space::Personal,
+                Box::new(SignOutOnFirstPage {
+                    core: core.clone(),
+                    result: result.clone(),
+                }),
+            )
+            .await;
+        assert!(matches!(sync, Err(CoreError::Auth { .. })), "{sync:?}");
+        let signed_out = result.lock().unwrap().take();
+        signed_out.expect("signed out").expect("sign_out ok");
+        page1.assert_async().await;
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        assert!(!core.crawl_progress(Space::Personal).unwrap().complete);
+        assert!(!core.clear_marker.exists());
+        assert!(!core.index_clear_due.load(Ordering::SeqCst));
+    }
+
+    /// The page that was on its way at the sign out is dropped as well.
+    #[tokio::test]
+    async fn a_page_that_arrives_after_the_sign_out_is_dropped() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("signout-late-page", &server).await;
+        let due = core.index_clear_due.clone();
+        let _page = server
+            .mock("GET", "/webapi/entry.cgi")
+            .match_query(mockito::Matcher::UrlEncoded("method".into(), "list".into()))
+            .with_chunked_body(move |w| {
+                due.store(true, Ordering::SeqCst);
+                w.write_all(list_body(&[list_element(1, true)]).as_bytes())
+            })
+            .create_async()
+            .await;
+        let source = core.page_source_for(Space::Personal).unwrap();
+        let page = source.list_page(Space::Personal, 0, 200).await;
+        assert!(matches!(page, Err(CoreError::Auth { .. })), "{page:?}");
+    }
+
+    /// While the sync of before the sign out still has the index, even the same
+    /// user has to wait for it: the clear would empty the index under them.
+    #[tokio::test]
+    async fn a_sign_in_waits_for_the_clear_of_the_sign_out_before_it() {
+        let mut server = mockito::Server::new_async().await;
+        let login = mock_login(&mut server).await.expect(2);
+        let core = logged_in_core("signout-then-in", &server).await; // 1
+        seed_asset(&core, Space::Personal, 1);
+        let store = core.store.lock().unwrap().take().expect("store present");
+        core.sign_out().await.expect("sign_out ok");
+        let sign_in = || {
+            core.login(
+                connection_to(server.url()),
+                "u".into(),
+                "p".into(),
+                None,
+                None,
+            )
+        };
+        let early = sign_in().await;
+        assert!(matches!(early, Err(CoreError::Storage { .. })), "{early:?}");
+        assert!(core.live.lock().unwrap().is_none());
+
+        core.return_store(store);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        sign_in().await.expect("the index is free now"); // 2
+        login.assert_async().await;
+    }
+
+    /// A clear that fails is reported, blocks the next sign in instead of
+    /// showing the rows, and is repeated by it.
+    #[tokio::test]
+    async fn a_clear_that_fails_is_reported_and_repeated_by_the_next_sign_in() {
+        let label = "signout-clear-fails";
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let logout = server
+            .mock("POST", "/webapi/entry.cgi")
+            .match_body(mockito::Matcher::Regex("method=logout".into()))
+            .with_body(r#"{"success":true}"#)
+            .expect_at_least(1)
+            .create_async()
+            .await;
+        let core = logged_in_core(label, &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        let old_source = core.page_source_for(Space::Personal).unwrap();
+        break_index(label);
+
+        let failed = core.sign_out().await;
+        assert!(
+            matches!(failed, Err(CoreError::Storage { .. })),
+            "{failed:?}"
+        );
+        assert!(core.live.lock().unwrap().is_none(), "signed out anyway");
+        logout.assert_async().await;
+        let sync = core
+            .reconcile_with_source(Space::Personal, old_source)
+            .await;
+        assert!(matches!(sync, Err(CoreError::Storage { .. })), "{sync:?}");
+
+        let sign_in = || {
+            core.login(
+                connection_to(server.url()),
+                "u".into(),
+                "p".into(),
+                None,
+                None,
+            )
+        };
+        assert!(sign_in().await.is_err(), "never silent");
+        assert!(core.live.lock().unwrap().is_none());
+        heal_index(label);
+        sign_in().await.expect("cleared now");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        assert!(!core.clear_marker.exists());
+    }
+
+    /// The app ended before the clear was done: the next start does it.
+    #[tokio::test]
+    async fn a_clear_that_is_still_due_is_done_at_the_next_start() {
+        let label = "signout-restart";
+        let core = core_at(label);
+        seed_asset(&core, Space::Personal, 1);
+        let store = core.store.lock().unwrap().take();
+        core.sign_out().await.expect("sign_out ok");
+        drop((store, core));
+
+        break_index(label);
+        let core = core_at(label);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1);
+        assert!(core.clear_marker.exists(), "still due");
+        drop(core);
+
+        heal_index(label);
+        let core = core_at(label);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        assert!(!core.clear_marker.exists());
+        seed_asset(&core, Space::Personal, 2);
+        drop(core);
+        let core = core_at(label);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1, "only once");
     }
 
     /// A downloaded original belongs to the signed in account and must not

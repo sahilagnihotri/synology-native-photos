@@ -14,6 +14,12 @@ use rusqlite::{params, OptionalExtension};
 
 const ACCOUNT_KEY: &str = "account_identity";
 
+/// Empties every table that mirrors the NAS.
+const CLEAR_MIRROR: &str = "DELETE FROM assets;
+     DELETE FROM albums;
+     DELETE FROM app_state;
+     DELETE FROM sync_state;";
+
 impl Store {
     /// The account identity the index is bound to, or `None` before the
     /// first bind (a fresh database, or one written before this existed).
@@ -53,13 +59,7 @@ impl Store {
         let reset = stored.is_some() || self.index_has_rows()?;
         let tx = self.conn.unchecked_transaction().map_err(map_sql)?;
         if reset {
-            tx.execute_batch(
-                "DELETE FROM assets;
-                 DELETE FROM albums;
-                 DELETE FROM app_state;
-                 DELETE FROM sync_state;",
-            )
-            .map_err(map_sql)?;
+            tx.execute_batch(CLEAR_MIRROR).map_err(map_sql)?;
         }
         tx.execute(
             "INSERT INTO schema_meta (key, value) VALUES (?1, ?2)
@@ -69,6 +69,37 @@ impl Store {
         .map_err(map_sql)?;
         tx.commit().map_err(map_sql)?;
         Ok(reset)
+    }
+
+    /// Empties the index for a sign out and forgets whose it was, so the next
+    /// sign in of anybody starts with a full crawl. Local index only.
+    ///
+    /// A plain SQLite delete leaves the old names and places readable in free
+    /// pages and in the write ahead log, so the pages are overwritten and the
+    /// log is emptied as well. An error means that something may be left and
+    /// that the call must be repeated; repeating it is harmless.
+    pub fn clear_account(&self) -> Result<(), CoreError> {
+        self.conn
+            .pragma_update(None, "secure_delete", true)
+            .map_err(map_sql)?;
+        let tx = self.conn.unchecked_transaction().map_err(map_sql)?;
+        tx.execute_batch(CLEAR_MIRROR).map_err(map_sql)?;
+        tx.execute(
+            "DELETE FROM schema_meta WHERE key = ?1",
+            params![ACCOUNT_KEY],
+        )
+        .map_err(map_sql)?;
+        tx.commit().map_err(map_sql)?;
+        let busy: bool = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(map_sql)?;
+        if busy {
+            return Err(CoreError::Storage {
+                message: "the local index is in use, so its log could not be emptied".into(),
+            });
+        }
+        Ok(())
     }
 
     /// True when any NAS mirrored table holds data. Default `sync_state`
@@ -294,5 +325,82 @@ mod tests {
         let store = owned_by("https://nas-a:5001|alice");
         assert!(store.bind_account("https://nas-b:5001|alice").unwrap());
         assert_eq!(store.asset_count(Space::Personal).unwrap(), 0);
+    }
+
+    /// Every file of the database, as one would find it on the disk.
+    fn bytes_on_disk(dir: &std::path::Path) -> Vec<u8> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flat_map(|e| std::fs::read(e.unwrap().path()).unwrap())
+            .collect()
+    }
+
+    fn contains(haystack: &[u8], needle: &str) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|w| w == needle.as_bytes())
+    }
+
+    /// An open database file of this test, bound to alice, with rows in it.
+    fn on_disk(label: &str) -> (std::path::PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("persistence-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_at(&dir.join("photos.sqlite")).unwrap();
+        store.bind_account("https://nas-a:5001|alice").unwrap();
+        (dir, seed(store))
+    }
+
+    /// Nothing of the account can be read from the files afterwards, neither
+    /// in free pages nor in the log.
+    #[test]
+    fn clearing_the_account_leaves_nothing_readable_on_disk() {
+        let (dir, store) = on_disk("clear");
+        // One row in the main file, the later ones only in the log.
+        store
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        store.upsert_assets(&[asset(3)]).unwrap();
+        let before = bytes_on_disk(&dir);
+        for text in ["IMG_1.jpg", "IMG_3.jpg", "Trip", "alice"] {
+            assert!(contains(&before, text), "{text} is there to begin with");
+        }
+
+        store.clear_account().unwrap();
+        let after = bytes_on_disk(&dir);
+        for text in ["IMG_1.jpg", "IMG_3.jpg", "Trip", "alice"] {
+            assert!(!contains(&after, text), "{text} is still on disk");
+        }
+        assert_eq!(store.account_identity().unwrap(), None);
+        assert!(!store.index_has_rows().unwrap());
+        assert!(store.schema_version().is_ok());
+        store.clear_account().expect("repeating it is harmless");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reader that keeps the log alive makes the call fail, so that the
+    /// caller repeats it, instead of passing with the old rows in the log.
+    #[test]
+    fn clearing_the_account_reports_a_log_that_could_not_be_emptied() {
+        let (dir, store) = on_disk("clear-busy");
+        let reader = Store::open_at(&dir.join("photos.sqlite")).unwrap();
+        store
+            .conn
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        let reading = reader.conn.unchecked_transaction().unwrap();
+        let _: i64 = reading
+            .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))
+            .unwrap();
+        assert!(store.clear_account().is_err());
+        drop(reading);
+        store
+            .clear_account()
+            .expect("works once the reader is done");
+        assert!(!contains(&bytes_on_disk(&dir), "IMG_1.jpg"));
+        drop((store, reader));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

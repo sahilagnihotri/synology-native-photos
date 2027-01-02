@@ -1,0 +1,14 @@
+# Notes of worker `core`
+
+## R4-10: sign out clears the local index
+
+- Done in the core, for all three apps. `sign_out` empties the rows, the albums, the app state, the crawl progress and the recorded account. The next sign in, also of the same user, reads the whole library again.
+- Who calls `sign_out`: only the user's own Sign Out (`SignOutController` on the Mac, `SignInModel.SignOutAsync` on Windows and Linux). An expired session goes through `RootView` and `SignInModel.SessionLost`, which never call it. So no new interface is needed to tell the two apart. Whoever adds a call to `sign_out` for an expired session would throw the index away.
+- A plain SQLite delete left file names, albums and the account readable in the database file and its log (seen in a test that reads the bytes). The clear overwrites the pages and empties the log. The older path, an account switch without a sign out, still uses the plain delete.
+- A running sync has the index. It stops at its next page and the clear happens when it hands the index back. Until then nobody can sign in (waits up to 15 seconds, then "store busy").
+- The clear is recorded in a file `index-clear-due` beside the database before it starts, so a crash or a failure is repeated at the next start and at the next sign in. A sign in fails as long as the clear fails.
+- Open, for the app owners: `sign_out` can now return an error when the clear failed. The Mac reads any error as "the NAS did not confirm" and Windows drops it. The core repeats the clear by itself, so nothing is lost, but the user is not told at once.
+
+## Doc comments of exported functions are part of the bindings
+
+A changed doc comment on an exported function changes its UniFFI checksum (`sign_out`: 35240 became 24730). An app with the old bindings then refuses to start the core. So the new behaviour is described inside the function for now. At the next change of the bindings, replace the doc comment of `sign_out`.
