@@ -147,4 +147,45 @@ struct MapModelTests {
         #expect(model.annotations.isEmpty)
         #expect(model.errorMessage != nil)
     }
+
+    @Test func aFailedReloadKeepsThePinsAndTheNextOneClearsTheError() async {
+        let fake = FakePhotosCore()
+        fake.locatedAssetsResult = .success([asset(id: 1, latitude: 59.91, longitude: 10.75)])
+        let model = MapModel(client: PhotosCoreClient(core: fake))
+        await model.load(space: .personal)
+        fake.locatedAssetsResult = .failure(.Network(message: "offline"))
+        await model.load(space: .personal)
+        #expect(model.annotations.count == 1)
+        #expect(model.errorMessage != nil)
+        fake.locatedAssetsResult = .success([])
+        await model.load(space: .personal)
+        #expect(model.annotations.isEmpty)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func pinsOfOneSpaceAreNotShownForTheOther() async {
+        let fake = FakePhotosCore()
+        fake.locatedAssetsResult = .success([asset(id: 1, latitude: 59.91, longitude: 10.75)])
+        let model = MapModel(client: PhotosCoreClient(core: fake))
+        await model.load(space: .personal)
+        fake.locatedAssetsResult = .failure(.Network(message: "offline"))
+        await model.load(space: .shared)
+        #expect(model.annotations.isEmpty)
+        #expect(model.errorMessage != nil)
+    }
+
+    @Test func pinsOfTheLastAccountAreNotShown() async {
+        let fake = FakePhotosCore(), client = PhotosCoreClient(core: fake)
+        fake.locatedAssetsResult = .success([asset(id: 1, latitude: 59.91, longitude: 10.75)])
+        fake.onLocatedAssets = { [watch = client.sessionWatch] _ in watch.advance() }
+        let model = MapModel(client: client)
+        await model.load(space: .personal)
+        #expect(model.annotations.isEmpty && !model.hasLoaded)
+    }
+
+    @Test func newPhotosDoNotMoveTheMap() {
+        #expect(PhotoMapView.isOtherSet([], [1, 2]))
+        #expect(PhotoMapView.isOtherSet([1, 2], [3]))
+        #expect(!PhotoMapView.isOtherSet([1, 2], [3, 2, 1]))
+    }
 }

@@ -57,6 +57,7 @@ struct PhotoMapView: NSViewRepresentable {
         // wipes and refits the map out from under the user's current pan/zoom.
         let incomingIds = annotations.map(\.asset.id)
         guard context.coordinator.appliedIds != incomingIds else { return }
+        let isFirst = Self.isOtherSet(context.coordinator.appliedIds, incomingIds)
         context.coordinator.appliedIds = incomingIds
 
         map.removeAnnotations(map.annotations)
@@ -64,9 +65,12 @@ struct PhotoMapView: NSViewRepresentable {
         guard !points.isEmpty else { return }
         map.addAnnotations(points)
         // Fit the initial region to every pin so the whole located set is
-        // visible on first show, matching Photos' own map framing.
-        map.showAnnotations(points, animated: false)
+        // visible on first show, matching Photos' own map framing. New photos
+        // from a sync leave the map where the user moved it.
+        if isFirst { map.showAnnotations(points, animated: false) }
     }
+
+    static func isOtherSet(_ before: [Int64], _ now: [Int64]) -> Bool { Set(before).isDisjoint(with: now) }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         static let pinReuseIdentifier = "PhotoPin"

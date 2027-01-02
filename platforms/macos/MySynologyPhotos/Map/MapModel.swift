@@ -44,13 +44,10 @@ final class MapModel {
     /// True once at least one load has completed, so the view can distinguish
     /// "not loaded yet" (spinner) from "loaded and empty" (empty state).
     private(set) var hasLoaded = false
-    private(set) var isLoading = false
-    /// The space the currently held annotations were loaded for, so a repeated
-    /// load for the same space can be skipped and a space change forces a reload.
+    /// The space the annotations belong to.
     private(set) var loadedSpace: Space?
-    /// Surfaced to the view when a load throws. Nil while there is nothing to
-    /// report.
-    var errorMessage: String?
+    /// Why the last load failed. Pins read before stay.
+    private(set) var errorMessage: String?
 
     init(client: PhotosCoreClient) {
         self.client = client
@@ -58,14 +55,20 @@ final class MapModel {
 
     /// Loads (or reloads) the located photos for `space`. Filters out any row
     /// missing a latitude or longitude so every published annotation is
-    /// plottable. On failure it clears the annotations and records a
-    /// user-facing message rather than throwing, since the Map view treats a
-    /// failed load like any other empty result.
+    /// plottable.
     func load(space: Space) async {
-        isLoading = true
-        defer { isLoading = false }
+        if loadedSpace != space {
+            loadedSpace = space
+            annotations = []
+            hasLoaded = false
+            errorMessage = nil
+        }
+        let epoch = client.sessionWatch.epoch
+        // The user can change the space or the account while this reads.
+        func isCurrent() -> Bool { loadedSpace == space && epoch == client.sessionWatch.epoch }
         do {
             let assets = try await client.locatedAssets(space: space)
+            guard isCurrent() else { return }
             annotations = assets.compactMap { asset in
                 guard let latitude = asset.latitude, let longitude = asset.longitude else { return nil }
                 // A (0,0) "no fix" default, NaN or an out of range value is not a
@@ -77,10 +80,9 @@ final class MapModel {
             }
             errorMessage = nil
         } catch {
-            annotations = []
+            guard isCurrent() else { return }
             errorMessage = (error as? CoreError)?.userMessage ?? "Could not load the map."
         }
-        loadedSpace = space
         hasLoaded = true
     }
 }

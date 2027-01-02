@@ -119,6 +119,10 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     /// simulate a crawl that fails outright (e.g. network drop mid-crawl)
     /// rather than always succeeding with `crawlFinal`.
     var crawlSpaceResult: Result<Void, CoreError>?
+    var reconcileResult: Result<Void, CoreError>?
+    /// Runs inside `crawlSpace` and `reconcileDelta`, before they answer.
+    var onSync: (@MainActor (Space) async -> Void)?
+    private(set) var lastCrawlObserver: FfiCrawlObserver?
     /// Value returned by the synchronous `crawlProgress(space:)` read per space.
     var progressBySpace: [Space: CrawlProgress] = [:]
 
@@ -174,6 +178,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     /// query). A test scripts the located set here; the last space seen and the
     /// call count are recorded below.
     var locatedAssetsResult: Result<[Asset], CoreError> = .success([])
+    /// Runs inside `locatedAssets`, off the main actor.
+    var onLocatedAssets: (@Sendable (Space) -> Void)?
     /// Result for `fetchSearchFacets`. Defaults to an empty catalog.
     var searchFacetsResult: Result<SearchFacets, CoreError> = .success(
         SearchFacets(cameras: [], apertures: [], geocodings: [], mediaTypes: []))
@@ -339,9 +345,11 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func crawlSpace(space: Space, observer: FfiCrawlObserver) async throws -> CrawlProgress {
         crawlSpaceCallCount += 1
         lastCrawledSpace = space
+        lastCrawlObserver = observer
         for progress in crawlProgressToEmit {
             observer.onProgress(progress: progress)
         }
+        await onSync?(space)
         if let crawlSpaceResult {
             try crawlSpaceResult.get()
         }
@@ -351,6 +359,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func reconcileDelta(space: Space) async throws -> CrawlProgress {
         reconcileDeltaCallCount += 1
         lastReconciledSpace = space
+        await onSync?(space)
+        try reconcileResult?.get()
         return crawlFinal[space] ?? CrawlProgress(space: space, done: 0, total: 0, complete: true)
     }
 
@@ -671,6 +681,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func locatedAssets(space: Space) throws -> [Asset] {
         locatedAssetsCallCount += 1
         lastLocatedAssetsSpace = space
+        onLocatedAssets?(space)
         return try locatedAssetsResult.get()
     }
 
