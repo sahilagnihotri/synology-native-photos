@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import AppKit
+import AVFoundation
 import PhotosCore
 @testable import MySynologyPhotos
 
@@ -445,5 +446,128 @@ struct DetailVideoCoordinatorTests {
         #expect(coordinator.loadTask == nil)
         #expect(pending.isCancelled, "dismantle must cancel the in-flight download")
         #expect(!coordinator.isShowing(5))
+    }
+}
+
+/// Ten seconds of silence, which AVFoundation plays like any video.
+func writeSilence(to url: URL, seconds: Double = 10) throws {
+    let wave = url.deletingPathExtension().appendingPathExtension("caf")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
+    do {
+        let file = try AVAudioFile(forWriting: wave, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(8000 * seconds))!
+        buffer.frameLength = buffer.frameCapacity
+        try file.write(from: buffer)
+    }
+    if wave != url { try FileManager.default.moveItem(at: wave, to: url) }
+}
+
+/// Retry and late results of the video loader.
+@MainActor
+@Suite(.serialized)
+struct DetailVideoRetryTests {
+    private struct Failed: Error {}
+
+    private func eventually(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(condition())
+    }
+
+    private func silence(seconds: Double = 10) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID()).caf")
+        try writeSilence(to: url, seconds: seconds)
+        return url
+    }
+
+    @Test func retryClearsTheErrorAndPlaysWhatTheSecondLoadBrings() async throws {
+        let url = try silence()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let view = VideoPlayerContainerView(frame: .zero)
+        let coordinator = DetailVideoPlayerView.Coordinator()
+        defer { DetailVideoPlayerView.dismantleNSView(view, coordinator: coordinator) }
+        let gate = Gate()
+        var loads = 0
+        coordinator.load(5, in: view) {
+            loads += 1
+            if loads == 1 { throw Failed() }
+            await gate.pass()
+            return AVPlayerItem(url: url)
+        }
+        try await eventually { view.isShowingError }
+
+        view.retryButton.performClick(nil)
+        #expect(!view.isShowingError, "the old error goes at once")
+        try await eventually { gate.isWaiting }
+        #expect(view.playerView.player == nil)
+        gate.open()
+        try await eventually { view.playerView.player != nil }
+        #expect(loads == 2)
+        #expect(!view.isShowingError)
+    }
+
+    /// The file arrives, and only the player finds that it is not a video.
+    @Test func retryWorksAfterAFileThatCannotBePlayed() async throws {
+        let broken = FileManager.default.temporaryDirectory.appendingPathComponent("broken-\(UUID()).mov")
+        try Data("not a movie".utf8).write(to: broken)
+        let url = try silence()
+        defer { [broken, url].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let view = VideoPlayerContainerView(frame: .zero)
+        let coordinator = DetailVideoPlayerView.Coordinator()
+        defer { DetailVideoPlayerView.dismantleNSView(view, coordinator: coordinator) }
+        let playback = DetailVideoPlayback()
+        playback.view = view
+        var loads = 0
+        coordinator.load(5, in: view) {
+            loads += 1
+            return AVPlayerItem(url: loads == 1 ? broken : url)
+        }
+        try await eventually { view.isShowingError }
+        #expect(!playback.isReady, "Space closes the viewer then")
+        view.retryButton.performClick(nil)
+        try await eventually { view.playerView.player?.currentItem?.status == .readyToPlay }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!view.isShowingError)
+        #expect(playback.isReady)
+    }
+
+    /// Both loads are for the same video, so its id cannot tell them apart.
+    @Test(arguments: [true, false]) func aLateResultOfAnOlderLoadChangesNothing(fails: Bool) async throws {
+        let url = try silence()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let view = VideoPlayerContainerView(frame: .zero)
+        let coordinator = DetailVideoPlayerView.Coordinator()
+        defer { DetailVideoPlayerView.dismantleNSView(view, coordinator: coordinator) }
+        let gate = Gate()
+        let old = AVPlayerItem(url: url), new = AVPlayerItem(url: url)
+        coordinator.load(5, in: view) {
+            await gate.pass()
+            if fails { throw Failed() }
+            return old
+        }
+        let slow = try #require(coordinator.loadTask)
+        try await eventually { gate.isWaiting }
+        coordinator.load(5, in: view) { new }
+        try await eventually { view.playerView.player != nil }
+        gate.open()
+        await slow.value
+        #expect(view.playerView.player?.currentItem === new)
+        #expect(!view.isShowingError)
+    }
+
+    @Test func spaceStartsAVideoAgainThatIsAtItsEnd() async throws {
+        let url = try silence(seconds: 0.3)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let view = VideoPlayerContainerView(frame: .zero)
+        let coordinator = DetailVideoPlayerView.Coordinator()
+        defer { DetailVideoPlayerView.dismantleNSView(view, coordinator: coordinator) }
+        let playback = DetailVideoPlayback()
+        #expect(!playback.isReady)
+        playback.view = view
+        coordinator.load(5, in: view) { AVPlayerItem(url: url) }
+        try await eventually { view.playerView.player != nil }
+        let player = try #require(view.playerView.player)
+        try await eventually { player.currentTime().seconds >= 0.3 && player.rate == 0 }
+        playback.playOrPause()
+        try await eventually { player.currentTime().seconds < 0.25 }
     }
 }

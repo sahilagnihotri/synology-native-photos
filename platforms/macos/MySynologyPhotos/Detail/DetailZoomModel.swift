@@ -27,6 +27,9 @@ enum DetailZoomModel {
         min(max(value, fitScale), maxScale)
     }
 
+    /// One press of + or -, as on Windows.
+    static let keyStep: CGFloat = 1.25
+
     /// Whether `scale` counts as "zoomed in" for purposes of deciding
     /// pan-vs-page behavior and whether to show a reset-to-fit affordance.
     /// A small epsilon absorbs floating-point noise from repeated

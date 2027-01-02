@@ -1,5 +1,7 @@
 import Testing
 import AppKit
+import SwiftUI
+import PhotosCore
 @testable import MySynologyPhotos
 
 /// Exercises the pure key-event-to-action mapping behind the detail viewer's
@@ -7,7 +9,9 @@ import AppKit
 /// `GridKeyActionTests`; the case that matters most for this pass is that
 /// Delete reaches the viewer at all, so full-photo delete works.
 struct DetailKeyActionTests {
-    private func event(keyCode: UInt16, command: Bool = false) -> NSEvent {
+    private func event(
+        keyCode: UInt16, command: Bool = false, characters: String = "", repeated: Bool = false
+    ) -> NSEvent {
         var flags: NSEvent.ModifierFlags = []
         if command { flags.insert(.command) }
         return NSEvent.keyEvent(
@@ -17,9 +21,9 @@ struct DetailKeyActionTests {
             timestamp: 0,
             windowNumber: 0,
             context: nil,
-            characters: "",
-            charactersIgnoringModifiers: "",
-            isARepeat: false,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: repeated,
             keyCode: keyCode
         )!
     }
@@ -46,7 +50,166 @@ struct DetailKeyActionTests {
         #expect(DetailKeyMapper.action(for: event(keyCode: KeyCode.i)) == nil)
     }
 
+    @Test func spaceBelongsToAVideoThatCanPlay() {
+        #expect(DetailKeyMapper.action(for: event(keyCode: KeyCode.space), isVideoReady: true) == .playOrPause)
+        #expect(DetailKeyMapper.action(for: event(keyCode: KeyCode.escape), isVideoReady: true) == .close)
+    }
+
+    /// Space opens a photo in the grid. Held a little too long it must not
+    /// close the viewer again.
+    @Test(arguments: [true, false]) func spaceStillHeldDoesNothing(isVideoReady: Bool) {
+        let held = event(keyCode: KeyCode.space, repeated: true)
+        #expect(DetailKeyMapper.action(for: held, isVideoReady: isVideoReady) == .ignore)
+    }
+
+    /// The key codes are those of a US keyboard and of its number pad. Only
+    /// the character counts.
+    @Test(arguments: [true, false]) func plusAndMinusZoom(command: Bool) {
+        for (character, code, expected) in [
+            ("=", 0x18, DetailKeyAction.zoomIn), ("+", 0x18, .zoomIn), ("+", 0x45, .zoomIn), ("+", 0x1B, .zoomIn),
+            ("-", 0x1B, .zoomOut), ("_", 0x1B, .zoomOut), ("-", 0x4E, .zoomOut), ("-", 0x2C, .zoomOut),
+        ] as [(String, UInt16, DetailKeyAction)] {
+            #expect(DetailKeyMapper.action(
+                for: event(keyCode: code, command: command, characters: character)) == expected)
+        }
+    }
+
     @Test func unrecognizedKeyMapsToNil() {
         #expect(DetailKeyMapper.action(for: event(keyCode: 0xFF)) == nil)
+    }
+}
+
+/// The whole viewer in a window of its own, with photos that are in the cache
+/// already, so nothing is downloaded.
+@MainActor
+final class ViewerHarness {
+    @Observable final class Shown {
+        var index = 0
+        var isShowingInfo = false
+        var closed = 0
+    }
+
+    private struct Root: View {
+        @Bindable var shown: Shown
+        let assets: [Asset]
+        let client: PhotosCoreClient
+        let originals: OriginalImageCache
+        let thumbnails: ThumbnailCache
+
+        var body: some View {
+            DetailViewerHost(
+                assetCount: assets.count, assetAt: { assets.indices.contains($0) ? assets[$0] : nil },
+                space: .personal, client: client, cache: TempFileCache(), originalCache: originals,
+                thumbnailCache: thumbnails, synoToken: nil, currentIndex: $shown.index,
+                onClose: { shown.closed += 1 }, onDelete: { _ in }, onEdit: { _ in },
+                isShowingInfo: $shown.isShowingInfo)
+        }
+    }
+
+    let shown = Shown()
+    let window: NSWindow
+    private let folder: URL
+
+    /// Every one of `assets` gets the file made by `write`.
+    init(_ assets: [Asset], write: (URL) throws -> Void) async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let originals = OriginalImageCache(
+            cacheDir: folder.appendingPathComponent("cache"), ramLimitBytes: 50_000_000, diskLimitBytes: 50_000_000)
+        for asset in assets {
+            let source = folder.appendingPathComponent(asset.filename)
+            try write(source)
+            let name = asset.mediaKind == .video ? VideoTempFilename.derive(for: asset) : QuickLookFilename.derive(for: asset)
+            try await originals.ingest(cacheKey: asset.cacheKey, preferredFilename: name, sourcePath: source.path)
+        }
+        let client = PhotosCoreClient(core: FakePhotosCore())
+        window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Root(
+            shown: shown, assets: assets, client: client, originals: originals,
+            thumbnails: ThumbnailCache(client: client)))
+        window.orderFront(nil)
+    }
+
+    static func photos(_ count: Int) async throws -> ViewerHarness {
+        try await ViewerHarness((0..<count).map { testPhoto(Int64($0) + 1, "p\($0).png") }) { url in
+            let context = CGContext(
+                data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: url)
+        }
+    }
+
+    func close() {
+        window.contentView = nil
+        window.close()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func find<V: NSView>(_ type: V.Type) -> V? {
+        func search(_ view: NSView?) -> V? {
+            guard let view else { return nil }
+            return view as? V ?? view.subviews.lazy.compactMap { search($0) }.first
+        }
+        return search(window.contentView)
+    }
+
+    /// Waits for `condition`, for five seconds at most.
+    func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(condition())
+    }
+
+    /// A key press, once the viewer listens for keys.
+    func press(_ characters: String, _ keyCode: UInt16, repeated: Bool = false) async throws {
+        try await wait { window.firstResponder.map { "\(type(of: $0))" } == "KeyCatcherView" }
+        window.sendEvent(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: repeated, keyCode: keyCode)!)
+    }
+
+    /// Time for SwiftUI to act on an event that should do nothing.
+    func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
+}
+
+@MainActor
+@Suite(.serialized)
+struct DetailViewerKeyTests {
+    @Test func plusAndMinusZoomThePhotoOnScreen() async throws {
+        let viewer = try await ViewerHarness.photos(1)
+        defer { viewer.close() }
+        try await viewer.wait { viewer.find(ZoomableImageScrollView.self) != nil }
+        try await viewer.settle()
+        let scroll = try #require(viewer.find(ZoomableImageScrollView.self))
+        try await viewer.press("+", 0x18)
+        try await viewer.wait { abs(scroll.magnification - 1.25) < 0.001 }
+        try await viewer.press("-", 0x1B)
+        try await viewer.press("-", 0x1B)
+        try await viewer.wait { scroll.magnification == 1 }
+    }
+
+    @Test func spaceClosesAPhotoButNotWhileItIsStillHeld() async throws {
+        let viewer = try await ViewerHarness.photos(1)
+        defer { viewer.close() }
+        try await viewer.settle()
+        try await viewer.press(" ", KeyCode.space, repeated: true)
+        #expect(viewer.shown.closed == 0)
+        try await viewer.press(" ", KeyCode.space)
+        #expect(viewer.shown.closed == 1)
+    }
+
+    @Test func spacePausesAndPlaysAVideoAndPlusLeavesItAlone() async throws {
+        let viewer = try await ViewerHarness([testPhoto(1, "v.mov", kind: .video)]) { try writeSilence(to: $0) }
+        defer { viewer.close() }
+        try await viewer.wait { (viewer.find(VideoPlayerContainerView.self)?.playerView.player?.rate ?? 0) > 0 }
+        let player = try #require(viewer.find(VideoPlayerContainerView.self)?.playerView.player)
+        try await viewer.press(" ", KeyCode.space)
+        #expect(player.rate == 0)
+        try await viewer.press("+", 0x18)
+        try await viewer.press(" ", KeyCode.space)
+        #expect(player.rate > 0)
+        #expect(viewer.shown.closed == 0)
     }
 }

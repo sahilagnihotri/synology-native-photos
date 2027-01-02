@@ -82,8 +82,8 @@ enum VideoTempFilename {
 }
 
 /// Hosts an `AVPlayerView` with Apple's own standard playback controls
-/// (play/pause, scrubber, volume) plus a hidden error overlay shown when
-/// playback cannot start. Read-only: never uploads or mutates anything, only
+/// (play/pause, scrubber, volume) plus a hidden error overlay with a Retry
+/// button, shown when playback cannot start, and a spinner while it loads. Read-only: never uploads or mutates anything, only
 /// plays back a local file or (once a working Streaming method is found) a
 /// remote URL.
 final class VideoPlayerContainerView: NSView {
@@ -121,8 +121,33 @@ final class VideoPlayerContainerView: NSView {
         return label
     }()
 
+    private(set) lazy var retryButton: NSButton = {
+        let button = NSButton(title: "Retry", target: self, action: #selector(retry))
+        button.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.bezelStyle = .push
+        button.setAccessibilityIdentifier("detail.video.retry")
+        return button
+    }()
+
+    /// Runs when the user clicks Retry.
+    var onRetry: (() -> Void)?
+
+    @objc private func retry() { onRetry?() }
+
+    private let spinner: NSProgressIndicator = {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.isDisplayedWhenStopped = false
+        // It is on black in light mode too.
+        spinner.appearance = NSAppearance(named: .darkAqua)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.setAccessibilityIdentifier("detail.video.loading")
+        return spinner
+    }()
+
     private lazy var errorStack: NSStackView = {
-        let stack = NSStackView(views: [errorIcon, errorTitle, errorMessage])
+        let stack = NSStackView(views: [errorIcon, errorTitle, errorMessage, retryButton])
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 12
@@ -136,12 +161,15 @@ final class VideoPlayerContainerView: NSView {
         super.init(frame: frameRect)
         playerView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(playerView)
+        addSubview(spinner)
         addSubview(errorStack)
         NSLayoutConstraint.activate([
             playerView.leadingAnchor.constraint(equalTo: leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: trailingAnchor),
             playerView.topAnchor.constraint(equalTo: topAnchor),
             playerView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
             errorStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             errorStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             errorStack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
@@ -154,13 +182,22 @@ final class VideoPlayerContainerView: NSView {
 
     /// Shows the error overlay with `message`. Safe to call repeatedly.
     func showError(_ message: String) {
+        spinner.stopAnimation(nil)
         errorMessage.stringValue = message
         errorStack.isHidden = false
     }
 
-    /// Hides the error overlay (a fresh load starting, or playback becoming
-    /// ready).
+    var isShowingError: Bool { !errorStack.isHidden }
+
+    /// A fresh load started: no error, and a spinner until it ends.
+    func showLoading() {
+        errorStack.isHidden = true
+        spinner.startAnimation(nil)
+    }
+
+    /// Hides the error overlay and the spinner (there is something to play).
     func hideError() {
+        spinner.stopAnimation(nil)
         errorStack.isHidden = true
     }
 }
@@ -241,6 +278,7 @@ struct DetailVideoPlayerView: NSViewRepresentable {
     /// re-downloading the whole original every time.
     let originalCache: OriginalImageCache
     let synoToken: String?
+    let playback: DetailVideoPlayback
 
     /// Ensures a `.localFile` playback source points at a file whose
     /// extension AVFoundation can dispatch a container decoder from. The
@@ -327,45 +365,15 @@ struct DetailVideoPlayerView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: VideoPlayerContainerView, context: Context) {
-        guard context.coordinator.lastAssetId != asset.id else { return }
-        context.coordinator.lastAssetId = asset.id
-        // Stop whatever the previous asset was playing before loading the
-        // next one, matching Photos' own behavior of not letting a previous
-        // video keep playing audio once you've paged away. Drop the old
-        // status observation too, so a late failure callback for the previous
-        // item never flashes an error over the new one.
-        context.coordinator.statusObservation?.invalidate()
-        context.coordinator.statusObservation = nil
-        nsView.playerView.player?.pause()
-        nsView.playerView.player = nil
-        nsView.hideError()
-
+        playback.view = nsView
+        guard !context.coordinator.isShowing(asset.id) else { return }
         let a = asset, s = space, c = client, token = synoToken
         let cache = self.cache
         let originalCache = self.originalCache
-        let coordinator = context.coordinator
-        coordinator.loadTask?.cancel()
-        coordinator.loadTask = Task {
-            do {
-                let playable = try await DetailVideoPlayerView.resolvePlayableSource(
-                    asset: a, space: s, client: c, originalCache: originalCache, cache: cache)
-                guard coordinator.isShowing(a.id), !Task.isCancelled else { return }
-                let urlAsset = VideoPlaybackAssetBuilder.makeAsset(source: playable, synoToken: token)
-                let item = AVPlayerItem(asset: urlAsset)
-                let player = AVPlayer(playerItem: item)
-                await MainActor.run {
-                    guard coordinator.isShowing(a.id), !Task.isCancelled else { return }
-                    nsView.hideError()
-                    coordinator.observeStatus(of: item, in: nsView)
-                    nsView.playerView.player = player
-                    player.play()
-                }
-            } catch {
-                await MainActor.run {
-                    guard coordinator.isShowing(a.id), !Task.isCancelled else { return }
-                    nsView.showError(DetailVideoPlayerView.message(for: error))
-                }
-            }
+        context.coordinator.load(a.id, in: nsView) {
+            let playable = try await DetailVideoPlayerView.resolvePlayableSource(
+                asset: a, space: s, client: c, originalCache: originalCache, cache: cache)
+            return AVPlayerItem(asset: VideoPlaybackAssetBuilder.makeAsset(source: playable, synoToken: token))
         }
     }
 
@@ -373,47 +381,86 @@ struct DetailVideoPlayerView: NSViewRepresentable {
         // Stop a download that is still running from starting playback into a
         // view that is gone.
         coordinator.invalidate()
-        coordinator.statusObservation?.invalidate()
-        coordinator.statusObservation = nil
+        nsView.onRetry = nil
         nsView.playerView.player?.pause()
         nsView.playerView.player = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    /// Tracks which asset the hosted player is currently showing, the same
-    /// pattern `DetailQuickLookView.Coordinator` uses, so a redundant
+    /// Tracks which asset the hosted player is currently showing, so a redundant
     /// SwiftUI re-render (paging did not actually change) does not restart
-    /// playback or re-download the file. Also owns the KVO observation that
-    /// turns an `AVPlayerItem` playback failure into a visible error.
+    /// playback or re-download the file. Runs the loads, of which only the
+    /// newest may show its result, and owns the KVO observation that turns an
+    /// `AVPlayerItem` playback failure into a visible error.
+    @MainActor
     final class Coordinator {
         var lastAssetId: Int64?
-        var statusObservation: NSKeyValueObservation?
+        private var statusObservation: NSKeyValueObservation?
         /// The in-flight download/prepare task for `lastAssetId`.
         var loadTask: Task<Void, Never>?
+        /// Counts the loads. The number of the newest one is its right to
+        /// touch the view.
+        private var generation = 0
 
         /// True while the hosted view is still showing asset `id`.
         func isShowing(_ id: Int64) -> Bool { lastAssetId == id }
 
-        /// The view was dismantled: forget the asset (so any late completion
-        /// fails `isShowing`) and cancel the pending load.
+        /// The view was dismantled: forget the asset and cancel the pending
+        /// load, whose late result is then ignored.
         func invalidate() {
+            generation += 1
             lastAssetId = nil
             loadTask?.cancel()
             loadTask = nil
+            statusObservation?.invalidate()
+            statusObservation = nil
+        }
+
+        /// Stops what `view` plays or loads, then plays what `makeItem`
+        /// returns. The Retry button of an error does all of it again.
+        func load(
+            _ id: Int64, in view: VideoPlayerContainerView,
+            makeItem: @escaping @MainActor () async throws -> AVPlayerItem
+        ) {
+            invalidate()
+            lastAssetId = id
+            let mine = generation
+            // A previous video must not go on playing its sound.
+            view.playerView.player?.pause()
+            view.playerView.player = nil
+            view.showLoading()
+            view.onRetry = { [weak self, weak view] in
+                guard let self, let view, generation == mine else { return }
+                load(id, in: view, makeItem: makeItem)
+            }
+            loadTask = Task { [weak self, weak view] in
+                do {
+                    let item = try await makeItem()
+                    guard let self, let view, generation == mine else { return }
+                    let player = AVPlayer(playerItem: item)
+                    view.hideError()
+                    observeStatus(of: item, in: view)
+                    view.playerView.player = player
+                    player.play()
+                } catch {
+                    guard let self, let view, generation == mine else { return }
+                    view.showError(DetailVideoPlayerView.message(for: error))
+                }
+            }
         }
 
         /// Observes `item.status`: a `.failed` transition (undecodable or
         /// unreachable media) shows the error overlay, `.readyToPlay` hides
         /// it. KVO callbacks can arrive off the main thread, so UI work is
-        /// hopped to main.
-        func observeStatus(of item: AVPlayerItem, in view: VideoPlayerContainerView) {
-            statusObservation?.invalidate()
-            statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak view] observedItem, _ in
+        /// hopped to main, where a newer load may have come first.
+        private func observeStatus(of item: AVPlayerItem, in view: VideoPlayerContainerView) {
+            let mine = generation
+            statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self, weak view] observedItem, _ in
                 let status = observedItem.status
                 let errorText = observedItem.error?.localizedDescription
                 DispatchQueue.main.async {
-                    guard let view else { return }
+                    guard let self, let view, self.generation == mine else { return }
                     switch status {
                     case .failed:
                         view.showError(errorText ?? "This video could not be played.")
@@ -425,5 +472,24 @@ struct DetailVideoPlayerView: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+/// The video on screen, for the keys of the viewer.
+@MainActor
+final class DetailVideoPlayback {
+    weak var view: VideoPlayerContainerView?
+
+    /// False while it loads, after a failure, and when no video is on screen.
+    var isReady: Bool { view?.playerView.player != nil && view?.isShowingError == false }
+
+    func playOrPause() {
+        guard isReady, let player = view?.playerView.player else { return }
+        guard player.rate == 0 else { return player.pause() }
+        // At the end `play` alone does nothing.
+        if let end = player.currentItem?.duration, end.isNumeric, player.currentTime() >= end {
+            player.seek(to: .zero)
+        }
+        player.play()
     }
 }

@@ -718,6 +718,8 @@ struct DetailViewerHost: View {
     /// image view. Reset to fit on every paging move so a new photo always
     /// opens fitted, matching Photos.
     @State private var magnification: CGFloat = DetailZoomModel.fitScale
+    /// Lets Space reach the video on screen.
+    @State private var playback = DetailVideoPlayback()
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -736,7 +738,8 @@ struct DetailViewerHost: View {
                             client: client,
                             cache: cache,
                             originalCache: originalCache,
-                            synoToken: synoToken)
+                            synoToken: synoToken,
+                            playback: playback)
                     } else {
                         DetailQuickLookView(
                             asset: asset,
@@ -873,7 +876,7 @@ struct DetailViewerHost: View {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        guard let action = DetailKeyMapper.action(for: event) else { return false }
+        guard let action = DetailKeyMapper.action(for: event, isVideoReady: playback.isReady) else { return false }
         switch action {
         case .close:
             // Escape, Space, or Cmd+Up returns to the grid, the mirror of the
@@ -896,7 +899,24 @@ struct DetailViewerHost: View {
         case .delete:
             requestDeleteCurrent()
             return true
+        case .zoomIn:
+            zoom(by: DetailZoomModel.keyStep)
+            return true
+        case .zoomOut:
+            zoom(by: 1 / DetailZoomModel.keyStep)
+            return true
+        case .playOrPause:
+            playback.playOrPause()
+            return true
+        case .ignore:
+            return true
         }
+    }
+
+    /// Photos only, like the slider.
+    private func zoom(by factor: CGFloat) {
+        guard let asset = assetAt(currentIndex), asset.mediaKind != .video else { return }
+        magnification = DetailZoomModel.clamp(magnification * factor)
     }
 
     /// Routes a delete gesture (toolbar Delete button or Delete/Cmd-Delete
