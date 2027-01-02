@@ -110,6 +110,37 @@ final class SearchSession {
     }
 }
 
+/// The photo in the viewer, when the list behind it changes.
+enum OpenPhoto {
+    /// After a delete. In an open map group every place shifts, so the viewer
+    /// closes whatever was deleted.
+    static func closes(open: Int64?, deleted: [Int64], inMapGroup: Bool) -> Bool {
+        inMapGroup || open.map(deleted.contains) == true
+    }
+
+    /// After a list was read again that says nothing about what moved.
+    static func stays(before: Int64?, now: Int64?) -> Bool { before == now }
+
+    /// After an album or a favorite changed.
+    static func closes(after change: CollectionsController.Change, shown: DiscoveryCollection?) -> Bool {
+        change.affects(shown) && change.photosMayBeGone
+    }
+}
+
+/// Which photos an action gets.
+enum ActionTarget: Equatable {
+    case nothing
+    case open(Asset)
+    case selection
+
+    /// The photo in the viewer goes before the selection in the grid under it,
+    /// also while it is not loaded: an action must not reach other photos.
+    static func of(isViewerOpen: Bool, open: Asset?, isPhotoGrid: Bool, hasSelection: Bool) -> ActionTarget {
+        if isViewerOpen { return open.map(ActionTarget.open) ?? .nothing }
+        return isPhotoGrid && hasSelection ? .selection : .nothing
+    }
+}
+
 /// What the library says above the photos when something could not be read.
 enum LibraryProblem: Hashable {
     case sync(String)
@@ -596,10 +627,10 @@ struct LibraryView: View {
         // can open or select other photos meanwhile, so only a photo that was
         // deleted closes the viewer, and the others stay selected.
         .deleteConfirm(deleteController) {
-            if let index = detailIndex, let open = env.dataSource.residentItem(at: index)?.id,
-               deleteController.lastDeletedIds.contains(open) { detailIndex = nil }
+            if OpenPhoto.closes(
+                open: detailIndex.flatMap { env.dataSource.residentItem(at: $0)?.id },
+                deleted: deleteController.lastDeletedIds, inMapGroup: mapClusterAssets != nil) { detailIndex = nil }
             if mapClusterAssets != nil {
-                detailIndex = nil
                 var gone = deleteController.lastDeletedIds
                 // Nobody knows what is gone, so the library has to ask.
                 if deleteController.isOutcomeUnknown {
@@ -1116,7 +1147,8 @@ struct LibraryView: View {
         if let index = detailIndex {
             _ = await env.dataSource.loadToEnd(orTo: index)
             await env.dataSource.ensureLoaded([index])
-            if detailIndex == index, env.dataSource.residentItem(at: index)?.id != open { detailIndex = nil }
+            if detailIndex == index,
+               !OpenPhoto.stays(before: open, now: env.dataSource.residentItem(at: index)?.id) { detailIndex = nil }
         }
         controller.clearSelection()
         await controller.applySnapshot()
@@ -1399,19 +1431,19 @@ struct LibraryView: View {
     /// What applies to the photo in the viewer, or else to the selection.
     private var photoActions: PhotoActions {
         let space = env.dataSource.space, shown = shownCollection
-        let photos: CollectionsController.Photos
-        let hasPhotos: Bool
-        if let detailIndex {
-            let open = env.dataSource.item(at: detailIndex)
-            hasPhotos = open != nil
-            photos = { open.map { [$0] } }
-        } else {
-            hasPhotos = isShowingPhotoGrid && !controller.selection.isEmpty
-            photos = { await selectedPhotos() }
+        let target = ActionTarget.of(
+            isViewerOpen: detailIndex != nil, open: detailIndex.flatMap { env.dataSource.item(at: $0) },
+            isPhotoGrid: isShowingPhotoGrid, hasSelection: !controller.selection.isEmpty)
+        let photos: CollectionsController.Photos = {
+            switch target {
+            case .nothing: nil
+            case .open(let photo): [photo]
+            case .selection: await selectedPhotos()
+            }
         }
         let can = PhotoActionAvailability.compute(
             // Not for photos that are being deleted.
-            hasPhotos: hasPhotos && deleteController.progressText == nil, space: space, collection: shown,
+            hasPhotos: target != .nothing && deleteController.progressText == nil, space: space, collection: shown,
             albumCanChange: tilesModel?.tiles.first { $0.collection == shown }?.canChange ?? false)
         var actions = PhotoActions()
         if can.canSaveCopy { actions.saveCopy = { Task { await saveCopy.save(in: space, photos: photos) } } }
@@ -1441,7 +1473,7 @@ struct LibraryView: View {
             }
         }
         if change.affects(shownCollection) {
-            if change.photosMayBeGone { detailIndex = nil }
+            if OpenPhoto.closes(after: change, shown: shownCollection) { detailIndex = nil }
             await refreshCurrentGrid()
         }
     }

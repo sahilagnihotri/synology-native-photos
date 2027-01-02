@@ -372,6 +372,65 @@ struct AppEnvironmentTests {
     }
 }
 
+struct OpenPhotoTests {
+    @Test func aDeleteClosesTheViewerOnlyOnThatPhotoOrInAMapGroup() {
+        #expect(OpenPhoto.closes(open: 2, deleted: [1, 2], inMapGroup: false))
+        #expect(!OpenPhoto.closes(open: 3, deleted: [1, 2], inMapGroup: false))
+        #expect(!OpenPhoto.closes(open: nil, deleted: [1, 2], inMapGroup: false))
+        #expect(OpenPhoto.closes(open: 3, deleted: [1, 2], inMapGroup: true))
+    }
+
+    @Test func aListReadAgainKeepsTheViewerOnlyOnTheSamePhoto() {
+        #expect(OpenPhoto.stays(before: 1, now: 1))
+        #expect(!OpenPhoto.stays(before: 1, now: 2))
+        #expect(!OpenPhoto.stays(before: 1, now: nil))
+    }
+
+    @Test func anAlbumChangeClosesTheViewerOnlyWhenPhotosLeftTheAlbumOnScreen() {
+        let left = CollectionsController.Change.albums(id: 5, photosLeft: true)
+        #expect(OpenPhoto.closes(after: left, shown: .album(id: 5)))
+        #expect(!OpenPhoto.closes(after: left, shown: .album(id: 6)))
+        #expect(!OpenPhoto.closes(after: left, shown: nil))
+        #expect(!OpenPhoto.closes(after: .albums(id: 5, photosLeft: false), shown: .album(id: 5)))
+        #expect(OpenPhoto.closes(after: .favorites(photosLeft: true), shown: .favorites))
+    }
+}
+
+/// In the real view: a wrong target would change photos that nobody chose.
+@MainActor
+struct ActionTargetTests {
+    private func addToFavorites(_ library: HostedLibrary, _ controller: PhotoGridController) async throws {
+        let item = try #require(controller.photoMenuItems?().first { $0.title == "Add to Favorites" })
+        _ = item.target?.perform(item.action, with: item)
+        let before = library.fake.collectionCalls.count
+        #expect(await HostedLibrary.becomes { library.fake.collectionCalls.count > before })
+        #expect(await HostedLibrary.becomes { library.status.begin() })
+        library.status.finish()
+    }
+
+    @Test func anActionGetsTheOpenPhotoAndOtherwiseTheSelection() async throws {
+        let library = try await HostedLibrary(photos: 12); defer { library.close() }
+        let controller = try await library.controller()
+        #expect(await HostedLibrary.becomes { controller.photoMenuItems != nil && library.env.dataSource.item(at: 5) != nil })
+        #expect(controller.photoMenuItems?().isEmpty == true, "nothing is selected")
+
+        controller.selection.click(3)
+        try await addToFavorites(library, controller)
+        controller.onOpenDetail?(5)
+        try await addToFavorites(library, controller)
+        controller.onClearSelection?()
+        try await addToFavorites(library, controller)
+        #expect(library.fake.collectionCalls == [.favorite([3], true), .favorite([5], true), .favorite([3], true)])
+    }
+
+    @Test func aPhotoThatIsNotLoadedGetsNoActionInsteadOfTheSelection() {
+        #expect(ActionTarget.of(isViewerOpen: true, open: nil, isPhotoGrid: true, hasSelection: true) == .nothing)
+        #expect(ActionTarget.of(isViewerOpen: false, open: nil, isPhotoGrid: true, hasSelection: true) == .selection)
+        #expect(ActionTarget.of(isViewerOpen: false, open: nil, isPhotoGrid: false, hasSelection: true) == .nothing)
+        #expect(ActionTarget.of(isViewerOpen: false, open: nil, isPhotoGrid: true, hasSelection: false) == .nothing)
+    }
+}
+
 struct LibraryProblemTests {
     private func shown(
         library: Bool = true, filtered: Bool = false, photos: Bool = true, sync: String? = "No answer.",
