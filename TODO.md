@@ -87,6 +87,10 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 - [ ] NET-4 (low): not testable without a Windows PC: a sign out while the save window
   is open (the pickers cannot be replaced by a test there), the focus taken from an
   open menu, and the Windows half of the drag fix in `d97596a`.
+- [ ] MAC-27 (medium, touches delete, found by reading): in an album or a search, which
+  are read live from the NAS, a Shift range over rows that were never loaded takes
+  whatever the NAS has at those places later. The local index has the same gap as RR-5
+  in `tasks.md`, which is being fixed.
 - [ ] MAC-26 (decision for Sahil): signing in again by itself after a session expired
   needs the password, which is not stored. Running assumption: leave it, the form asks
   for the password and no code.
