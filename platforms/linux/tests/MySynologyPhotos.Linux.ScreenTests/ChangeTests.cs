@@ -163,6 +163,51 @@ public partial class AlbumScreens
         Assert.False(Shown());
     });
 
+    [Fact]
+    public Task A_photo_restored_from_Recently_Deleted_is_on_the_map_again() => RunHeld(async (s, gates) =>
+    {
+        async Task OpenMarker()
+        {
+            await s.Click("Nav.Map");
+            await s.Text("*photos with a location");
+            (await s.Find("Map")).Focus();
+            s.Press(Key.N);
+            s.Press(Key.Enter);
+            await s.Text("*photos on the map");
+            await s.Until(() => s.Photos.Length > 3, "photos");
+            s.Frame();
+        }
+        await OpenMarker();
+        var (before, photo) = (Number(s), s.Photos[1].Asset!);
+        s.Click(s.Photos[1]);
+        s.Press(Key.Delete);
+        await s.Click("Dialog.Action");
+        await Toast(s, "1 item deleted");
+        await s.Until(() => Number(s) != before, "one photo less");
+
+        await s.Click("Nav.Trash");
+        await s.Until(() => s.Services.Trash.Items.Any(i => i.filename == photo.filename), "the photo in the bin");
+        await s.Services.Trash.RestoreAsync(s.Services.Trash.Items.Where(i => i.recyclePath.Contains($"/{photo.id}/")));
+        await s.Until(() => !s.Services.Sync.IsRunning, "the sync");
+        Assert.Contains(s.Services.Client.Local(c => c.LocatedAssets(Space.Personal)).Result, a => a.id == photo.id);
+        await OpenMarker();
+        await s.Until(() => Number(s) == before, "all photos of the marker");
+        Assert.Contains(s.Photos, p => p.Asset!.id == photo.id);
+    });
+
+    [Fact]
+    public Task A_sign_out_during_a_drag_hands_over_nothing_and_tells_the_next_user_nothing() => Screen.Run(async s =>
+    {
+        var photo = s.Photos[1].Asset!;
+        await s.Services.Originals.GetAsync(Space.Personal, photo);
+        var actions = new PhotoActions(s.Window, s.Services);
+        using (var data = await actions.OfferAsync(Space.Personal, [photo])) Assert.NotNull(data); // without a sign out it works
+        var drag = actions.OfferAsync(Space.Personal, [photo]);
+        s.Services.SignIn.SessionLost(); // before the answer can arrive: it needs this thread
+        Assert.Null(await drag);
+        Assert.Null(Toast(s));
+    });
+
     private static async Task DeleteFirst(Screen s)
     {
         s.Click(s.Photos[0]);

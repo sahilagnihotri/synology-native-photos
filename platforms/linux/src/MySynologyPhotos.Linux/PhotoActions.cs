@@ -286,13 +286,15 @@ public sealed class PhotoActions(MainWindow window, Services services)
     {
         if (assets.Count == 0 || !CanDrag(assets.Count)) return null;
         if (!services.Originals.AreHere(space, assets)) { FetchForDrag(space, assets); return null; }
+        var account = services.Delete.Account;
         try
         {
             var data = new DataTransfer();
             foreach (var path in await services.Originals.CopyToDragAsync(space, assets))
                 if (await window.StorageProvider.TryGetFileFromPathAsync(path) is { } file) data.Add(DataTransferItem.CreateFile(file));
-            return data;
+            return account == services.Delete.Account ? data : null;
         }
+        catch (Exception) when (account != services.Delete.Account) { return null; } // signed out: no message for the next user
         catch (Exception e) { window.ShowToast(e.UserMessage("Could not hand over the originals."), Severity.Error); return null; }
     }
 

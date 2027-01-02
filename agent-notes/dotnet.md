@@ -38,3 +38,34 @@ Windows and Linux apps. The WinUI app cannot be compiled on this machine: every 
 - Cannot be tested here: the same on Windows. `SaveCopiesAsync` of that app uses the Windows App
   SDK pickers directly, so it needs a Windows PC, and a picker that a test can replace, as
   `MainWindow.Pickers` is on Linux. Taking the focus from an open menu there needs Windows too.
+
+## Trap: a test that failed only in the full run was an old build
+
+- After a mutation run the work volume still held a changed `MySynologyPhotos.Core.dll`. `rsync -a`
+  puts the old file times back, so MSBuild sees no newer source and keeps the changed build, although
+  the sources are equal. Delete `build/linux/dotnet` in the volume after every mutation run.
+- The app and the test were right: with that folder deleted, all 120 screen tests passed.
+
+## Critical read of DeleteModel, PhotoActions and OriginalsStore
+
+Fixed, each with a test that fails without the fix:
+- A photo that was deleted and then restored from Recently Deleted under the same id stayed hidden in
+  its map marker until the next sign out. The list of hidden ids is now emptied when the map opens,
+  because the map reads the library then. Not known: whether a real NAS keeps the id.
+- A sign out while a drag makes its copies: the drag still got an answer, or the next user an error
+  message. On Windows the files are asked for only at the drop, so old ids could be loaded with the
+  session of the next user. That Windows part is not compiled and has no test.
+- "Open in default app": a copy that failed left its folder, perhaps with a part of the photo.
+
+Found by reading only, not fixed and not reproduced:
+- `CopyAsNew` checks for the name and then copies. Two "Save a copy" into one folder at the same
+  time can pick the same name: the second one stops with an error. Nothing is replaced.
+- A "Save a copy" that fails halfway (full disk) can leave a part of the file under its real name.
+- An undo that fails halfway reports no restored ids, so a photo that is back stays hidden in the
+  open marker until the map is opened again.
+- After a delete without an answer, `SyncAsync` can return a sync that began before the delete. What
+  is gone then leaves the grid only with the next sync.
+- The title of a marker keeps its old number of photos after some left. The status line is right.
+
+No fault found: the account checks between the parts of a delete, a late undo or bin list of another
+account, a download that ends after a sign out.

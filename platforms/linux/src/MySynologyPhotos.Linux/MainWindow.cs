@@ -355,6 +355,7 @@ public sealed class MainWindow : Window
             case "Favorites": ShowPhotos("Favorites", new PhotoQuery.Collection(new DiscoveryCollection.Favorites())); break;
             case "Map":
                 var space = _space;
+                _gone.Clear(); // the map reads the library now, where a restored photo can be back
                 ShowPage(new MapPage(_services, space, (title, assets) => OpenByHand("Map", title, new PhotoQuery.Fixed(space, assets))));
                 break;
             case "Trash": ShowPage(new RecentlyDeletedPage(_services, this)); break;

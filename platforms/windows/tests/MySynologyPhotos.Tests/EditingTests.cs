@@ -64,6 +64,14 @@ public sealed class OriginalsStoreTests : IDisposable
         Assert.False(File.Exists(copy));
     }
 
+    [Fact]
+    public async Task A_copy_for_another_program_that_fails_leaves_nothing()
+    {
+        var tooLong = Make.Asset(1, new string('a', 300) + ".jpg"); // no disk takes this name
+        await Assert.ThrowsAnyAsync<IOException>(() => _store.CopyToOpenAsync(Space.Personal, tooLong));
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_cache, "opened")));
+    }
+
 #if WINDOWS // elsewhere an open file can be deleted
     [Fact]
     public async Task A_copy_that_is_still_open_does_not_keep_the_others()

@@ -51,7 +51,8 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
         lock (_running) account = _account;
         var source = await GetAsync(space, asset).ConfigureAwait(false);
         var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_opened, Guid.NewGuid().ToString("N"))).FullName, CopyName(asset));
-        await Task.Run(() => File.Copy(source, target)).ConfigureAwait(false);
+        try { await Task.Run(() => File.Copy(source, target)).ConfigureAwait(false); }
+        catch { LocalFiles.TryDeleteFolder(Path.GetDirectoryName(target)!); throw; }
         lock (_running) if (account == _account)
         {
             File.SetAttributes(target, FileAttributes.ReadOnly);

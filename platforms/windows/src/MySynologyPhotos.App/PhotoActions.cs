@@ -286,14 +286,18 @@ public sealed class PhotoActions(MainWindow window, Services services)
         if (!CanDrag(assets.Count)) return false;
         if (!services.Originals.AreHere(space, assets)) { FetchForDrag(space, assets); return false; }
         data.RequestedOperation = DataPackageOperation.Copy;
+        var account = services.Delete.Account;
         Task<IStorageItem[]>? files = null; // some programs ask more than once
         data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
         {
             var deferral = request.GetDeferral();
             try
             {
+                // Asked for only at the drop. The ids mean other photos to the next account.
+                if (account != services.Delete.Account) return;
                 request.SetData(await (files ??= Files()));
             }
+            catch (Exception) when (account != services.Delete.Account) { } // signed out: no message for the next user
             catch (Exception e)
             {
                 files = null;
