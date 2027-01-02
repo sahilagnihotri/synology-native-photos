@@ -28,6 +28,9 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
 - [ ] MAC-23 (low): on Windows and Linux a delete can start while an undo still
   restores, because `Undo()` in both `PhotoActions.cs` takes no turn. The core runs
   one after the other and never for another account, so nothing is lost.
+- [ ] MAC-24 (low): when the NAS does not answer a delete inside an open map group
+  on Windows or Linux, the library syncs but the group shows the photos until it is
+  opened again. The Mac asks the library (`MapModel.gone`).
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
 - [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; originals are

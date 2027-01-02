@@ -14,6 +14,7 @@ Completed work with commit hashes. Newest at top.
   Windows and Linux delete in parts of 100, check the bin again after the question,
   and sync when the NAS did not answer. Found by the review and older than this work:
   a delete that waited for another one could run with the session of the next user.
+  A gap that is gone a moment later does not use up the undo (`333860f`).
 - Save a Copy on Windows and Linux knows rare formats: MAC-21 (`2930ad2`).
 - Delete and undo: R5-3, R5-8, R5-10, R5-11 (`e8ed3a3`). A delete acts on exactly
   the photos that were selected or on none. Undo restores a file only when one
