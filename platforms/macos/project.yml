@@ -19,6 +19,12 @@ settings:
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: "Apple Development"
     DEVELOPMENT_TEAM: "5W67TF3579"
+  configs:
+    Release:
+      # Takes the debug entries out of the app, which name the folders of the
+      # build machine. The dSYM is made before that.
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_STYLE: debugging
 targets:
   PhotosCore:
     type: framework
