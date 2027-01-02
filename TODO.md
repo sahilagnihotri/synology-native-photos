@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: editor guard. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
+Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
 
 ## 2027-01-02: the Mac app gets on par with Windows
 
@@ -15,7 +15,10 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   real NAS, only with unit tests and a fake core (as REV-F7). Try: delete more
   than 100 photos and undo, sync with a selection and an open photo, sign out and
   in as another user, save a turned panorama, browse during a Refresh, open
-  a large video, change an album and a favorite, Save a Copy.
+  a large video, change an album and a favorite, Save a Copy. Editor: Quit with
+  unsaved edits and during a save, Tab through the crop handles, Escape, the
+  questions and Try Again. Change the sidebar row, search and filter with a photo
+  open. Drag a photo and a video to the Finder. Arrow keys in Recently Deleted.
 - [ ] MAC-5 (medium, touches delete): undo on Windows and Linux. The core lists
   at most 5000 files of the recycle bin (`MAX_FILES` in `recycle.rs`), and skips
   without a word what it cannot read or what is deeper than 6 folders. `DeleteModel`
@@ -43,8 +46,8 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
 - [ ] MAC-12 (low): Save a Copy can remove the file of the core that a drag to
   the Finder or the viewer is about to copy. That one then fails, a second try works.
 - [ ] MAC-13 (low): the wiring in `RootView` has no test: which photos an action
-  gets, when the viewer closes after a delete, the sync that leaves lists of the
-  NAS alone. Also no UI test for the album dialogs, the banner and the folder panel.
+  gets, when the viewer closes, the sync that leaves lists of the NAS alone, the
+  sync notice, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
 - [ ] MAC-14 (low): a request that runs when the user cancels an action goes on
   in the background until the NAS answers, unseen.
 - [ ] MAC-15 (low): when the NAS does not answer a delete inside a map cluster,
@@ -55,6 +58,13 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   is imported, which can take long the first time. The core allows one at a time.
 - [ ] MAC-18 (low): no own text when the Shared Space is turned off (error 801),
   as Windows has. The Mac shows the general error.
+- [ ] MAC-19 (low): a session that is lost while the editor is open drops the
+  unsaved edits without a question. The sign in screen takes the place of the library.
+- [ ] MAC-20 (low): Clear Cache while a photo or a video loads ends that load with
+  an error. Try Again helps.
+- [ ] MAC-21 (low): Save a Copy on Windows and Linux names formats that are not in
+  its list `.jpg`, for example `.psd`, `.jxl` and rare raw files. The list is in
+  `OriginalsStore.cs`, the Mac has the longer one in `CopyFile.swift`.
 
 ## 2026-12-31: Linux app 1.0.0
 

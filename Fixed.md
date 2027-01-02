@@ -18,6 +18,12 @@ Completed work with commit hashes. Newest at top.
   a map cluster shows the cluster again, and the filter button shows what is
   applied, not what is only chosen. These two have no test, they are in the view.
 - Editor: R4-9 (`d9b134c`), full size panoramas (`5a24cca`, `1324e1e`).
+- The editor asks before Close, Quit, Sign Out or another sidebar row drops edits,
+  and stays open during a save. A turn keeps the crop, the arrow keys move it
+  (`73abb5d`, `95fcb41`, `5a51c29`).
+- Dragging out never replaces a file, uses an original that is here already, says
+  when it failed and never makes a file that macOS would run (`54a4e3a`, `5e3d91a`,
+  `2798d17`, `32a2188`). Two opens of a video share one download (`25ddbdf`).
 - R4-13, and the memory limit of the originals had no effect (`4975dbf`). R2-9 was
   fixed before: a video is looked up in that cache first.
 - Albums, favorites and Save a Copy (ALB-1: `13bf023`, `9f29954`, `d86b1a0`,
@@ -37,8 +43,8 @@ Completed work with commit hashes. Newest at top.
   switch of the space during an import failed at once.
 - WIN-4: the whole gate on the Mac. `scripts/ci/ci.sh all` passed for the format,
   clippy, Rust (515 tests) and the scripts. Its Swift stage cannot run in the agent
-  sandbox (MAC-3), so the same tests ran with `xcodebuild test`: 683 passed, none
-  skipped, at `f01c1f1`. No UI tests.
+  sandbox (MAC-3), so the same tests ran with `xcodebuild test`: 723 passed, none
+  skipped, in Debug and with the optimizer on, at `32a2188`. The Release app builds without a warning from the code. No UI tests.
 - Every test run has Keychain entries of its own (`b881d41`). Before, a run hung
   for minutes in a sign in test.
 - New tests were run against copies without the fixes and failed there, except:

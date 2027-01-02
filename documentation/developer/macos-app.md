@@ -152,7 +152,7 @@ The main objects:
 | `Grid/GridAccessibility.swift` | Texts for VoiceOver | `GridAccessibility` |
 | `Grid/DateSectionHeaderView.swift`, `Grid/DateScrubberView.swift` | Header of a day, and the month shown while scrolling | `DateSectionHeaderView`, `DateScrubberView` |
 | `Grid/DeleteController.swift` | Delete, its confirmation, undo | `DeleteController`, `DeleteConfirmModifier` |
-| `Grid/PhotoDragExport.swift` | Drag of an original to the Finder | `PhotoDragExport`, `PhotoExportPromiseDelegate` |
+| `Grid/PhotoDragExport.swift` | Drag of an original to the Finder, from the cache when it is there | `PhotoDragExport`, `PhotoExportPromiseDelegate`, `DragExportFailures` |
 | `Grid/ImportProgressView.swift` | Progress banner. `PhotoGridScreen`, the view that shows it, is not used by the app | `ImportProgressView`, `PhotoGridScreen` |
 | `Grid/EmptyLibraryView.swift` | Shown for an empty library | `EmptyLibraryView` |
 
@@ -165,7 +165,7 @@ The main objects:
 | `Detail/DetailKeyAction.swift` | Keys of the viewer | `DetailKeyAction`, `DetailKeyMapper` |
 | `Detail/DetailPagingModel.swift`, `Detail/DetailZoomModel.swift` | Previous and next, zoom limits of 1 to 8 times | `DetailPagingModel`, `DetailZoomModel` |
 | `Detail/AssetInfoFormatter.swift` | Texts of the info panel | `AssetInfoFields` |
-| `Detail/PhotoEditorModel.swift` | State of the editor, saving, name of the new file | `PhotoEditorModel` |
+| `Detail/PhotoEditorModel.swift` | State of the editor, saving, name of the new file. The question before Quit, Sign Out or another sidebar row drops edits | `PhotoEditorModel`, `EditorQuitGuard` |
 | `Detail/PhotoEditorView.swift` | The editor and its crop frame | `PhotoEditorView` |
 | `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop and rotate | `CropRotateMath`, `PhotoTransformRenderer` |
 | `Thumbnails/ThumbnailCache.swift` | Decoded thumbnails in memory | `ThumbKey`, `ThumbnailCache` |
@@ -526,6 +526,7 @@ automatic test clicks through the real app. After a change to a screen, try it b
 | The question before a delete | `confirmMessage` in `Grid/DeleteController.swift`. Its tests check the wording |
 | Cache limits | `CacheSizeDefaults` in `Settings/CacheSettingsStore.swift` |
 | A new filter | `FilterQuery`, `QuickFilterModel` and `QuickFilterBarView`, then `setFilter` in `WindowedDataSource` and the core |
+| Which file types keep their extension when they leave the app | `extensions` in `Actions/CopyFile.swift` |
 | The name of an edited photo | `editedFilename` in `Detail/PhotoEditorModel.swift` |
 | A new call to the NAS | Rust first: `core/synology-api`, then `core/photoscore`. Then `make xcframework`, a method in `PhotosCoreClient` and in `FakePhotosCore`. The bindings of the other apps change too |
 | The API versions in the About window | `knownApiVersions` in `About/AboutInfo.swift`, together with `documentation/synology-api-versions.md` |
