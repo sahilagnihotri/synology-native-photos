@@ -66,10 +66,12 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   not confirm" on the Mac and is dropped on Windows and Linux. The core repeats the
   clear at the next start and sign in. Needs its own error, together with REV-F5 and
   the outdated doc comment of `sign_out`, in one change of the bindings.
-- [ ] CORE-2 (low): a switch of account without a sign out deletes the rows but does
-  not overwrite them, so old file names can stay readable in the database file.
 - [ ] CORE-3 (low): a sign in right after a sign out during a sync can wait up to 15
   seconds and then say that the store is busy.
+- [ ] CORE-4 (low): clearing the files of the old account runs after the NAS accepted
+  the next sign in, so when it fails the one time code is used up. On Windows a cached
+  file that a program holds open (a video player) makes it fail until that program lets
+  go; the app should say so clearly. Not tried on Windows.
 - [ ] MAC-25 (low): a zoom step of the grid gets slow with the number of DAYS that
   have photos, not with the number of photos: 3 ms for 1 day, about 14 ms for 2,500
   and about 95 ms for 8,000 (100,000 photos, optimized, empty tiles). The time is
@@ -175,7 +177,6 @@ Dispatch state and owned paths are in `tasks.md`.
   with evidence and suggested fixes:
   `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
-  - [ ] R4-10 (medium): Sign-out leaves the local asset index of the previous account on disk and in the running core. Partly done: signing in as another account or NAS now clears the index (`5945810`, `0c3271c`). Open: Sign Out itself leaves the index on disk.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
 - [ ] REV-F1 (remainder): a session that expires during use leads back to the
   sign in form on the Mac now (`87bd543`), but nothing signs in again by itself

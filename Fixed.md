@@ -4,6 +4,17 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Sign Out clears the local index, also offline, during a sync and after a crash, R4-10
+  (`7f9288e`), and removes the downloaded files with it before it waits for the NAS, so
+  a quit cannot leave them for the next person, RR-1 (`8f413e3`, found by the review
+  with a failing test). A switch of account clears in the same way and overwrites the
+  old rows, CORE-2 (`04ba1d0`). Workspace: 544 passed, 1 ignored (real NAS), in debug
+  and release. 15 mutations tried on the last two, one led to a dead condition that is
+  gone now.
+- A photo that one sync missed is in its map marker again on Windows and Linux, RR-3
+  (`c8f1333`, 124 screen tests).
+- Mac: unit test runs open temporary folders and settings of their own (`d723624`).
+  Before, the test host opened the real index and cache of the app.
 - Windows and Linux: an undo takes the same turn as every other change, MAC-23
   (`abe019e`). An open map marker drops what the library no longer has, MAC-24
   (`efa330d`). Tests for a sign out while a save window is open or pages load, TEST-2

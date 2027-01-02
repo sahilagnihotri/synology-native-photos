@@ -11,7 +11,7 @@ Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or th
 
 | Worker | Items | Owned paths | Status |
 | --- | --- | --- | --- |
-| core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | in-progress (review findings) |
+| core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | done, final run is left |
 | mac-session | MAC-19, MAC-14, REV-F1, hookups, MAC-13 | `RootView.swift`, `MySynologyPhotosApp.swift`, `Auth/`, `Session/`, `Map/`, `Menu/`, `Sidebar/`, `CoreBridge/` and their tests | in-progress |
 | mac-grid | MAC-16, selection badge, scrubber jump, Home and End, tile size, video length, count | `Grid/`, `Filter/`, `Search/` and their tests | in-progress (review findings) |
 | mac-viewer | crop presets and flip, viewer keys, Retry for a video, swipe paging | `Detail/` and its tests | in-progress |
@@ -23,7 +23,7 @@ Findings of `round-review`, each a fix before this round counts as done:
 
 | ID | Finding | Owner | Status |
 | --- | --- | --- | --- |
-| RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | in-progress |
+| RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | awaiting-verification (`8f413e3`) |
 | RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, then mac-session | in-progress |
 | RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | awaiting-verification (`c8f1333`) |
 | RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | queued |
