@@ -8,6 +8,10 @@ XCF = build/macos/PhotosCore.xcframework
 # the linker warns that every object "was built for newer macOS" than the app.
 export MACOSX_DEPLOYMENT_TARGET ?= 26.0
 
+# No path of the build machine in what is delivered, as on Windows and Linux.
+bindings xcframework: export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=src --remap-path-prefix=$(or $(CARGO_HOME),$(HOME)/.cargo)=cargo
+bindings xcframework: export CFLAGS := -ffile-prefix-map=$(or $(CARGO_HOME),$(HOME)/.cargo)=cargo
+
 .PHONY: test-rust bindings xcframework dmg clean
 
 test-rust:
