@@ -799,6 +799,18 @@ struct PhotoGridControllerTests {
         #expect(canDrag == false)
     }
 
+    /// FR-6: a Shift click took every photo from a place of the list before.
+    @Test func aShiftClickInAnotherListStartsAtTheClickedPhoto() async {
+        let (controller, ds, _) = await pagedController(25, pageSize: 25)
+        controller.selection.click(20)
+        controller.clearSelection()
+        await ds.setFixedAssets(space: .personal, assets: (0..<22).map { asset(Int64(100 + $0)) })
+        await ds.loadWindow(offset: 0, limit: 25)
+        await controller.applySnapshot()
+        controller.selection.shiftClick(3)
+        #expect(controller.selection.selected == [3])
+    }
+
     /// FR-1: the photos that were not loaded were left out of the drag.
     @Test func aDragOfPhotosThatAreNotAllLoadedIsRefusedAndSaysSo() async {
         let (controller, ds, fake) = await pagedController(25, pageSize: 10)

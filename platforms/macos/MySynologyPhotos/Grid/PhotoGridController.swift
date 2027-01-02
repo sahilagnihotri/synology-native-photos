@@ -518,11 +518,11 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// anchor if there is one, else the first selected index, else `nil`
     /// (no selection to navigate from yet, in which case `handleKey`
     /// starts fresh at index 0).
-    /// Clears the current selection and its on-screen highlight. Called on a
-    /// space switch so indices from the previous space cannot linger and
-    /// target rows that no longer exist in the new space.
+    /// Clears the current selection and its on-screen highlight, and forgets
+    /// where a Shift click starts. Called when the grid gets another list or
+    /// loads again, so that no place of the old list is used in the new one.
     func clearSelection() {
-        selection.clear()
+        selection.reset()
         syncSelectionHighlight()
     }
 
