@@ -369,10 +369,6 @@ Bigger bets:
 - [ ] REL-2 (known limit, found by reading): version 1.0.2 opens the index of 1.1.0 without
   a warning and ignores its owner and a pending clear. Another account there, then an
   upgrade again, can mix two accounts. The release notes say: sign out before going back.
-- [ ] REL-1 (before the 1.1.0 installer): no path of the build machine in the app, as on
-  Windows and Linux. Tried and works: `RUSTFLAGS` and `CFLAGS` for the steps `bindings`
-  and `xcframework` in the `Makefile`. Goes in when the workers are done, because it
-  rebuilds the core in all their copies.
 - [ ] Switch the app from the main DSM account to a dedicated least-privilege `photosclient` user (Photos-only). Main account used during dev only. Steps in `documentation/phase0-probe-results.md`.
 
 ## Empirical NAS probes

@@ -10,6 +10,12 @@ Completed work with commit hashes. Newest at top.
   Select All stays complete over a large sync (`034f339`). One decode per photo and size
   (`d9e3951`), a held Space does not reopen a photo (`2bd6ab0`), the viewer leaves the keys
   to the search field (`6d5ffce`), one cache key for originals everywhere (`e7d149d`).
+- Signing out forgets the session at once, and a slow sign out leaves the caches of the next
+  person alone, RR-6, ACC-1, ACC-2 (`174a5fb`, C# `0d2024d`). Saving an edit must name its
+  sign in (`025e248`). Select All with a filter during a sync takes only what was on
+  screen, RR-5 (`76763f2`).
+- The core of a release holds no path of the build machine, REL-1 (`356bd3a`, 0 such paths
+  in the built library).
 - The Mac unit run hung now and then because a drag test showed a real alert (`c2fd140`).
 - Mac files and settings (802 tests, each new one seen failing): Clear Cache does not end
   a load, MAC-20 (`201d7d8`). Save a Copy uses the cached original when it is the right
