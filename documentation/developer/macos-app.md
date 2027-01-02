@@ -79,7 +79,7 @@ The main objects:
 
 | File | What it does | Main types |
 |---|---|---|
-| `CoreBridge/PhotosCoreClient.swift` | Calls into the core. Notices a session that the NAS refuses, and counts the writes to the local index, so a reader can tell whether two reads belong together | `PhotosCoreClient`, `SessionWatch`, `IndexWatch` |
+| `CoreBridge/PhotosCoreClient.swift` | Calls into the core. Notices a session that the NAS refuses, and counts the writes to the local index, so `WindowedDataSource` can tell whether its list is still the one it counted | `PhotosCoreClient`, `SessionWatch`, `IndexWatch` |
 | `CoreBridge/CoreError+Swift.swift` | The text the user sees for each core error, and whether a retry makes sense | extension of `CoreError` |
 | `Auth/AuthStateMachine.swift` | Sign in, restore, sign out states, and who is signed in where | `NasAccount`, `AuthPhase`, `AuthStateMachine` |
 | `Auth/LoginView.swift` | The sign in form and the certificate question | `LoginHost`, `LoginFormModel`, `LoginView`, `CertApprovalView` |
@@ -337,6 +337,12 @@ A selection is a set of places, and each place remembers the id of the photo the
 `WindowedDataSource.resolve` loads what is missing and gives all the photos or none. A delete never runs on a
 part, or on a photo that moved into a selected place.
 
+After a Select All, some places can have no id yet. Such a place means the same photo only while nobody writes to
+the index, and an equal count does not prove that: a sync can remove one photo and add another. So the list keeps
+`IndexWatch.mark` from before it was counted. When the mark is another one, or a write is running, `resolve`
+gives nothing as long as one selected place has no id. This also holds for a list with a local filter.
+Albums, favorites and Save a Copy ask `resolve` too.
+
 An album, a search or a people filter is read from the NAS page by page and has no count before its last page.
 Select All reads it to the end first (`loadToEnd`). When a page fails it selects nothing and says so, and what
 the user clicks meanwhile wins. Such a list cannot be reloaded in place, so the periodic sync leaves it alone.
@@ -387,8 +393,8 @@ sequenceDiagram
 
 The edits are only in memory. `EditorQuitGuard` asks before Quit drops them, also those of an editor that is not
 on screen. Sign Out and another sidebar row ask about the editor on screen (`closeUnlessItAsks`). A save
-remembers `sessionWatch.epoch` from before it draws, and `saveEditedPhoto` refuses when it changed, so an edit
-never goes to another account.
+remembers `sessionWatch.epoch` from before it draws, and `saveEditedPhoto`, which cannot be called without it,
+refuses when it changed. So an edit never goes to another account.
 
 ## 4. State, threads and storage
 
@@ -428,9 +434,17 @@ never goes to another account.
 | Copies with a proper file name | The temporary folder, `MySynologyPhotosQuickLook`, up to 24 files |
 | Form values, theme and cache limits | `UserDefaults`. Never a password, and never the "skip certificate check" choice |
 
-`SignOutController` signs out at the NAS, removes the session from the Keychain, empties the cache folder and
-the caches in memory, and returns to the form. The core empties the index. The index folder, the certificates
-and the device token stay.
+`SignOutController` works in this order, because the NAS can take long to answer:
+
+1. It raises `sessionWatch.epoch`, so actions that are still running stop.
+2. It removes the session from the Keychain, and empties the cache folder and the caches in memory.
+3. It signs out in the core, which empties the index and waits for the NAS.
+4. It empties the caches again, for photos that arrived during the wait, and returns to the form.
+
+The NAS can refuse the old session during step 3. The form then shows early, and somebody can sign in. In
+that case step 4 is left out, so a late end takes nothing from the next person.
+
+The index folder, the certificates and the device token stay.
 If the Keychain refuses, the sign in screen says so (`AuthStateMachine.reset(problem:)`).
 
 An original is asked for through `OriginalImageCache`, never from the core directly: the core always writes the
