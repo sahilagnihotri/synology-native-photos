@@ -203,7 +203,7 @@ struct PhotoGridControllerTests {
         // Results are keyed by asset id (not the shared `thumbnailResult`)
         // so A's call still resolves to A's own wide image after it wakes,
         // even though B's result is assigned in the meantime.
-        fake.thumbnailDelayByAssetId[1] = .milliseconds(150)
+        fake.thumbnailDelayByAssetId[1] = .milliseconds(500)
         fake.thumbnailResultByAssetId[1] = .success(ThumbnailData(cachedPath: widePath, bytes: Data()))
         cell.configure(asset: asset(1), space: .personal, cache: cache)
         #expect(cell.representedAssetId == 1)
@@ -234,7 +234,7 @@ struct PhotoGridControllerTests {
         // (representedAssetId == 1) must fail since the cell now reads 2,
         // so the wide image must never land, and B's square image must
         // still be the one displayed.
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(700))
         #expect(cell.representedAssetId == 2)
         let final = try #require(cell.displayedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         #expect(final.width == final.height)
