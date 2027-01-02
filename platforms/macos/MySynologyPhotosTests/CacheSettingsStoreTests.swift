@@ -1,5 +1,5 @@
 import Testing
-import Foundation
+import AppKit
 @testable import MySynologyPhotos
 
 struct CacheSettingsStoreTests {
@@ -64,6 +64,35 @@ struct CacheSettingsStoreTests {
         #expect(store.ramLimitBytes == CacheSizeDefaults.ramMinBytes)
         #expect(store.diskLimitBytes == CacheSizeDefaults.diskMaxBytes)
     }
+
+    @Test func theThemeIsKeptAndFollowsMacOSWithoutAUsableOne() {
+        let (defaults, name) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(CacheSettingsStore(defaults: defaults).theme == .system)
+        CacheSettingsStore(defaults: defaults).theme = .dark
+        #expect(CacheSettingsStore(defaults: defaults).theme == .dark)
+        defaults.set("purple", forKey: CacheSettingsStore.themeKey)
+        #expect(CacheSettingsStore(defaults: defaults).theme == .system)
+    }
+
+    @Test func everyThemeHasItsAppearance() {
+        #expect(AppTheme.system.appearance == nil)
+        #expect(AppTheme.light.appearance?.name == .aqua)
+        #expect(AppTheme.dark.appearance?.name == .darkAqua)
+    }
+
+    /// Without the texts the settings show no button that opens nothing.
+    @Test(arguments: [true, false])
+    func licensesAreOfferedOnlyWhenTheBundleHasThem(hasTexts: Bool) throws {
+        // A bundle remembers what it found, so each case has one of its own.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("licenses-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Contents/Resources/licenses")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if hasTexts { try Data("texts".utf8).write(to: folder.appendingPathComponent("ThirdPartyNotices.txt")) }
+        let file = LicenseTexts.file(in: try #require(Bundle(url: root)))
+        #expect(file?.lastPathComponent == (hasTexts ? "ThirdPartyNotices.txt" : nil))
+    }
 }
 
 @MainActor
@@ -96,5 +125,16 @@ struct CacheSettingsModelTests {
         let reopened = CacheSettingsStore(defaults: defaults)
         #expect(reopened.ramLimitBytes == 3 * CacheSizeDefaults.bytesPerGB)
         #expect(reopened.diskLimitBytes == 20 * CacheSizeDefaults.bytesPerGB)
+    }
+
+    @Test func aNewThemeIsKeptAndShownAtOnce() {
+        let (store, defaults, name) = freshStore()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var shown: [AppTheme] = []
+        let model = CacheSettingsModel(store: store, cache: nil) { shown.append($0) }
+        #expect(model.theme == .system)
+        model.theme = .dark
+        #expect(shown == [.dark])
+        #expect(CacheSettingsModel(store: store, cache: nil).theme == .dark)
     }
 }

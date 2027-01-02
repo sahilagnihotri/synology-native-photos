@@ -1,4 +1,37 @@
-import Foundation
+import AppKit
+
+/// Light or dark, or what macOS is set to.
+enum AppTheme: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: "Use the macOS setting"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    /// Nil follows macOS.
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// For every window of the app, its sheets and its alerts.
+    @MainActor func apply() { NSApp.appearance = appearance }
+}
+
+/// The license texts of the libraries in the app. Only a build that collected
+/// them has the file.
+enum LicenseTexts {
+    static func file(in bundle: Bundle = .main) -> URL? {
+        bundle.url(forResource: "ThirdPartyNotices", withExtension: "txt", subdirectory: "licenses")
+    }
+}
 
 /// Byte-size policy for the original-image caches: the generous defaults and
 /// the hard bounds a persisted value is clamped into. Kept as pure constants
@@ -26,8 +59,8 @@ enum CacheSizeDefaults {
     static func clampDisk(_ bytes: Int) -> Int { min(max(bytes, diskMinBytes), diskMaxBytes) }
 }
 
-/// Reads and writes the cache byte budgets in `UserDefaults`, so a size the
-/// user picks survives relaunch. Backed by an injectable `UserDefaults` so
+/// Reads and writes the cache byte budgets and the theme in `UserDefaults`, so
+/// what the user picks survives relaunch. Backed by an injectable `UserDefaults` so
 /// tests can run against a throwaway suite rather than the shared domain.
 ///
 /// An unset key reads back the generous default; a stored value is clamped
@@ -38,6 +71,13 @@ struct CacheSettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    static let themeKey = "appearance.theme"
+
+    var theme: AppTheme {
+        get { defaults.string(forKey: Self.themeKey).flatMap(AppTheme.init) ?? .system }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.themeKey) }
     }
 
     var ramLimitBytes: Int {

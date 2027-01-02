@@ -39,3 +39,13 @@
   then Save a Copy finds nothing of theirs and downloads, as before.
 - Not checked: whether the reported size of a Live Photo is that of the still or
   of both files. If it is of both, such a photo is downloaded again each time.
+
+## MAC-9: settings
+
+- Theme (macOS setting, light, dark), the note on the trusted device and the
+  license button, worded as on Windows. The checkbox is "Remember me" here.
+- The theme applies at once when picked. Applying it at launch needs one line in
+  `MySynologyPhotosApp.swift` (`mac-session`): `CacheSettingsStore().theme.apply()`.
+- The license button shows only if the bundle has
+  `licenses/ThirdPartyNotices.txt`, which every build has since 3ab2218.
+- Not checked: how the taller settings window looks, as the app was not launched.

@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Backs the cache Settings panel: holds the current RAM/disk byte budgets as
-/// observable values the sliders bind to, persists any change through
-/// `CacheSettingsStore`, and live-applies it to the running
-/// `OriginalImageCache` so a resize takes effect without a relaunch. Also
+/// Backs the Settings panel: holds the theme and the current RAM/disk byte
+/// budgets as observable values the controls bind to, persists any change
+/// through `CacheSettingsStore`, and applies it at once: the theme to the app,
+/// a size to the running `OriginalImageCache`. Also
 /// surfaces current disk usage and the "Clear cache" action.
 ///
 /// The `cache` is optional so the panel still renders (persistence only) on the
@@ -14,6 +14,9 @@ import SwiftUI
 final class CacheSettingsModel {
     var ramLimitBytes: Int {
         didSet { store.ramLimitBytes = ramLimitBytes; applyRam() }
+    }
+    var theme: AppTheme {
+        didSet { store.theme = theme; applyTheme(theme) }
     }
     var diskLimitBytes: Int {
         didSet { store.diskLimitBytes = diskLimitBytes; applyDisk() }
@@ -26,8 +29,14 @@ final class CacheSettingsModel {
 
     private var store: CacheSettingsStore
     private let cache: OriginalImageCache?
+    @ObservationIgnored private let applyTheme: @MainActor (AppTheme) -> Void
 
-    init(store: CacheSettingsStore = CacheSettingsStore(), cache: OriginalImageCache?) {
+    init(
+        store: CacheSettingsStore = CacheSettingsStore(), cache: OriginalImageCache?,
+        applyTheme: @escaping @MainActor (AppTheme) -> Void = { $0.apply() }
+    ) {
+        self.applyTheme = applyTheme
+        self.theme = store.theme
         self.store = store
         self.cache = cache
         self.ramLimitBytes = store.ramLimitBytes
@@ -62,12 +71,15 @@ final class CacheSettingsModel {
     }
 }
 
-/// The cache Settings panel (Preferences window). Two sliders, RAM in MB and
-/// disk in GB, a live usage readout, and a Clear Cache button. Changes persist
+/// The Settings panel (Preferences window): the theme, two sliders, RAM in MB
+/// and disk in GB, a live usage readout, a Clear Cache button, the licenses and
+/// a note about the trusted device. Changes persist
 /// immediately (see `CacheSettingsModel`), so there is no explicit Save.
 struct CacheSettingsView: View {
     @State var model: CacheSettingsModel
     @State private var isClearing = false
+
+    static let trustedDeviceNote = "After signing out your NAS still trusts this Mac: with your password alone, without a two-factor code, you can sign in again. To end that, remove this Mac from the trusted devices of your account in DSM, or sign in once without \"Remember me\"."
 
     private static let byteFormatter: ByteCountFormatter = {
         let f = ByteCountFormatter()
@@ -78,6 +90,20 @@ struct CacheSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Account") {
+                Text(Self.trustedDeviceNote)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.trusteddevice")
+            }
+
+            Section("Appearance") {
+                Picker("Theme", selection: $model.theme) {
+                    ForEach(AppTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("settings.theme")
+            }
+
             Section("Memory Cache") {
                 VStack(alignment: .leading) {
                     HStack {
@@ -139,9 +165,17 @@ struct CacheSettingsView: View {
                 .disabled(isClearing)
                 .accessibilityIdentifier("settings.cache.clear")
             }
+
+            if let licenses = LicenseTexts.file() {
+                Section("About") {
+                    Button("Licenses of the libraries") { NSWorkspace.shared.open(licenses) }
+                        .buttonStyle(.link)
+                        .accessibilityIdentifier("settings.licenses")
+                }
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 340)
+        .frame(width: 460, height: 560)
         .task { await model.refreshUsage() }
     }
 }
