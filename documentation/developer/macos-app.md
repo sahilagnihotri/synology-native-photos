@@ -73,15 +73,15 @@ The main objects:
 | File | What it does | Main types |
 |---|---|---|
 | `MySynologyPhotosApp.swift` | Entry point. Makes the folders, opens the core, restores the last session, declares the windows and the menu bar | `MySynologyPhotosApp`, `AppPaths`, `LaunchOutcome`, `StoreFailedView` |
-| `RootView.swift` | Login or library, and the whole library screen with its rules | `RootRouter`, `LibraryStartup`, `SearchSession`, `AutoSyncGate`, `AppEnvironment`, `RootView`, `LibraryContentRoute`, `LibraryView`, `CrawlFailedView` |
+| `RootView.swift` | Login or library, and the whole library screen with its rules | `RootRouter`, `LibraryStartup`, `SearchSession`, `AutoSyncGate`, `OpenEditors`, `AppEnvironment`, `RootView`, `LibraryContentRoute`, `LibraryView`, `CrawlFailedView` |
 
 ### CoreBridge and Auth
 
 | File | What it does | Main types |
 |---|---|---|
-| `CoreBridge/PhotosCoreClient.swift` | Calls into the core, and notices a session that the NAS refuses | `PhotosCoreClient`, `SessionWatch` |
+| `CoreBridge/PhotosCoreClient.swift` | Calls into the core. Notices a session that the NAS refuses, and counts the writes to the local index, so a reader can tell whether two reads belong together | `PhotosCoreClient`, `SessionWatch`, `IndexWatch` |
 | `CoreBridge/CoreError+Swift.swift` | The text the user sees for each core error, and whether a retry makes sense | extension of `CoreError` |
-| `Auth/AuthStateMachine.swift` | Sign in, restore, sign out states | `AuthPhase`, `AuthStateMachine` |
+| `Auth/AuthStateMachine.swift` | Sign in, restore, sign out states, and who is signed in where | `NasAccount`, `AuthPhase`, `AuthStateMachine` |
 | `Auth/LoginView.swift` | The sign in form and the certificate question | `LoginHost`, `LoginFormModel`, `LoginView`, `CertApprovalView` |
 | `Auth/CertApprovalViewModel.swift` | Asks once whether a certificate is trusted, then keeps it. Asks again when the server shows another one (`askIfChanged`) | `CertTrustPhase`, `CertApprovalViewModel` |
 | `Auth/KeychainSID.swift` | Everything stored for the sign in | `StoredSession`, `KeychainService`, `KeychainSID`, `KeychainDeviceToken`, `KeychainCertPin` |
@@ -167,7 +167,7 @@ The main objects:
 | `Detail/AssetInfoFormatter.swift` | Texts of the info panel | `AssetInfoFields` |
 | `Detail/PhotoEditorModel.swift` | State of the editor, saving, name of the new file. The question before Quit, Sign Out or another sidebar row drops edits | `PhotoEditorModel`, `EditorQuitGuard` |
 | `Detail/PhotoEditorView.swift` | The editor and its crop frame | `PhotoEditorView` |
-| `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop and rotate, and the crop shapes | `CropAspect`, `CropRotateMath`, `PhotoTransformRenderer` |
+| `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop, rotate and flip, and the crop shapes | `CropAspect`, `CropRotateMath`, `PhotoTransformRenderer` |
 | `Thumbnails/ThumbnailCache.swift` | Decoded thumbnails in memory | `ThumbKey`, `ThumbnailCache` |
 | `Thumbnails/OriginalImageCache.swift` | Originals on disk and decoded pictures in memory | `OriginalDiskName`, `OriginalImageCache` |
 | `Thumbnails/ImageDownsample.swift` | Decodes a picture at a smaller size | `ImageDownsample` |
@@ -241,8 +241,12 @@ and only while the library grid is on screen. The Refresh button does the same w
 
 After a sync `WindowedDataSource.reload(keeping:moved:)` reads the new rows first and then swaps them in one
 step, so the grid does not blink. It follows the selected photos and the open one by id to their new places.
-If the index changes while it reads, it changes nothing and the grid is loaded from the start. A Select All with
-photos that were never loaded is cleared, because it cannot be followed.
+If the index changes while it reads, it changes nothing and reads again, three times at most. Then the grid is
+loaded from the start and the selection is cleared, with a notice.
+
+Select All also takes photos that were never loaded. `identifySelection` reads their ids in the background, and
+from then on a sync follows them like the others, however many photos it adds. A sync that ends before that
+clears the selection, with the same notice.
 
 Every switch of source raises `generation`. An answer that belongs to an older one is dropped.
 
@@ -290,9 +294,16 @@ Pictures go to `DetailQuickLookView`, videos to `DetailVideoPlayerView`. Both lo
 first, and download the original through the core only when it is not there. Meanwhile a picture shows its
 thumbnail.
 
-A picture is decoded for the size of the screen. The large version is decoded only when the user zooms in. A
-video is downloaded completely before it plays (Retry after a failure), because no working streaming call was found on the NAS. Its
-copy gets a video extension, because AVFoundation needs one.
+A picture is decoded for the size of the screen. The large version is decoded only when the user zooms in.
+Requests for the same picture in the same size share one decode, because each step of the zoom asks and a full
+size takes hundreds of MB.
+
+A video is downloaded completely before it plays (Retry after a failure), because no working streaming call was
+found on the NAS. Its copy gets a video extension, because AVFoundation needs one.
+
+The viewer takes the keys when it opens, and the grid takes them back when it closes, but never from a text that
+is being edited: a Backspace in the search field would ask to delete a photo. Space closes a photo, and while
+it is still held down the grid ignores it, or the photo would open again.
 
 ### Delete and undo
 
@@ -345,7 +356,8 @@ another one.
 
 ### Editor
 
-`PhotoEditorView` loads the original through `OriginalImageCache` and shows a turned preview. The crop frame is free
+`PhotoEditorView` loads the original through `OriginalImageCache` and shows a turned and flipped preview.
+A flip swaps left and right of the picture as it is turned now, and the crop goes with it. The crop frame is free
 or keeps one of the shapes in `CropAspect.all`, and the arrow keys move it. Save calls
 `PhotoEditorModel.save`: it draws a new JPEG and calls `saveEditedPhoto` with a name such as
 `IMG_1-edited-20260102-030405.jpg`. The core uploads it as a new file. The original is never written. The
@@ -353,14 +365,39 @@ copy keeps the colour profile, date, place and camera. Save stays off while noth
 changes asks first. The library syncs after a save, and the new photo can appear a little
 later, when the NAS has indexed it.
 
+`OpenEditors` in `AppEnvironment` keeps the open editor of each account, not the library screen, because that
+screen goes away when the NAS ends the session.
+
+```mermaid
+sequenceDiagram
+    participant Auth as AuthStateMachine
+    participant Ed as OpenEditors
+    participant Form as LoginView
+    participant Lib as LibraryView
+    Auth->>Auth: sessionLost, the form replaces the library
+    Form->>Ed: notice, which photo waits for which user and NAS
+    Form->>Auth: attemptLogin
+    Auth->>Ed: willSignIn, editors without edits are dropped
+    alt the same user at the same address
+        Ed-->>Lib: current, the editor is back with its edits
+    else somebody else
+        Ed-->>Lib: nothing, the edits go on waiting
+    end
+```
+
+The edits are only in memory. `EditorQuitGuard` asks before Quit drops them, also those of an editor that is not
+on screen. Sign Out and another sidebar row ask about the editor on screen (`closeUnlessItAsks`). A save
+remembers `sessionWatch.epoch` from before it draws, and `saveEditedPhoto` refuses when it changed, so an edit
+never goes to another account.
+
 ## 4. State, threads and storage
 
 ### Where state lives
 
-- For the life of the app: `AppEnvironment`.
+- For the life of the app: `AppEnvironment`, also the open editor (`OpenEditors`).
 - For the library screen: `@State` in `LibraryView`, for example the open photo, the sidebar row, the active
   filter, and `DeleteController`.
-- For one screen: its own model, for example `MapModel` or `PhotoEditorModel`.
+- For one screen: its own model, for example `MapModel`.
 - The menu bar gets its actions from `LibraryView` through a focused scene value. `LibraryCommands` greys out
   an item that has no action.
 
@@ -407,7 +444,8 @@ A page of the grid that cannot be read sets `WindowedDataSource.pageError`. A ba
 its Try Again calls `retryFailedPages`.
 
 A session that the NAS refuses while the app runs leads back to the sign in form: `SessionWatch` tells
-`AuthStateMachine.sessionLost`, which removes the session from the Keychain.
+`AuthStateMachine.sessionLost`, which removes the session from the Keychain. Unsaved edits wait, see
+[Editor](#editor).
 
 A gap to know: no button removes an approved certificate. Its file in `pins` has to go by hand.
 
@@ -504,6 +542,12 @@ index, the caches and the settings are temporary too (`AppPaths.forThisRun`, `Us
 touch a real sign in. Use `UserDefaults.app` in new code, never `.standard`. To test a whole screen, see
 `HostedLibrary` in `RootRouterTests` and `ViewerHarness` in `DetailKeyActionTests`.
 
+Two rules for new tests:
+
+- Give `PhotoExportPromiseDelegate` an `onFailure`. Its default shows a real alert, which stops all later tests.
+- Wait with `waitUntil` (in `ActionStatusTests.swift`). Never with `for ... where`: it does not stop when the
+  condition is met, but asks again for every step that is left.
+
 | Files | What they cover |
 |---|---|
 | `AuthStateMachineTests`, `LoginViewModelTests`, `KeychainSIDTests` | sign in, code, certificate, remember me, storage |
@@ -550,7 +594,7 @@ automatic test clicks through the real app. After a change to a screen, try it b
 | A new filter | `FilterQuery`, `QuickFilterModel` and `QuickFilterBarView`, then `setFilter` in `WindowedDataSource` and the core |
 | Which file types keep their extension when they leave the app | `extensions` in `Actions/CopyFile.swift` |
 | The name of an edited photo | `editedFilename` in `Detail/PhotoEditorModel.swift` |
-| A new call to the NAS | Rust first: `core/synology-api`, then `core/photoscore`. Then `make xcframework`, a method in `PhotosCoreClient` and in `FakePhotosCore`. The bindings of the other apps change too |
+| A new call to the NAS | Rust first: `core/synology-api`, then `core/photoscore`. Then `make xcframework`, a method in `PhotosCoreClient` (through `writingIndex` if it changes the local index) and in `FakePhotosCore`. The bindings of the other apps change too |
 | The API versions in the About window | `knownApiVersions` in `About/AboutInfo.swift`, together with `documentation/synology-api-versions.md` |
 | App name, identifier, version, minimum macOS | `platforms/macos/project.yml`, then `xcodegen generate` |
 
