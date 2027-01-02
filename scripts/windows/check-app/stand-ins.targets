@@ -1,0 +1,12 @@
+<Project>
+  <!-- Takes the place of the XAML compiler: xaml-check.cs checks the XAML and writes the C# that stands in for its output. -->
+  <Target Name="XamlStandIns" BeforeTargets="CoreCompile" Condition="'$(MSBuildProjectName)' == 'MySynologyPhotos.App'">
+    <WriteLinesToFile File="/w/gen/refs.txt" Lines="@(ReferencePathWithRefAssemblies)" Overwrite="true" />
+    <!-- Goes on after an error, so that the C# errors show as well. The build still fails. -->
+    <Exec Command="dotnet /w/tool/out/xaml-check.dll &quot;$(MSBuildProjectDirectory)&quot; /w/gen/refs.txt /w/gen" ContinueOnError="ErrorAndContinue" StandardOutputImportance="high" />
+    <ItemGroup>
+      <StandIn Include="/w/gen/*.g.cs" />
+      <Compile Include="@(StandIn)" />
+    </ItemGroup>
+  </Target>
+</Project>
