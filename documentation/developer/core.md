@@ -166,6 +166,8 @@ sequenceDiagram
 - If the NAS does not answer the question about versions within 5 seconds, sign in still works, with the versions written in the code. The question comes before the index changes to the new account. After that change nothing may wait until the new session is in place.
 - `bind_index_to_account` compares the address and user name with those of the index. For another account it empties the index and the file caches, with the same steps as a sign out.
 - A sign out empties the index too. It writes the file `index-clear-due` beside the database, clears the rows, the crawl position, the queued row removals and both file caches, and then removes the file. If a sync has the store at that moment, or something cannot be removed, the file stays and the clear is finished when the sync ends, at the next sign in or at the next start. Until then no sync starts and nobody signs in.
+- That clear overwrites the rows (`secure_delete`) and empties the log, because a plain delete leaves names readable in the database file.
+- Call `sign_out` only when the user signs out. For a session that expired it would throw the index away.
 
 ### First crawl and later reconciles
 
@@ -202,6 +204,7 @@ sequenceDiagram
 - A photo without a `cache_key` is still being prepared by the NAS. Its id goes into `skipped_ids`. It is not stored yet, but its row is not removed either.
 - "Delta" does not mean that less is read. `reconcile_delta` lists the whole library and writes only the differences. Of the local rows it holds only the ids, and reads the rows page by page, because all rows of a large library take over 100 MB.
 - A row counts as changed when `server_version` differs. The NAS used for development sends no version, so `is_changed` compares all fields. It never compares with a clock.
+- An id that was there at the start of a reconcile and has no row now was deleted by the user meanwhile. A page that the NAS made before that can still list it, so it is skipped and not written back.
 - Rows missing on the server are removed locally. `sweep_is_plausible` refuses this when the list is empty. In a space with 100 or more rows it also refuses to drop more than 20 percent, unless the next reconcile sees the same list again.
 - Before a sync starts, `run_with_store` checks that the index still belongs to the account of that session.
 
@@ -516,6 +519,8 @@ On Windows use `pwsh scripts/ci/ci.ps1 core`. The Rust version is fixed in `rust
 | `core/synology-api/tests/secret_redaction.rs` | Calls that fail must not show secrets. Add new network calls here |
 | `core_tests` in `core/photoscore/src/lib.rs` | The whole core against `mockito`. `core_at` makes a core in a temp folder |
 | `core/photoscore/tests/` | The crate from outside, as an app uses it |
+
+`mockito` answers a request that fits no mock with 501, which is an error too. So a test that expects an error must also assert that its mock was hit, or it passes for the wrong reason.
 
 **A real NAS.** `core/synology-api/tests/real_nas_ignored.rs` signs in, lists one page and signs out. It changes nothing. It is skipped unless you ask for it with `scripts/test.sh core --include-integration`. It needs `SYNO_HOST`, `SYNO_USER`, `SYNO_PASS` and, with two factor sign in, `SYNO_OTP`. It has no pinned certificate, so a self signed one fails.
 

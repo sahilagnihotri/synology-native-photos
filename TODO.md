@@ -19,6 +19,11 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   unsaved edits and during a save, Tab through the crop handles, Escape, the
   questions and Try Again. Change the sidebar row, search and filter with a photo
   open. Drag a photo and a video to the Finder. Arrow keys in Recently Deleted.
+  After Select All in a library that is not loaded to the end: a plain click on a
+  photo shows no notice, one drag shows exactly one. Pinch on a trackpad, and the date
+  scrubber stays while the mouse is on it. Look at the settings window, the message
+  that the NAS is still finishing after a Cancel, and the notice about kept edits on
+  the sign in screen.
   Undo on all three systems: the core compares the `total` of File Station with what
   it listed. That was never seen from the real NAS. If it counts differently, undo
   restores nothing and says so.
@@ -35,14 +40,15 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   Mac app each keep a copy of an original until the limit or Clear Cache removes it.
 - [ ] MAC-10 (low): no test for a Command click on a cell that AppKit took for
   selected, because a test cannot set `NSApp.currentEvent`.
-- [ ] MAC-13 (low): the wiring in `RootView` has no test: which photos an action
-  gets, when the viewer closes, the sync that leaves lists of the NAS alone, the
-  sync notice, the notice about photos that cannot be loaded, what stays in a map
-  cluster after a delete, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
+- [ ] MAC-13 (low): the rules behind `RootView` are tested, but not that the view uses
+  them here: a confirmed delete asks `OpenPhoto`, Sign Out and the sidebar call
+  `closeUnlessItAsks`, the sync timer runs, Quit knows the kept editors, Save a Copy
+  gets the cache of originals. Texts on screen are tested as values only. Also no UI
+  test for the album dialogs, the banner and the folder panel.
 - [ ] MAC-17 (low): a Refresh or an undo in one space waits while the other space
   is imported, which can take long the first time. The core allows one at a time.
 
-Found in the second round of 2027-01-02 (notes in `agent-notes/`):
+Found in the second round of 2027-01-02:
 
 - [ ] AV-12 (medium, touches delete, found by reading): another NAS that answers
   at the same address with the same user name gets the old rows once its
@@ -64,11 +70,15 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   and about 95 ms for 8,000 (100,000 photos, optimized, empty tiles). The time is
   spent in the flow layout of AppKit. Scrolling stays under 1 ms. A layout of our own
   takes 3 ms but loses the pinned header container and changes the lists of VoiceOver,
-  so it was not built. Look again when a real library has more than about 3,000 days
-  (`fdc771d`, `agent-notes/mac-grid.md`). Select All takes about 0.4 s there.
+  so it was not built. No help: a fixed header size, headers that are not pinned, an
+  invalidation that keeps the header sizes. The compositional layout is slower (178 ms
+  for 2,500 days, 1,202 ms for 8,000) and slows down scrolling too. Look again when a
+  real library has more than about 3,000 days. Select All takes about 0.4 s there, and
+  the ids of all photos are known after 2.4 s, in the background (debug build, fake core).
 - [ ] NET-5 (low, Windows and Linux): when the app is killed while it saves a copy, a
   hidden `.part` file can stay in the user's folder, or an empty file with the real name.
-  Nothing removes them.
+  Nothing removes them. Not tested: a real kill, a full disk, and a move that fails after
+  the name was taken.
 - [ ] MAC-28 (low): not known from the real NAS: whether the size of a Live Photo is the
   still or both files. If both, Save a Copy downloads such a photo again each time.
 - [ ] MAC-29 (low, waits for MAC-28): a drag and the viewer take a cached original also
@@ -82,8 +92,9 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 - [ ] MAC-32 (low): small points of the viewer and the editor. The viewer keys do nothing while
   the search field keeps the focus, until the field lets go and the viewer updates. A
   square crop can be one pixel off when the long side is over 8192 pixels. Retry on a
-  broken video reads the same cached file again. Not checked: whether Clear Cache can
-  disturb a video that plays. `PhotoEditorView.init(asset:)` can go if nobody uses it.
+  broken video reads the same cached file again. Clear Cache in the moment between
+  finding a video and opening it removes the file; Try Again helps. Not checked: whether
+  Clear Cache can disturb a video that plays. `PhotoEditorView.init(asset:)` can go if nobody uses it.
 - [ ] MAC-34 (low, text only): when a filtered Select All is refused because a sync runs
   (`76763f2`), the app says that the list changed. Better: "A sync is running, so nothing
   was done. Wait until the sync is done, then select again." `ActionStatus.load` needs a
@@ -91,6 +102,14 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 - [ ] MAC-33 (after 1.1.0): swipe between photos in the viewer and the larger info panel are
   written and wait in the scratch folder of the session (stages `s6` and `s7`). Their
   tests were not seen failing. Also missing: a dial to straighten a photo.
+- [ ] MAC-35 (low, core and all apps): Cancel frees the app at once, but the request to
+  the NAS runs on, because the generated Swift code does not pass a cancel to Rust. To
+  stop it: an exported `CancelToken` with `cancel()`, an optional argument of the long
+  reads such as `download_original`, a `select!` around the request, a new
+  `CoreError::Cancelled`, and the partial file removed. Reads only: after a delete, an
+  upload or an album change that was cut off, nobody knows what the NAS did.
+- [ ] MAC-36 (low): at the smallest tile size the length of a video over an hour is cut
+  off in the grid ("1:...").
 - [ ] TEST-4 (low): three drag tests in `PhotoDragExportTests.swift` expect success and use
   the default alert, so a real fault there would stop the whole run instead of failing one
   test. 12 loops `for ... where` in six Mac test files do not stop early; use `waitUntil`.
@@ -109,7 +128,9 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   that name and empties its target. Somebody must first plant it in the folder of the app.
 - [ ] NET-1 (low, Windows and Linux, found by reading): after an undo that fails half
   way, a photo that did come back stays hidden in an open map marker until the map is
-  opened again.
+  opened again. In the same way an open marker does not get back a photo that one sync
+  missed until it is opened again. Not known: whether the NAS gives a restored photo its
+  old id.
 - [ ] NET-2 (low, same): after a delete the NAS did not answer, the sync that follows
   can be one that started before the delete. The grid is right after the next sync.
 - [ ] NET-3 (low, same): the title of a map marker keeps its old count after some
@@ -119,11 +140,16 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   open menu, and the Windows half of the drag fix in `d97596a`.
 - [ ] MAC-27 (medium, touches delete, found by reading): in an album or a search, which
   are read live from the NAS, a Shift range over rows that were never loaded takes
-  whatever the NAS has at those places later. The local index has the same gap as RR-5
-  in `tasks.md`, which is being fixed.
+  whatever the NAS has at those places later. The library itself is safe since `76763f2`,
+  but `IndexWatch` cannot see a change on the NAS. Refusing every place without a known
+  photo (`resolve` in `WindowedDataSource`) is safe, but then the rows of the range have
+  to be read before the user acts.
 - [ ] MAC-26 (decision for Sahil): signing in again by itself after a session expired
-  needs the password, which is not stored. Running assumption: leave it, the form asks
-  for the password and no code.
+  needs the password, which is not stored. The device token only replaces the code.
+  Options: leave it, the form asks for the password and no code (running assumption);
+  keep the password in memory until Quit or Sign Out, which does not help at launch; or
+  store it in the Keychain of this Mac with an own opt in, and remove it at Sign Out. It
+  opens the whole NAS account. With the last two: one try per expiry, then the form.
 
 ## 2026-12-31: Linux app 1.0.0
 
@@ -206,8 +232,8 @@ Dispatch state and owned paths are in `tasks.md`.
   `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
 - [ ] REV-F1 (remainder): a session that expires during use leads back to the
-  sign in form on the Mac now (`87bd543`), but nothing signs in again by itself
-  with the saved device token.
+  sign in form on the Mac now (`87bd543`), but nothing signs in again by itself.
+  The saved device token is not enough for that, see MAC-26.
 - [ ] REV-F3: after `25fac1e` a live grid (search, collection, server filter)
   holds one spare trailing cell while more pages may follow. When the result
   count is an exact multiple of the page size the blank cell shows briefly and

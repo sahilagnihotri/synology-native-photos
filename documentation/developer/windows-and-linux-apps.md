@@ -348,7 +348,10 @@ sequenceDiagram
   `ShowWorking` and `EndWorking` on Windows, `ShowRunning` and `EndRunning` on
   Linux.
 - The photos of a map marker are a fixed list. After each sync `MapModel.GoneAsync`
-  says which of them are gone from the index, and those leave the list.
+  says which of them are gone from the index, and those leave the list. A photo that
+  only lost its place leaves it too. While photos are selected or the viewer is open
+  this waits. It runs after every sync, because the sync that follows a delete can
+  have started before it.
 - The two spaces never sync at the same time. They share one `SemaphoreSlim`,
   made in `Services`.
 

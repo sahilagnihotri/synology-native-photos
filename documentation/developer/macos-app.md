@@ -341,7 +341,8 @@ After a Select All, some places can have no id yet. Such a place means the same 
 the index, and an equal count does not prove that: a sync can remove one photo and add another. So the list keeps
 `IndexWatch.mark` from before it was counted. When the mark is another one, or a write is running, `resolve`
 gives nothing as long as one selected place has no id. This also holds for a list with a local filter.
-Albums, favorites and Save a Copy ask `resolve` too.
+Albums, favorites and Save a Copy ask `resolve` too. `AuthStateMachine` calls the core without the client, so a sign
+in does not move the mark. Code that compares marks across an `await` compares `sessionWatch.epoch` too.
 
 An album, a search or a people filter is read from the NAS page by page and has no count before its last page.
 Select All reads it to the end first (`loadToEnd`). When a page fails it selects nothing and says so, and what
@@ -451,6 +452,12 @@ An original is asked for through `OriginalImageCache`, never from the core direc
 same file for the same photo, and the cache lets one download at a time write it. Its key, `OriginalKey`,
 holds the space, because the same number can be another photo in the other space.
 
+Save a Copy passes the size that the NAS reports (`expectedSize`), so a damaged file is downloaded again and not
+saved. What it downloads only for the copy is evicted first (`isPassing`), so saving many photos does not push out
+what the user looked at. The cache deletes only regular files with a name that the app makes. At a start,
+downloads of the core that nobody took over go only when they are older than an hour: a second copy of the app
+may be writing a younger one.
+
 An action that the user cancels ends at once in the app, but a request on its way cannot be stopped.
 `ActionStatus.finishing` counts those, and the app says that the NAS is still finishing.
 
@@ -554,13 +561,16 @@ Under a test the Keychain entries have a name with the number of the process, an
 an entry of a build with another signature cannot stop a run with a question. The certificates, the
 index, the caches and the settings are temporary too (`AppPaths.forThisRun`, `UserDefaults.app`), so a test cannot
 touch a real sign in. Use `UserDefaults.app` in new code, never `.standard`. To test a whole screen, see
-`HostedLibrary` in `RootRouterTests` and `ViewerHarness` in `DetailKeyActionTests`.
+`HostedLibrary` in `RootRouterTests` and `ViewerHarness` in `DetailKeyActionTests`. They cannot read text on
+screen, because SwiftUI builds no accessibility tree inside a unit test. Only unit tests get the temporary folders: a
+UI test that launches the app would open the real ones.
 
-Two rules for new tests:
+Three rules for new tests:
 
 - Give `PhotoExportPromiseDelegate` an `onFailure`. Its default shows a real alert, which stops all later tests.
 - Wait with `waitUntil` (in `ActionStatusTests.swift`). Never with `for ... where`: it does not stop when the
   condition is met, but asks again for every step that is left.
+- With a video, wait for `readyToPlay`. `AVPlayer.rate` is 1 before the file is found good or bad.
 
 | Files | What they cover |
 |---|---|

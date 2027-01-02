@@ -23,8 +23,8 @@ Completed work with commit hashes. Newest at top.
   `3fac004`). The originals stay within their limit across launches and Clear Cache
   removes them all, R4-7 (`7a78c8c`). Theme, licenses and the note about a trusted
   device (`b05de9d`, `9e200ad`). After a cancel the app says that the NAS is still
-  finishing, MAC-14 (`cc3afda`); really stopping a request needs the core, interface in
-  `agent-notes/mac-session.md`.
+  finishing, MAC-14 (`cc3afda`); really stopping a request needs the core, MAC-35 in
+  `TODO.md`.
 - Mac release: version 1.1.0 (2), a Release build without the debug permission
   `get-task-allow`, and `dmg-from-app.sh` refuses an app that has it (seen on the app
   built before, which had it; v1.0.2 was not looked at).
