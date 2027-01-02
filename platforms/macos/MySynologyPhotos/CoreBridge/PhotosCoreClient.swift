@@ -76,7 +76,12 @@ actor PhotosCoreClient {
     /// dedicated Edited folder) and reindexes so it appears. NON-DESTRUCTIVE:
     /// the original asset the edit was derived from is never modified, moved,
     /// or deleted; this only ever adds a new file.
-    func saveEditedPhoto(filename: String, jpeg: Data) async throws {
+    ///
+    /// `epoch` is the one of `sessionWatch` in which the user pressed Save.
+    /// Rendering takes a while, and after another sign in the photo would go
+    /// to another account, so then nothing is sent.
+    func saveEditedPhoto(filename: String, jpeg: Data, epoch: Int? = nil) async throws {
+        if let epoch, epoch != sessionWatch.epoch { throw SessionChanged() }
         try await remote { try await core.saveEditedPhoto(filename: filename, jpeg: jpeg) }
     }
 
@@ -183,6 +188,9 @@ actor PhotosCoreClient {
         try await remote { try await core.fetchSearchFacets() }
     }
 }
+
+/// Something was started under one sign in and would go on under another.
+struct SessionChanged: Error {}
 
 /// Tells the app that the NAS no longer accepts the session. The epoch changes
 /// at every sign in and sign out, so a late refusal of an old session cannot
