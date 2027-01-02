@@ -13,5 +13,11 @@ New ones start on Sonnet; Opus only for reviews of deletes, accounts and securit
 | --- | --- | --- | --- |
 | Release 1.1.0 | all-clear, the owner tries it by hand, then tag and publish after the go | whole repo | awaiting the owner: all suites passed on `93fc419`, the Release build of `10dc8c9` is checked |
 
+To go on after the owner says go: finish the release notes, tag `v1.1.0` (annotated, local),
+the owner runs `make dmg` (the agent sandbox cannot run `hdiutil`), check the dmg, then
+`git push --follow-tags` and the GitHub release. Draft notes, steps and the list to try by
+hand are in `.superpowers/release-1.1.0/` on the Mac of the owner (not in git). A test
+installer of `2c1e19d` was made on 2027-01-02.
+
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
