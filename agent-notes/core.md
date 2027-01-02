@@ -26,3 +26,9 @@ A changed doc comment on an exported function changes its UniFFI checksum (`sign
 - Now only the ids are loaded at the start, and the rows of a page are looked up by key.
 - The sweep rules are the same code with the same inputs. All reconcile tests, the new ones too, also pass on the old reconcile, and old and new leave the same 100,000 rows after a sync that changes all of them.
 - A trap that the obvious version falls into: a photo that the user deletes during a sync is taken out through the second connection. A page that the NAS put together earlier still lists it, and a plain lookup would write it back. An id that was there at the start and has no row now is therefore skipped.
+
+## AV-5: plan only
+
+- `documentation/plans/2027-01-02-account-identity-by-nas.md`. Nothing is built.
+- The reverse case is the worse one and exists today: another NAS at the same LAN address with the same user name, once its certificate is approved, gets the old rows. Item ids are per NAS, so a delete from such a row would reach another photo. Found by reading, not reproduced.
+- What an account without admin rights can read is not documented as far as a web search shows. It has to be measured.
