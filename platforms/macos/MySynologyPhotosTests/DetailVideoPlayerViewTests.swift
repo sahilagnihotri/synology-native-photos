@@ -449,17 +449,20 @@ struct DetailVideoCoordinatorTests {
     }
 }
 
-/// Ten seconds of silence, which AVFoundation plays like any video.
+/// Ten seconds of silence in an MPEG-4 file, which AVFoundation plays like any
+/// video when `url` ends in mp4.
 func writeSilence(to url: URL, seconds: Double = 10) throws {
-    let wave = url.deletingPathExtension().appendingPathExtension("caf")
-    let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
+    let audio = url.deletingPathExtension().appendingPathExtension("m4a")
     do {
-        let file = try AVAudioFile(forWriting: wave, settings: format.settings)
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(8000 * seconds))!
-        buffer.frameLength = buffer.frameCapacity
+        let file = try AVAudioFile(forWriting: audio, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1,
+        ])
+        let frames = AVAudioFrameCount(44100 * seconds)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        buffer.frameLength = frames
         try file.write(from: buffer)
     }
-    if wave != url { try FileManager.default.moveItem(at: wave, to: url) }
+    try FileManager.default.moveItem(at: audio, to: url)
 }
 
 /// Retry and late results of the video loader.
@@ -474,7 +477,7 @@ struct DetailVideoRetryTests {
     }
 
     private func silence(seconds: Double = 10) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID()).caf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID()).mp4")
         try writeSilence(to: url, seconds: seconds)
         return url
     }

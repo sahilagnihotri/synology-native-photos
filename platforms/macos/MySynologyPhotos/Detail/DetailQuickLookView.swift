@@ -1053,16 +1053,27 @@ private struct KeyCatcher: NSViewRepresentable {
 
     func updateNSView(_ nsView: KeyCatcherView, context: Context) {
         nsView.onKey = onKey
-        DispatchQueue.main.async {
-            if nsView.window?.firstResponder !== nsView {
-                nsView.window?.makeFirstResponder(nsView)
-            }
-        }
+        nsView.takeKeys()
     }
 }
 
-private final class KeyCatcherView: NSView {
+final class KeyCatcherView: NSView {
     var onKey: ((NSEvent) -> Bool)?
+
+    /// The first update can come before there is a window, and no other one may
+    /// follow. Without this the viewer then got no keys at all.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { takeKeys() }
+    }
+
+    func takeKeys() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window, window.firstResponder !== self else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }

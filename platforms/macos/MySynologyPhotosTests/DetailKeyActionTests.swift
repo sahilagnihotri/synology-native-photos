@@ -161,9 +161,13 @@ final class ViewerHarness {
         try #require(condition())
     }
 
+    /// The type of the view that gets the keys.
+    private var focus: String { window.firstResponder.map { "\(type(of: $0))" } ?? "nothing" }
+
     /// A key press, once the viewer listens for keys.
     func press(_ characters: String, _ keyCode: UInt16, repeated: Bool = false) async throws {
-        try await wait { window.firstResponder.map { "\(type(of: $0))" } == "KeyCatcherView" }
+        for _ in 0..<500 where focus != "KeyCatcherView" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(focus == "KeyCatcherView", "the keys go to \(focus)")
         window.sendEvent(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters,
@@ -190,6 +194,20 @@ struct DetailViewerKeyTests {
         try await viewer.wait { scroll.magnification == 1 }
     }
 
+    /// On a busy Mac the view gets its window after its only update.
+    @Test func theKeysComeWithTheWindow() async throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 50, height: 50), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = KeyCatcherView()
+        view.takeKeys()
+        try await Task.sleep(for: .milliseconds(50))
+        window.contentView?.addSubview(view)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(window.firstResponder === view)
+    }
+
     @Test func spaceClosesAPhotoButNotWhileItIsStillHeld() async throws {
         let viewer = try await ViewerHarness.photos(1)
         defer { viewer.close() }
@@ -201,9 +219,13 @@ struct DetailViewerKeyTests {
     }
 
     @Test func spacePausesAndPlaysAVideoAndPlusLeavesItAlone() async throws {
-        let viewer = try await ViewerHarness([testPhoto(1, "v.mov", kind: .video)]) { try writeSilence(to: $0) }
+        let viewer = try await ViewerHarness([testPhoto(1, "v.mp4", kind: .video)]) { try writeSilence(to: $0) }
         defer { viewer.close() }
-        try await viewer.wait { (viewer.find(VideoPlayerContainerView.self)?.playerView.player?.rate ?? 0) > 0 }
+        // The rate alone says nothing: it is 1 before the file is found good or bad.
+        try await viewer.wait {
+            let player = viewer.find(VideoPlayerContainerView.self)?.playerView.player
+            return player?.currentItem?.status == .readyToPlay && player?.rate == 1
+        }
         let player = try #require(viewer.find(VideoPlayerContainerView.self)?.playerView.player)
         try await viewer.press(" ", KeyCode.space)
         #expect(player.rate == 0)

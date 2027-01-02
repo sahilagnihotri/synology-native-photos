@@ -16,3 +16,15 @@
 - Test harness: `ViewerHarness` in `DetailKeyActionTests.swift` puts the whole viewer in
   a window with photos from a temporary cache. Keys reach it only once `KeyCatcherView`
   is first responder, so `press` waits for that.
+
+## Keys dead after opening a photo on a busy Mac (new, fixed)
+
+- Found because the new window tests failed now and then. A trace of `KeyCatcherView`
+  showed it: SwiftUI can run its only update before the view has a window, the request
+  for the keys then goes nowhere, and nothing asked again. The window kept the keys, so
+  arrows, Escape and Delete did nothing. It now asks again when it gets its window.
+- Measured: three runs of up to 25 rounds failed at a load above 30 before, none after.
+- A first test that only put the finished viewer into a window later did NOT show the
+  bug (SwiftUI updates again then), so it was replaced by one on the view itself.
+- `AVPlayer.rate` is 1 before the file is found good or bad. A video test has to wait
+  for `readyToPlay`.
