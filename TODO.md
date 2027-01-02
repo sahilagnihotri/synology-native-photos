@@ -14,7 +14,8 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
 - [ ] MAC-4: nothing of this work was tried in the running app or against the
   real NAS, only with unit tests and a fake core (as REV-F7). Try: delete more
   than 100 photos and undo, sync with a selection and an open photo, sign out and
-  in as another user, save a turned panorama.
+  in as another user, save a turned panorama, browse during a Refresh, open
+  a large video, change an album and a favorite, Save a Copy.
 - [ ] MAC-5 (medium, touches delete): undo on Windows and Linux. The core lists
   at most 5000 files of the recycle bin (`MAX_FILES` in `recycle.rs`), and skips
   without a word what it cannot read or what is deeper than 6 folders. `DeleteModel`
