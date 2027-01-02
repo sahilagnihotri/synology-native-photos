@@ -210,7 +210,8 @@ pub struct PhotosCore {
     /// Set when the last drain left removals queued; grid reads then skip
     /// the retry until a hand back or a delete drains again.
     pending_drain_failed: AtomicBool,
-    /// A sign out has not cleared the index and the caches yet, because a sync had the store
+    /// A sign out or a switch of account has not cleared the index and the
+    /// caches yet, because a sync had the store
     /// or because clearing failed. Until it is done no sync starts and nobody
     /// signs in. `clear_marker` keeps it across a restart.
     index_clear_due: Arc<AtomicBool>,
@@ -305,7 +306,7 @@ impl PhotosCore {
             _ => Vec::new(),
         };
         // From here to the new `live` nothing may wait: the index already
-        // belongs to this account while the old session is still in place.
+        // belongs to this account while no session of it is in place.
         let account = match self.bind_index_to_account(&transport, &username) {
             Ok(account) => account,
             Err(e) => {
@@ -1972,11 +1973,11 @@ impl PhotosCore {
 
     /// Ties the local index to the account being signed in to: the
     /// normalized base URL plus the username, both lowercased (DSM user
-    /// names ignore case). When the index belonged to another account, the
-    /// store clears every mirrored row and the crawl barrier (so the next
-    /// crawl starts fresh), the thumbnail and original caches are emptied
-    /// too, because `cache_key` values from another NAS can collide, and the
-    /// queued local row removals are dropped, because asset ids are per NAS. While
+    /// names ignore case). An index of another account, or of nobody knows
+    /// whom, is cleared first exactly as by a sign out: the rows, the crawl
+    /// barrier (so the next crawl starts fresh), the thumbnail and original
+    /// caches, because `cache_key` values from another NAS can collide, and the
+    /// queued local row removals, because asset ids are per NAS. While
     /// a crawl holds the store it only accepts the account the index already
     /// belongs to, and else fails closed with store busy, before any `Live` is
     /// set.
@@ -1986,41 +1987,39 @@ impl PhotosCore {
         username: &str,
     ) -> Result<String, CoreError> {
         let identity = account_identity(transport, username);
-        let reset = {
-            let guard = self.store.lock().expect("store mutex poisoned");
-            let reset = match guard.as_ref() {
-                Some(store) => {
-                    if self.index_clear_due.load(Ordering::SeqCst) {
-                        self.finish_index_clear(store)?;
-                    }
-                    store.bind_account(&identity)?
+        let guard = self.store.lock().expect("store mutex poisoned");
+        match guard.as_ref() {
+            Some(store) => {
+                if self.index_clear_due.load(Ordering::SeqCst)
+                    || store.account_identity()?.as_deref() != Some(identity.as_str())
+                {
+                    // First the session of the previous account, so that a
+                    // download of it that ends now is not kept (see
+                    // `keep_in_cache`).
+                    *self.live.lock().expect("live mutex poisoned") = None;
+                    self.recycle_listing.forget();
+                    self.clear_index_in(Some(store))?;
                 }
-                // A sync is running. Its store cannot change accounts, so an
-                // index that is already this account's stays that way.
-                None if self.reads_index_of(&identity)? => false,
-                None => return Err(store_busy_err()),
-            };
-            if reset {
-                // Still under the store guard, so no hand back can apply the
-                // old account's queue to the cleared index in between.
-                self.pending_local_deletes
-                    .lock()
-                    .expect("pending deletes mutex poisoned")
-                    .clear();
+                store.bind_account(&identity)?;
             }
-            reset
-        };
-        if reset {
-            let _ = self.clear_account_caches();
+            // A sync is running. Its store cannot change accounts, so an
+            // index that is already this account's stays that way.
+            None if self.reads_index_of(&identity)? => {}
+            None => return Err(store_busy_err()),
         }
         Ok(identity)
     }
 
     /// Clears the index for a sign out, or leaves that to `return_store` while
-    /// a sync has the store. The queued row removals go with it: asset ids are
-    /// per NAS, so one must never reach the next account's index.
+    /// a sync has the store.
     fn clear_index(&self) -> Result<(), CoreError> {
-        let guard = self.store.lock().expect("store mutex poisoned");
+        self.clear_index_in(self.store.lock().expect("store mutex poisoned").as_ref())
+    }
+
+    /// `clear_index` for a caller that holds the `store` guard. The queued row
+    /// removals go with it: asset ids are per NAS, so one must never reach the
+    /// next account's index.
+    fn clear_index_in(&self, store: Option<&Store>) -> Result<(), CoreError> {
         self.pending_local_deletes
             .lock()
             .expect("pending deletes mutex poisoned")
@@ -2028,7 +2027,7 @@ impl PhotosCore {
         self.index_clear_due.store(true, Ordering::SeqCst);
         // First, so that a crash in between does not forget it.
         let marked = std::fs::write(&self.clear_marker, b"").map_err(storage_err);
-        match guard.as_ref() {
+        match store {
             Some(store) => self.finish_index_clear(store),
             None => marked,
         }
@@ -2042,7 +2041,7 @@ impl PhotosCore {
         // sign in waits for this.
         let caches = self.clear_account_caches();
         if let Err(e) = store.clear_account().and(caches) {
-            tracing::warn!("the local index could not be cleared after a sign out: {e}");
+            tracing::warn!("the local index could not be cleared: {e}");
             return Err(e);
         }
         let _ = std::fs::remove_file(&self.clear_marker);
@@ -4031,6 +4030,118 @@ mod core_tests {
                 assert_eq!(left, 0, "{method} left a file in {name}");
             }
         }
+    }
+
+    /// Everything in the files of the index of `label`.
+    fn index_bytes(label: &str) -> Vec<u8> {
+        std::fs::read_dir(db_dir_of(label))
+            .unwrap()
+            .flat_map(|file| std::fs::read(file.unwrap().path()).unwrap())
+            .collect()
+    }
+
+    fn names_photo(bytes: &[u8]) -> bool {
+        bytes.windows(9).any(|w| w == b"IMG_4711.")
+    }
+
+    /// CORE-2: after a switch of account without a sign out, nothing of the
+    /// previous one can be read from the index files.
+    #[tokio::test]
+    async fn an_account_switch_leaves_no_old_names_in_the_index_files() {
+        let label = "switch-overwrite";
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core(label, &server).await;
+        seed_asset(&core, Space::Personal, 4711);
+        assert!(names_photo(&index_bytes(label)), "there to begin with");
+        let sign_in = |user: &str| {
+            core.login(
+                connection_to(server.url()),
+                user.into(),
+                "p".into(),
+                None,
+                None,
+            )
+        };
+        sign_in("u").await.expect("the same user again");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1, "kept");
+
+        sign_in("bob").await.expect("bob signs in");
+        assert!(!names_photo(&index_bytes(label)));
+        assert!(!core.clear_marker.exists());
+        seed_asset(&core, Space::Personal, 1);
+        sign_in("bob").await.expect("bob again");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 1, "bob's stay");
+    }
+
+    /// A switch whose clear fails signs nobody in, and the next start repeats
+    /// the clear.
+    #[tokio::test]
+    async fn an_account_switch_that_cannot_clear_signs_nobody_in() {
+        let label = "switch-clear-fails";
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core(label, &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        break_index(label);
+        let bob = core.login(
+            connection_to(server.url()),
+            "bob".into(),
+            "p".into(),
+            None,
+            None,
+        );
+        assert!(matches!(bob.await, Err(CoreError::Storage { .. })));
+        assert!(core.live.lock().unwrap().is_none(), "nobody is signed in");
+        assert!(core.clear_marker.exists(), "still due");
+        drop(core);
+
+        heal_index(label);
+        let core = core_at(label);
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        assert!(!core.clear_marker.exists());
+    }
+
+    /// Files that a quit in an earlier build left without an owner go at the
+    /// next sign in.
+    #[tokio::test]
+    async fn a_sign_in_removes_files_that_nobody_owns() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = core_at("ownerless-files");
+        let files = seed_caches(&core);
+        core.login(
+            connection_to(server.url()),
+            "u".into(),
+            "p".into(),
+            None,
+            None,
+        )
+        .await
+        .expect("login");
+        for file in files {
+            assert!(!file.exists(), "{file:?} is still there");
+        }
+    }
+
+    /// A download of the previous account that ends during the switch is
+    /// refused, because its session goes before the caches are cleared.
+    #[tokio::test]
+    async fn an_account_switch_ends_the_old_session_before_it_clears() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("switch-session", &server).await;
+        let account = core.live_account().unwrap();
+        let transport = Transport::new(&connection_to(server.url())).unwrap();
+        core.bind_index_to_account(&transport, "u").unwrap();
+        assert_eq!(core.live_account(), Some(account.clone()), "same account");
+
+        core.bind_index_to_account(&transport, "bob").unwrap();
+        let dir = std::path::Path::new(&core.cache_dir).join(THUMBS_DIR);
+        let late = CacheFile::holding(&dir, b"LATE").unwrap();
+        let kept = core.keep_in_cache(late, &dir.join("late"), &account);
+        assert!(matches!(kept, Err(CoreError::Storage { .. })), "{kept:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 
     /// A downloaded original belongs to the signed in account and must not

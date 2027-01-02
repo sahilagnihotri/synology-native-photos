@@ -39,3 +39,10 @@ A changed doc comment on an exported function changes its UniFFI checksum (`sign
 - Now they are cleared together with the index, before the marker goes, and a cache that cannot be emptied keeps the marker. Nothing is cleared after the logout any more: that could hit the files of the next account.
 - That late clear also caught downloads that were still running at the sign out. They are now refused when they end (`keep_in_cache`).
 - New on Windows: a file that another program holds open, for example a video in a player, makes the clear fail. Then the next sign in fails with a storage error until that program lets go. Before, the file stayed on disk without a word. The repeat of the removal (up to 3 times, for a thumbnail that arrives at that moment) has no test.
+
+## CORE-2: a switch of account clears like a sign out
+
+- A sign in to another account now uses the same clear as a sign out: rows overwritten, log emptied, caches removed, and a marker that repeats it after a crash or a failure. Before, a quit between the new owner and the cache clear left the files of the old account here too.
+- It also runs when the index has no owner, so files that an earlier build left behind go at the next sign in.
+- Changed: when that clear fails, nobody is signed in any more. Before, the old session stayed, with an index that was already empty or half empty.
+- Not solved: the clear comes after the NAS accepted the sign in, so a failure there has used up the one time code.
