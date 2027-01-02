@@ -4,6 +4,17 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Windows and Linux: an undo takes the same turn as every other change, MAC-23
+  (`abe019e`). An open map marker drops what the library no longer has, MAC-24
+  (`efa330d`). Tests for a sign out while a save window is open or pages load, TEST-2
+  (`7598780`; what needs a Windows PC is NET-4). Restored photos are on the map again,
+  a drag ends with a sign out, a failed copy leaves no folder (`d97596a`). Full runs,
+  nothing skipped: shared 201 and pieces 72 in Debug and Release, screens 122, window
+  54 checks. The WinUI app is not compiled (MAC-22).
+- Core: the tests of delete, restore, session and redirect check the exact request,
+  R1-12 (`7044864`). A sync of 100,000 photos peaks at 14 MB instead of 135 MB, R3-8
+  (`bfec4ba`); a side by side run of 1,600 random syncs gave the same rows as before.
+- The Mac app carries the license texts of its 180 libraries (`3ab2218`).
 - Small Mac items: own text when the Shared Space is off, MAC-18 (`2ffc54d`). A sign out
   tells when the session stays in the Keychain, MAC-8 (`d6e9df1`). Photos that cannot be
   loaded say so, with Try Again, MAC-7, and a map cluster shows what is left after a

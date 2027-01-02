@@ -22,15 +22,10 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   Undo on all three systems: the core compares the `total` of File Station with what
   it listed. That was never seen from the real NAS. If it counts differently, undo
   restores nothing and says so.
-- [ ] MAC-22: build the Windows app and its installer again. `PhotoActions.cs` of
-  the WinUI app changed with MAC-5 and cannot be compiled on a Mac. The same
-  change is built and tested in the Linux app.
-- [ ] MAC-23 (low): on Windows and Linux a delete can start while an undo still
-  restores, because `Undo()` in both `PhotoActions.cs` takes no turn. The core runs
-  one after the other and never for another account, so nothing is lost.
-- [ ] MAC-24 (low): when the NAS does not answer a delete inside an open map group
-  on Windows or Linux, the library syncs but the group shows the photos until it is
-  opened again. The Mac asks the library (`MapModel.gone`).
+- [ ] MAC-22: build the Windows app and its installer again. `PhotoActions.cs` and
+  `MainWindow.xaml.cs` of the WinUI app changed (`5b160cf`, `abe019e`, `efa330d`,
+  `d97596a`) and cannot be compiled on a Mac. The same changes are built and tested
+  in the Linux app.
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
 - [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; originals are
@@ -82,6 +77,16 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   takes 3 ms but loses the pinned header container and changes the lists of VoiceOver,
   so it was not built. Look again when a real library has more than about 3,000 days
   (`fdc771d`, `agent-notes/mac-grid.md`). Select All takes about 0.4 s there.
+- [ ] NET-1 (low, Windows and Linux, found by reading): after an undo that fails half
+  way, a photo that did come back stays hidden in an open map marker until the map is
+  opened again.
+- [ ] NET-2 (low, same): after a delete the NAS did not answer, the sync that follows
+  can be one that started before the delete. The grid is right after the next sync.
+- [ ] NET-3 (low, same): the title of a map marker keeps its old count after some
+  photos left. The status line is right.
+- [ ] NET-4 (low): not testable without a Windows PC: a sign out while the save window
+  is open (the pickers cannot be replaced by a test there), the focus taken from an
+  open menu, and the Windows half of the drag fix in `d97596a`.
 - [ ] MAC-26 (decision for Sahil): signing in again by itself after a session expired
   needs the password, which is not stored. Running assumption: leave it, the form asks
   for the password and no code.
@@ -111,11 +116,6 @@ Developer guide: `documentation/developer/`. Open:
 - [ ] ALB-4 (low): shared and smart albums cannot be changed in the apps, on
   purpose: a shared one would show the photos to other people. Drag to an album
   is missing.
-- [ ] TEST-2 (low): not tested: signing out on Windows while the save window is
-  open or while copies are saved (`ea23981`, Linux has tests for the second), and
-  that no further page is asked for after a sign out on Linux. The UI test on
-  Windows opens a menu again that another program closed, but no test takes the
-  focus away on purpose.
 - [ ] ALB-7 (low): when a change of an album fails half way, the count says
   "about" the old number until the list is loaded to its end. On purpose, because
   nobody knows which photos left.
@@ -170,8 +170,6 @@ Dispatch state and owned paths are in `tasks.md`.
   `1c2c107`. Those below are open, the others are in `Fixed.md` or VF-1. Reports
   with evidence and suggested fixes:
   `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
-  - [ ] R1-12 (low, remainder): the tests in `recycle`, `file_station`, `session_expiry` and `redirect` still accept any parameters. The others check what is sent (`2c62856`).
-  - [ ] R3-8 (low): reconcile loads the entire library into memory.
   - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
   - [ ] R4-10 (medium): Sign-out leaves the local asset index of the previous account on disk and in the running core. Partly done: signing in as another account or NAS now clears the index (`5945810`, `0c3271c`). Open: Sign Out itself leaves the index on disk.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
