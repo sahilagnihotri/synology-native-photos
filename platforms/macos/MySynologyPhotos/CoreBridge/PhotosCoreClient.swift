@@ -6,6 +6,7 @@ import PhotosCore
 actor PhotosCoreClient {
     private let core: PhotosCoreProtocol
     nonisolated let sessionWatch = SessionWatch()
+    nonisolated let indexWatch = IndexWatch()
     init(core: PhotosCoreProtocol) { self.core = core }
 
     /// A call to the NAS. A refusal of the session is reported, so the app can
@@ -18,21 +19,32 @@ actor PhotosCoreClient {
         }
     }
 
+    /// A call in which the core writes or clears the local index. Also after an
+    /// error a part of it may be done. Albums, favorites, edits and emptying
+    /// the recycle bin never touch the index.
+    private func writingIndex<T>(_ call: () async throws -> T) async throws -> T {
+        indexWatch.begin()
+        defer { indexWatch.end() }
+        return try await call()
+    }
+
     func login(connection: Connection, username: String, password: String, otpCode: String?, deviceToken: String?) async throws -> Session {
-        try await core.login(connection: connection, username: username, password: password, otpCode: otpCode, deviceToken: deviceToken)
+        try await writingIndex { try await core.login(connection: connection, username: username, password: password, otpCode: otpCode, deviceToken: deviceToken) }
     }
     func fetchCertificate(host: String) async throws -> CertInfo {
         try await core.fetchCertificate(host: host)
     }
     func restoreSession(connection: Connection, session: Session) async throws -> SessionState {
-        try await core.restoreSession(connection: connection, session: session)
+        try await writingIndex { try await core.restoreSession(connection: connection, session: session) }
     }
-    func signOut() async throws { try await core.signOut() }
+    func signOut() async throws { try await writingIndex { try await core.signOut() } }
     func probeCapabilities() async throws -> [ApiCapability] { try await remote { try await core.probeCapabilities() } }
     func crawlSpace(space: Space, observer: FfiCrawlObserver) async throws -> CrawlProgress {
-        try await remote { try await core.crawlSpace(space: space, observer: observer) }
+        try await writingIndex { try await remote { try await core.crawlSpace(space: space, observer: observer) } }
     }
-    func reconcileDelta(space: Space) async throws -> CrawlProgress { try await remote { try await core.reconcileDelta(space: space) } }
+    func reconcileDelta(space: Space) async throws -> CrawlProgress {
+        try await writingIndex { try await remote { try await core.reconcileDelta(space: space) } }
+    }
     func crawlProgress(space: Space) throws -> CrawlProgress { try core.crawlProgress(space: space) }
     func fetchAssets(space: Space, offset: UInt32, limit: UInt32) throws -> [Asset] {
         try core.fetchAssets(space: space, offset: offset, limit: limit)
@@ -92,7 +104,7 @@ actor PhotosCoreClient {
     /// rows on success. Recoverable from the DSM recycle bin via the Recently
     /// Deleted view, never permanent on its own.
     func deleteAssets(space: Space, assetIds: [Int64]) async throws {
-        try await remote { try await core.deleteAssets(space: space, assetIds: assetIds) }
+        try await writingIndex { try await remote { try await core.deleteAssets(space: space, assetIds: assetIds) } }
     }
     /// Reads whether the DSM recycle bin for home folders is on, live from
     /// the NAS. The everyday delete is only recoverable while it is enabled.
@@ -114,7 +126,8 @@ actor PhotosCoreClient {
     /// library location and re-indexes so the files reappear. Reversible;
     /// no confirm needed.
     func restoreRecentlyDeleted(recyclePaths: [String]) async throws {
-        try await remote { try await core.restoreRecentlyDeleted(recyclePaths: recyclePaths) }
+        // Applies row removals that an earlier delete left.
+        try await writingIndex { try await remote { try await core.restoreRecentlyDeleted(recyclePaths: recyclePaths) } }
     }
     /// Permanently deletes each recycle-bin entry in `recyclePaths`. The point
     /// of no return, gated behind a dedicated, always-shown confirm in the UI.
@@ -207,4 +220,17 @@ final class SessionWatch: @unchecked Sendable {
         let call = lock.withLock { epoch == current ? handler : nil }
         call?(epoch)
     }
+}
+
+/// Tells whether pages of the local index that were read one after the other
+/// belong together: they do if `mark` is the same number before and after.
+final class IndexWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = 0
+    private var writes = 0
+
+    /// How many writes have finished, or nil while one is running.
+    var mark: Int? { lock.withLock { running == 0 ? writes : nil } }
+    func begin() { lock.withLock { running += 1 } }
+    func end() { lock.withLock { running -= 1; writes += 1 } }
 }

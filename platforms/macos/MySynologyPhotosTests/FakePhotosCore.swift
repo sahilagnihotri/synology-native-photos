@@ -127,6 +127,9 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     var reconcileResult: Result<Void, CoreError>?
     /// Runs inside `crawlSpace` and `reconcileDelta`, before they answer.
     var onSync: (@MainActor (Space) async -> Void)?
+    /// Runs in the calls that sign in or out, sync, delete, restore or save an
+    /// edit, before they answer, with the name of the function.
+    var onCall: ((String) async -> Void)?
     private(set) var lastCrawlObserver: FfiCrawlObserver?
     /// Value returned by the synchronous `crawlProgress(space:)` read per space.
     var progressBySpace: [Space: CrawlProgress] = [:]
@@ -275,6 +278,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         lastOtpCode = .some(otpCode)
         lastDeviceToken = .some(deviceToken)
         lastLoginConnection = connection
+        await onCall?(#function)
         if let acceptedDeviceToken, let deviceToken, deviceToken == acceptedDeviceToken {
             return try (deviceTokenLoginResult ?? loginResult).get()
         }
@@ -289,11 +293,13 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func restoreSession(connection: Connection, session: Session) async throws -> SessionState {
         restoreSessionCallCount += 1
+        await onCall?(#function)
         return try restoreResult.get()
     }
 
     func signOut() async throws {
         signOutCallCount += 1
+        await onCall?(#function)
         try signOutResult.get()
     }
 
@@ -351,6 +357,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         crawlSpaceCallCount += 1
         lastCrawledSpace = space
         lastCrawlObserver = observer
+        await onCall?(#function)
         for progress in crawlProgressToEmit {
             observer.onProgress(progress: progress)
         }
@@ -364,6 +371,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func reconcileDelta(space: Space) async throws -> CrawlProgress {
         reconcileDeltaCallCount += 1
         lastReconciledSpace = space
+        await onCall?(#function)
         await onSync?(space)
         try reconcileResult?.get()
         return crawlFinal[space] ?? CrawlProgress(space: space, done: 0, total: 0, complete: true)
@@ -540,6 +548,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         saveEditedPhotoCallCount += 1
         lastSaveEditedPhotoFilename = filename
         lastSaveEditedPhotoJpeg = jpeg
+        await onCall?(#function)
         try saveEditedPhotoResult.get()
     }
 
@@ -553,6 +562,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
         deleteAssetsCallCount += 1
         lastDeleteAssetsSpace = space
         lastDeleteAssetsIds = assetIds
+        await onCall?(#function)
         onDeleteAssets?(deleteAssetsCallCount)
         try deleteAssetsResult.get()
         deletedIds += assetIds
@@ -583,6 +593,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func restoreRecentlyDeleted(recyclePaths: [String]) async throws {
         restoreRecentlyDeletedCallCount += 1
         lastRestoreRecentlyDeletedPaths = recyclePaths
+        await onCall?(#function)
         if case .failure = restoreRecentlyDeletedResult {
             recentlyDeleted.removeAll { recycleOpRemovesBeforeFailing.contains($0.recyclePath) }
         }

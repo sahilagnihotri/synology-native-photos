@@ -74,3 +74,18 @@
 - A download that ends after the cancel writes nothing to the chosen folder. It
   stays in the cache of originals, within the limit.
 - Not checked: the message on screen, as the app was not launched.
+
+## IndexWatch (for RR-5)
+
+- `client.indexWatch.mark` is nil while a call writes the local index, else the
+  number of writes that ended. The same number before and after means that pages
+  read in between belong together.
+- Counted, from reading the core: sign in, restore of a session, sign out,
+  crawl, reconcile, delete, and restore from the recycle bin (it applies row
+  removals that an earlier delete left). Not counted, because the core does not
+  touch the index there: saving an edit, albums, favorites, emptying the bin.
+- `AuthStateMachine` calls the core without the client, so the sign in of the app
+  does not move the mark. It does change `sessionWatch.epoch` before it starts.
+  Whoever compares marks across awaits compares the epoch too.
+- A read of the grid can apply a removal that a delete during a sync queued. That
+  happens only if the sync could not apply it at its end, which is rare.

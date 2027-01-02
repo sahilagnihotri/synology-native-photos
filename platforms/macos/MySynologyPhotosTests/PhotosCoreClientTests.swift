@@ -29,6 +29,73 @@ struct PhotosCoreClientTests {
         #expect(fake.saveEditedPhotoCallCount == 1)
     }
 
+    // MARK: - IndexWatch
+
+    private static let connection = Connection(
+        host: "https://h:5001", verifyTls: true, pinnedCertDer: nil, allowUntrustedTls: false)
+    private static let session = Session(sid: "S", synoToken: nil, username: "u", deviceDid: nil)
+    private final class Observer: FfiCrawlObserver { func onProgress(progress: CrawlProgress) {} }
+
+    /// Every call in which the core writes or clears the index.
+    private static let indexWrites: [(name: String, call: (PhotosCoreClient) async throws -> Void)] = [
+        ("login", { _ = try await $0.login(
+            connection: connection, username: "u", password: "p", otpCode: nil, deviceToken: nil) }),
+        ("restoreSession", { _ = try await $0.restoreSession(connection: connection, session: session) }),
+        ("signOut", { try await $0.signOut() }),
+        ("crawlSpace", { _ = try await $0.crawlSpace(space: .personal, observer: Observer()) }),
+        ("reconcileDelta", { _ = try await $0.reconcileDelta(space: .personal) }),
+        ("deleteAssets", { try await $0.deleteAssets(space: .personal, assetIds: [1]) }),
+        ("restoreRecentlyDeleted", { try await $0.restoreRecentlyDeleted(recyclePaths: ["a"]) }),
+    ]
+
+    @Test(arguments: [true, false])
+    func aWriteOfTheIndexIsSeenDuringAndAfterIt(fails: Bool) async throws {
+        let fake = FakePhotosCore(), client = PhotosCoreClient(core: fake)
+        if fails {
+            let error = CoreError.Network(message: "offline")
+            fake.loginResult = .failure(error)
+            fake.restoreResult = .failure(error)
+            fake.signOutResult = .failure(error)
+            fake.crawlSpaceResult = .failure(error)
+            fake.reconcileResult = .failure(error)
+            fake.deleteAssetsResult = .failure(error)
+            fake.restoreRecentlyDeletedResult = .failure(error)
+        }
+        for (name, call) in Self.indexWrites {
+            let before = try #require(client.indexWatch.mark)
+            var during: [Int?] = []
+            fake.onCall = { _ in during.append(client.indexWatch.mark) }
+            do { try await call(client); #expect(!fails, "\(name)") } catch { #expect(fails, "\(name)") }
+            #expect(during == [nil], "\(name)")
+            #expect(client.indexWatch.mark == before + 1, "\(name)")
+        }
+    }
+
+    /// Else a Select All would be refused for no reason.
+    @Test func whatDoesNotWriteTheIndexLeavesTheMarkAlone() async throws {
+        let fake = FakePhotosCore(), client = PhotosCoreClient(core: fake)
+        var during: [Int?] = []
+        fake.onCall = { _ in during.append(client.indexWatch.mark) }
+        _ = try await client.fetchAssets(space: .personal, offset: 0, limit: 10)
+        _ = try await client.assetCount(space: .personal)
+        _ = try await client.fetchRecentlyDeleted(offset: 0, limit: 10)
+        try await client.saveEditedPhoto(filename: "a.jpg", jpeg: Data([1]), epoch: client.sessionWatch.epoch)
+        try await client.emptyRecentlyDeleted(recyclePaths: ["a"])
+        try await client.setFavorite(assetIds: [1], favorite: true)
+        #expect(during == [0])
+        #expect(client.indexWatch.mark == 0)
+    }
+
+    @Test func twoWritesAtOnceBothHaveToEnd() {
+        let watch = IndexWatch()
+        watch.begin()
+        watch.begin()
+        watch.end()
+        #expect(watch.mark == nil)
+        watch.end()
+        #expect(watch.mark == 2)
+    }
+
     @Test func otpRequiredMapsToPrompt() {
         #expect(CoreError.OtpRequired.userMessage.localizedCaseInsensitiveContains("code"))
         #expect(CoreError.OtpRequired.isRetryable == false)
