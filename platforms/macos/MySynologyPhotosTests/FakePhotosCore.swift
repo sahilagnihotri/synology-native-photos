@@ -131,6 +131,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     var subjectsResult: Result<[Subject], CoreError> = .success([])
     var tagsResult: Result<[Tag], CoreError> = .success([])
     var liveAlbumsResult: Result<[Album], CoreError> = .success([])
+    /// Runs inside `fetchAlbums`, after its answer is fixed.
+    var onFetchAlbums: (@MainActor () async -> Void)?
     /// Canned assets per collection, windowed the same way `assets` is for
     /// `fetchAssets`. Keyed by the collection's own equality (DiscoveryCollection
     /// conforms to Equatable via its generated Hashable/Equatable), so a test
@@ -586,7 +588,9 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func fetchAlbums(offset: UInt32, limit: UInt32) async throws -> [Album] {
         fetchLiveAlbumsCallCount += 1
-        return try window(try liveAlbumsResult.get(), offset: offset, limit: limit)
+        let answer = liveAlbumsResult
+        await onFetchAlbums?()
+        return try window(try answer.get(), offset: offset, limit: limit)
     }
 
     func fetchAssetsFor(collection: DiscoveryCollection, offset: UInt32, limit: UInt32) async throws -> [Asset] {

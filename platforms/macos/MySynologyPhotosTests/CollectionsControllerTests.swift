@@ -220,6 +220,16 @@ struct CollectionsControllerTests {
         #expect(controller.choice != nil)
     }
 
+    @Test func onlyTheListThatLostPhotosLoadsAgain() {
+        typealias Change = CollectionsController.Change
+        #expect(Change.albums(id: 5, photosLeft: true).removesPhotos(from: .album(id: 5)))
+        #expect(!Change.albums(id: 5, photosLeft: true).removesPhotos(from: .album(id: 6)))
+        #expect(!Change.albums(id: 5, photosLeft: false).removesPhotos(from: .album(id: 5)))
+        #expect(Change.favorites(photosLeft: true).removesPhotos(from: .favorites))
+        #expect(!Change.favorites(photosLeft: false).removesPhotos(from: .favorites))
+        #expect(!Change.favorites(photosLeft: true).removesPhotos(from: nil))
+    }
+
     // MARK: - What is offered
 
     private func offered(

@@ -7,7 +7,8 @@ struct ActionStatusView: View {
     private static let noticeTime: Duration = .seconds(6)
 
     var body: some View {
-        Group {
+        // Not a Group: that has nothing to hang the alert on when it is empty.
+        ZStack {
             if let working = status.working {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)

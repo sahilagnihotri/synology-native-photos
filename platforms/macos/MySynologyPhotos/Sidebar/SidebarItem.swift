@@ -8,7 +8,7 @@ import PhotosCore
 /// `.albums` shows the real Albums tile grid (cover + name/count, smart/
 /// shared badges), fetched live from the NAS the same way People/Places/
 /// Tags are; selecting an album tile drills into the existing photo grid.
-/// Read-only for this pass: no create/rename/add-to/remove-from album yet.
+/// What can be changed about albums is in `CollectionsController`.
 ///
 /// `.people`/`.places`/`.subjects`/`.tags` are discovery-browse sections:
 /// selecting one shows a tile grid of that collection type (cover +

@@ -16,6 +16,15 @@ final class CollectionsController {
     enum Change: Equatable {
         case albums(id: Int64?, photosLeft: Bool)
         case favorites(photosLeft: Bool)
+
+        /// Photos may be gone from this list, so it has to load again.
+        func removesPhotos(from shown: DiscoveryCollection?) -> Bool {
+            switch self {
+            case .albums(let id?, photosLeft: true): return shown == .album(id: id)
+            case .favorites(photosLeft: true): return shown == .favorites
+            default: return false
+            }
+        }
     }
 
     /// The open question for an album, or only for the name of a new one when

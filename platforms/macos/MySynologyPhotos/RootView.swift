@@ -300,6 +300,10 @@ struct LibraryView: View {
     /// while a photo is open. Persists across paging, matching Photos.
     @State private var isShowingInfo = false
     @State private var deleteController: DeleteController
+    @State private var collections: CollectionsController
+    /// Has a turn of its own: saving many originals takes long, and albums can
+    /// be changed meanwhile.
+    @State private var saveCopy: SaveCopyController
     /// Backs the Recently Deleted (recycle bin) view. Long-lived alongside the
     /// grid controller so its loaded contents and selection survive navigating
     /// away and back within one library session.
@@ -356,6 +360,15 @@ struct LibraryView: View {
         _controller = State(initialValue: c)
         _deleteController = State(initialValue: DeleteController(client: env.client))
         _recentlyDeletedModel = State(initialValue: RecentlyDeletedModel(client: env.client))
+        let client = env.client
+        let account = { client.sessionWatch.epoch }
+        _collections = State(initialValue: CollectionsController(client: client, status: ActionStatus(account: account)))
+        _saveCopy = State(initialValue: SaveCopyController(
+            status: ActionStatus(account: account),
+            chooseFolder: { await CopyFolderPanel.choose(count: $0) },
+            download: { space, asset in
+                try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
+            }))
     }
 
     var body: some View {
@@ -374,6 +387,14 @@ struct LibraryView: View {
                         .transition(.opacity)
                 }
             }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 8) {
+                    ActionStatusView(status: saveCopy.status)
+                    ActionStatusView(status: collections.status)
+                }
+                .padding(.bottom, 20)
+            }
+            .albumDialogs(collections)
         }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search Photos")
         // The window title carries the library context (Library/Personal/
@@ -388,6 +409,7 @@ struct LibraryView: View {
         .focusedSceneValue(\.libraryCommands, libraryCommandActions)
         .task {
             wireGridCallbacks()
+            collections.onChanged = { await collectionsChanged($0) }
             await LibraryStartup.prepare(env: env)
             await controller.applySnapshot()
         }
@@ -641,7 +663,10 @@ struct LibraryView: View {
                 CrawlFailedView(message: message, onRetry: retry)
             case .discoveryTiles:
                 if let tilesModel {
-                    DiscoveryTileGridView(model: tilesModel, cache: env.discoveryCoverCache) { collection in
+                    DiscoveryTileGridView(
+                        model: tilesModel, cache: env.discoveryCoverCache,
+                        onDeleteAlbum: { collections.requestDelete($0) }
+                    ) { collection in
                         drilledInCollection = collection
                     }
                 } else {
@@ -1100,6 +1125,23 @@ struct LibraryView: View {
                 }
             }
         }
+        // For the selection, or for the photo in the viewer.
+        if photoActions.saveCopy != nil {
+            ToolbarItem(placement: .automatic) {
+                Menu { PhotoActionItems(actions: photoActions) } label: {
+                    Label("Albums, Favorites and Copies", systemImage: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("photos.actions")
+            }
+        }
+        if isShowingAlbumTiles {
+            ToolbarItem(placement: .automatic) {
+                Button { collections.requestNewAlbum() } label: {
+                    Label("New Album", systemImage: "plus")
+                }
+                .accessibilityIdentifier("album.new")
+            }
+        }
         // The account affordance stays available at all times: Sign Out now
         // lives inside this menu rather than as a prominent always-visible
         // button, matching Photos' own account placement.
@@ -1126,6 +1168,8 @@ struct LibraryView: View {
     /// Runs the sign-out flow, extracted from the old header button so the
     /// account menu item can call it.
     private func signOut() {
+        collections.status.signedOut()
+        saveCopy.status.signedOut()
         Task {
             let so = SignOutController(
                 client: env.client, auth: env.auth,
@@ -1156,7 +1200,9 @@ struct LibraryView: View {
             zoomIn: availability.canZoom ? { stepGridZoom(by: Self.menuZoomStep) } : nil,
             zoomOut: availability.canZoom ? { stepGridZoom(by: -Self.menuZoomStep) } : nil,
             toggleInfo: availability.canToggleInfo ? { isShowingInfo.toggle() } : nil,
-            toggleSidebar: { toggleSidebar() })
+            toggleSidebar: { toggleSidebar() },
+            newAlbum: { collections.requestNewAlbum() },
+            photos: photoActions)
     }
 
     /// How much one Zoom In / Zoom Out menu step changes the grid item size.
@@ -1181,7 +1227,76 @@ struct LibraryView: View {
     private func requestDeleteSelected() {
         guard !controller.selection.isEmpty else { return }
         let space = env.dataSource.space
-        Task { await deleteController.requestDelete(in: space) { await controller.resolveSelection() } }
+        let status = collections.status
+        Task {
+            guard status.begin() else { return }
+            defer { status.finish() }
+            guard let assets = await status.load({ await controller.resolveSelection() }) else { return }
+            await deleteController.requestDelete(assets, in: space)
+        }
+    }
+
+    // MARK: - Albums, favorites and copies
+
+    private var isShowingAlbumTiles: Bool {
+        guard !isShowingPhotoGrid, case .discoveryTiles(.albums) = currentRoute else { return false }
+        return true
+    }
+
+    /// The collection on screen, nil when something else lies over it.
+    private var shownCollection: DiscoveryCollection? {
+        guard activeSearch == nil, activeFilter == nil, mapClusterAssets == nil,
+              case .discoveryGrid(let collection) = currentRoute else { return nil }
+        return collection
+    }
+
+    /// What applies to the photo in the viewer, or else to the selection.
+    private var photoActions: PhotoActions {
+        let space = env.dataSource.space, shown = shownCollection
+        let photos: CollectionsController.Photos
+        let hasPhotos: Bool
+        if let detailIndex {
+            let open = env.dataSource.item(at: detailIndex)
+            hasPhotos = open != nil
+            photos = { open.map { [$0] } }
+        } else {
+            hasPhotos = isShowingPhotoGrid && !controller.selection.isEmpty
+            photos = { await controller.resolveSelection() }
+        }
+        let can = PhotoActionAvailability.compute(
+            hasPhotos: hasPhotos, space: space, collection: shown,
+            albumCanChange: tilesModel?.tiles.first { $0.collection == shown }?.canChange ?? false)
+        var actions = PhotoActions()
+        if can.canSaveCopy { actions.saveCopy = { Task { await saveCopy.save(in: space, photos: photos) } } }
+        if can.canAddToFavorites {
+            actions.addToFavorites = { Task { await collections.setFavorite(true, in: space, photos: photos) } }
+        }
+        if can.canRemoveFromFavorites {
+            actions.removeFromFavorites = { Task { await collections.setFavorite(false, in: space, photos: photos) } }
+        }
+        if can.canAddToAlbum { actions.addToAlbum = { Task { await collections.requestAdd(in: space, photos: photos) } } }
+        if can.canRemoveFromAlbum, case .album(let id)? = shown {
+            actions.removeFromAlbum = { Task { await collections.remove(from: id, in: space, photos: photos) } }
+        }
+        return actions
+    }
+
+    private func collectionsChanged(_ change: CollectionsController.Change) async {
+        if case .albums = change, let model = tilesModel, model.kind == .albums {
+            await model.load()
+            // The user can open an album while it is being deleted.
+            if case .album? = drilledInCollection, model === tilesModel, model.route == .tiles || model.route == .empty,
+               !model.tiles.contains(where: { $0.collection == drilledInCollection }) {
+                detailIndex = nil
+                controller.clearSelection()
+                drilledInCollection = nil
+                return
+            }
+        }
+        if change.removesPhotos(from: shownCollection) {
+            detailIndex = nil
+            await refreshCurrentGrid()
+        }
     }
 
     /// Undoes the most recent delete (Cmd-Z), restoring those photos from the

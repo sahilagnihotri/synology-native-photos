@@ -81,6 +81,22 @@ struct DiscoveryTilesModelTests {
         #expect(model.tiles.count == 501)
     }
 
+    /// The list loads again after a change, also while it is still loading.
+    @Test func aSlowOlderAnswerDoesNotReplaceANewerOne() async {
+        let fake = FakePhotosCore(), gate = Gate()
+        fake.liveAlbumsResult = .success([album(1), album(2)])
+        fake.onFetchAlbums = { await gate.pass() }
+        let model = DiscoveryTilesModel(client: PhotosCoreClient(core: fake), kind: .albums)
+        let older = Task { await model.load() }
+        await waitUntil { gate.isWaiting }
+        fake.onFetchAlbums = nil
+        fake.liveAlbumsResult = .success([album(2)])
+        await model.load()
+        gate.open()
+        await older.value
+        #expect(model.tiles.map(\.id) == [2])
+    }
+
     @Test func onlyAnOrdinaryAlbumCanBeChanged() {
         #expect(DiscoveryTile(album: album(1)).canChange)
         #expect(!DiscoveryTile(album: album(1, smart: true)).canChange)
