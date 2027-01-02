@@ -18,9 +18,9 @@ without `get-task-allow`.
 | Worker | Items | Owned paths | Status |
 | --- | --- | --- | --- |
 | core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | done, final run is left |
-| mac-session | MAC-19 (verified, `1b4b53b`), now the grid half of FR-2 | `RootView.swift`, `MySynologyPhotosApp.swift`, `Auth/`, `Session/`, `Map/`, `Menu/`, `Sidebar/`, `CoreBridge/` and their tests | in-progress |
+| mac-session | MAC-19 (`1b4b53b`) and FR-2 (`a88ee1c`) verified, nothing open before the release | `RootView.swift`, `MySynologyPhotosApp.swift`, `Auth/`, `Session/`, `Map/`, `Menu/`, `Sidebar/`, `CoreBridge/` and their tests | in-progress |
 | mac-grid | MAC-16, selection badge, scrubber jump, Home and End, tile size, video length, count | `Grid/`, `Filter/`, `Search/` and their tests | in-progress (review findings) |
-| mac-viewer | crop presets and flip, viewer keys, Retry for a video, swipe paging | `Detail/` and its tests | in-progress |
+| mac-viewer | done for the release, swipe paging waits (MAC-33) | `Detail/` and its tests | in-progress |
 | mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | awaiting-verification |
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | verified on `29847d4` with the current core: shared 208 and pieces 72 (Debug and Release), screens 128, window 54 checks, 0 skipped. The WinUI app is not compiled (MAC-22) |
 | mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
@@ -43,7 +43,7 @@ Findings of `round-review`, each a fix before this round counts as done:
 | RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
 | RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | awaiting-verification (`c94d3fb`, `e7d149d`) |
 | FR-1 | A drag of a large selection leaves out photos that are not loaded, without a word (older) | mac-grid | queued |
-| FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | viewer half awaiting-verification (`6d5ffce`), grid half in-progress |
+| FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | verified (`6d5ffce`, `a88ee1c`) |
 | FR-3 | Each zoom step can decode the large picture again (older) | final-review-mac | verified (`d9e3951`) |
 | FR-4 | Space held down closes a photo and opens it again | final-review-mac | verified (`2bd6ab0`) |
 | FR-5 | A drag takes a damaged cached file (older) | nobody | moved to MAC-29 |
