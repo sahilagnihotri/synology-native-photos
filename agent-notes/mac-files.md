@@ -27,3 +27,15 @@
 - For the core: the name of its file has no space in it (`download_original`), so
   a personal and a shared photo with equal unit id and cache key would share it.
   The cache makes those two wait for each other. Adding the space is cleaner.
+
+## MAC-11: Save a Copy uses what the viewer has
+
+- `OriginalKey.of(asset, in: space)` is the key: space, unit id, cache key. The
+  account needs no place in it: sign out and an account switch empty the folder.
+- A cached file is used only if its size is the one the NAS reports. Otherwise it
+  is downloaded again, so a cut off file is never saved. When the NAS reports no
+  size, the file is trusted: files get their name in one step, when complete.
+- Waits for `mac-viewer` and `mac-grid`, who pass the key to the cache. Until
+  then Save a Copy finds nothing of theirs and downloads, as before.
+- Not checked: whether the reported size of a Live Photo is that of the still or
+  of both files. If it is of both, such a photo is downloaded again each time.

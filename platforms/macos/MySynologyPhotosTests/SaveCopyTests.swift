@@ -208,4 +208,63 @@ final class SaveCopyTests {
         #expect(text("a.jpg") == "photo 1")
         #expect(most == 1)
     }
+
+    // MARK: - What the viewer has already
+
+    /// Puts an original in the cache as the viewer does, saves the photo, and
+    /// returns the number of downloads for that.
+    private func downloadsToSave(
+        _ photo: Asset, in space: Space = .personal, cached: String, as name: String, cachedFrom: Space = .personal
+    ) async throws -> Int {
+        let originals = originals(), source = root.appendingPathComponent("source")
+        try cached.write(to: source, atomically: true, encoding: .utf8)
+        try await originals.ingest(
+            cacheKey: OriginalKey.of(photo, in: cachedFrom), preferredFilename: name, sourcePath: source.path)
+        var downloads = 0
+        let save = controller(originals: originals) { _, unitId in
+            downloads += 1
+            return try self.downloaded(unitId: unitId)
+        }
+        await save.save(in: space) { [photo] }
+        #expect(save.status.errorMessage == nil)
+        #expect(await originals.cachedFileURL(cacheKey: OriginalKey.of(photo, in: cachedFrom), preferredFilename: name) != nil,
+                "copied, not moved")
+        return downloads
+    }
+
+    /// MAC-11.
+    @Test func whatTheViewerHasIsNotDownloadedAgain() async throws {
+        var photo = testPhoto(1)
+        photo.fileSize = 6
+        #expect(try await downloadsToSave(photo, cached: "viewed", as: QuickLookFilename.derive(for: photo)) == 0)
+        #expect(text("a.jpg") == "viewed")
+        // The viewer names the video of a Live Photo otherwise than its still.
+        let video = testPhoto(2, "b.heic", kind: .video)
+        #expect(try await downloadsToSave(video, cached: "played", as: VideoTempFilename.derive(for: video)) == 0)
+        #expect(text("b.mov") == "played")
+    }
+
+    @Test func aCachedFileOfTheOtherSpaceIsNotSaved() async throws {
+        #expect(try await downloadsToSave(testPhoto(1), cached: "shared", as: "a.jpg", cachedFrom: .shared) == 1)
+        #expect(text("a.jpg") == "photo 1")
+    }
+
+    @Test func aCutOffCachedFileIsNotSaved() async throws {
+        var photo = testPhoto(1)
+        photo.fileSize = 7
+        #expect(try await downloadsToSave(photo, cached: "pho", as: "a.jpg") == 1)
+        #expect(text("a.jpg") == "photo 1")
+    }
+
+    @Test func theKeyTellsSpacePhotoAndVersionApart() {
+        var other = testPhoto(1)
+        other.cacheKey = "v2"
+        let keys = [
+            OriginalKey.of(testPhoto(1), in: .personal), OriginalKey.of(testPhoto(1), in: .shared),
+            OriginalKey.of(testPhoto(2), in: .personal), OriginalKey.of(other, in: .personal),
+        ]
+        #expect(Set(keys).count == 4)
+        #expect(OriginalKey.withoutSpace(keys[0]) == OriginalKey.withoutSpace(keys[1]))
+        #expect(OriginalKey.withoutSpace("v1") == "v1")
+    }
 }
