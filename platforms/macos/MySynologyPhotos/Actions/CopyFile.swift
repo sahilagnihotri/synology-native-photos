@@ -8,8 +8,11 @@ enum CopyFile {
     private static let extensions: Set<String> = [
         "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "avif", "dng", "cr2", "cr3", "nef", "arw", "orf",
         "raf", "rw2", "pef", "srw", "mov", "mp4", "m4v", "avi", "mkv", "3gp", "3g2", "m2ts", "mts", "ts", "webm", "mpg", "mpeg", "wmv",
+        // Less common ones, which would otherwise get the wrong name ".jpg".
+        "jpe", "jfif", "hif", "heics", "jp2", "jxl", "psd", "tga", "raw", "rwl", "crw", "nrw", "sr2", "srf", "3fr", "iiq", "x3f", "erf",
+        "kdc", "dcr", "mrw", "mef", "mos", "gpr", "qt", "flv", "f4v", "ogv", "asf", "vob", "m2t", "mpe", "divx",
     ]
-    private static let stills: Set<String> = ["heic", "heif", "jpg", "jpeg"]
+    private static let stills: Set<String> = ["heic", "heif", "heics", "hif", "jpg", "jpeg", "jpe", "jfif"]
     /// A file name can have 255 bytes. Leaves room for a number and the extension.
     private static let longestStem = 200
 

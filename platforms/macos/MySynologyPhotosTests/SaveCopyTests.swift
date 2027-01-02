@@ -36,6 +36,9 @@ final class SaveCopyTests {
         ("run.command", "run.jpg"),
         ("a:b?\n.heic", "a_b__.heic"),
         ("no extension", "no extension.jpg"),
+        ("layers.PSD", "layers.psd"),
+        ("new.jxl", "new.jxl"),
+        ("leica.rwl", "leica.rwl"),
     ])
     func aNameFromTheNasIsOnlyAFileNameOfAPhoto(raw: String, expected: String) {
         #expect(CopyFile.name(for: testPhoto(1, raw)) == expected)
@@ -43,6 +46,7 @@ final class SaveCopyTests {
 
     @Test func theVideoOfALivePhotoDoesNotGetTheExtensionOfItsStill() {
         #expect(CopyFile.name(for: testPhoto(1, "IMG_1.HEIC", kind: .video)) == "IMG_1.mov")
+        #expect(CopyFile.name(for: testPhoto(1, "IMG_1.HIF", kind: .video)) == "IMG_1.mov")
         #expect(CopyFile.name(for: testPhoto(1, "clip.mp4", kind: .video)) == "clip.mp4")
     }
 
