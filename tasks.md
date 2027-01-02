@@ -26,7 +26,7 @@ without `get-task-allow`.
 | mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
 | final-review-accounts | last review of accounts | nothing, read only | done: ACC-1 to ACC-5 |
 | final-review-mac | last review of the Mac actions, then FR-3, FR-4, FR-6 | `OriginalImageCache.swift`, `GridKeyAction.swift`, `PhotoSelectionModel.swift` and their tests | in-progress |
-| windows-compile | `scripts/windows/check-app.sh` (done, `46319bd`), then ACC-2 in C# | `Auth/SignInModel.cs` and its tests | in-progress |
+| windows-compile | `scripts/windows/check-app.sh` (`46319bd`), ACC-2 in C# (`0d2024d`) | nothing now | done |
 | release-prep | what a Mac release needs, draft notes, list to try by hand | nothing in the repo | done, REL-1 and the build are left |
 | docs | all guides in line with the code, second pass after the last fixes | `README.md`, `TLDR.md`, `documentation/` without plans, reviews, research and design, `platforms/windows/README.md`, `scripts/README.md` | in-progress |
 | round-review | read the risky commits of this round | nothing, read only | done, findings below |
@@ -50,7 +50,7 @@ Findings of `round-review`, each a fix before this round counts as done:
 | FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | one line left (`9b2f638`), mac-grid |
 | TEST-3 | The Mac unit run hung now and then: a drag test showed a real alert (`c94d3fb`) | main session | verified (`c2fd140`) |
 | ACC-1 | The Mac forgets the session only after the NAS answered the sign out, so a quit meanwhile signs in again (older) | mac-files | queued |
-| ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | queued |
+| ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | C# verified (`0d2024d`), Mac in-progress |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
