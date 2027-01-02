@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: editor guard, tiles and map. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
+Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: editor guard. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
 
 ## 2027-01-02: the Mac app gets on par with Windows
 
@@ -51,6 +51,10 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   the library syncs but the cluster shows the photos until it is opened again.
 - [ ] MAC-16 (low): a manual Refresh, and a sync during which the user selects
   all, clear a Select All with photos that are not loaded, without a word.
+- [ ] MAC-17 (low): a Refresh or an undo in one space waits while the other space
+  is imported, which can take long the first time. The core allows one at a time.
+- [ ] MAC-18 (low): no own text when the Shared Space is turned off (error 801),
+  as Windows has. The Mac shows the general error.
 
 ## 2026-12-31: Linux app 1.0.0
 

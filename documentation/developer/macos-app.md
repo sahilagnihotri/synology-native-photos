@@ -91,7 +91,7 @@ The main objects:
 
 | File | What it does | Main types |
 |---|---|---|
-| `Session/CrawlProgressModel.swift` | Runs the import and the sync, holds progress and failure | `CrawlProgressModel` |
+| `Session/CrawlProgressModel.swift` | Runs the import and the sync, one at a time because the core refuses a second one. Progress and failure belong to one space and one account | `CrawlProgressModel` |
 | `Session/SignOutController.swift` | The steps of a sign out, in order | `SignOutController` |
 | `Session/SpaceToggle.swift` | Personal or shared space | `SpaceSelection` |
 | `Reachability/PathMonitor.swift` | Network state and choice of host. The app does not use it yet, only its tests do | `PathMonitor`, `HostSelector`, `PreferredHost` |
@@ -107,13 +107,13 @@ The main objects:
 | `Sidebar/SidebarSelection.swift` | What each row opens | `SidebarSelectionRoute`, `DiscoveryKind` |
 | `Sidebar/SidebarView.swift` | Draws the rows | `SidebarView` |
 | `Discovery/DiscoveryTile.swift` | One tile for a person, place, subject, tag or album | `DiscoveryTile` |
-| `Discovery/DiscoveryTilesModel.swift` | Loads up to 500 tiles, holds titles and empty texts | `DiscoveryTilesRoute`, `DiscoveryTilesModel` |
+| `Discovery/DiscoveryTilesModel.swift` | Loads all tiles, 500 per request, holds titles and empty texts | `DiscoveryTilesRoute`, `DiscoveryTilesModel` |
 | `Discovery/DiscoveryTileGridView.swift` | Draws the tiles with `LazyVGrid` | `DiscoveryTileGridView` |
 | `Discovery/DiscoveryCoverCache.swift` | Covers of the tiles, in memory | `DiscoveryCoverCache` |
 | `Map/MapModel.swift` | Photos with a usable position | `PhotoAnnotationData`, `MapModel` |
 | `Map/PhotoMapView.swift` | `MKMapView` with clusters | `PhotoPointAnnotation`, `PhotoMapView` |
-| `Map/MapDestinationView.swift` | The map screen with its loading and empty states | `MapDestinationView`, `MapEmptyView` |
-| `Trash/RecentlyDeletedModel.swift` | The recycle bin: list, restore, delete for good | `RecentlyDeletedModel` |
+| `Map/MapDestinationView.swift` | The map screen with its loading, empty and failed states. Loads again after a sync | `MapDestinationView`, `MapEmptyView` |
+| `Trash/RecentlyDeletedModel.swift` | The recycle bin: list, restore, delete for good, one at a time | `RecentlyDeletedModel` |
 | `Trash/RecentlyDeletedView.swift` | Its screen and its confirmation | `RecentlyDeletedView`, `RecycleItemCell`, `EmptyRecycleBinConfirmModifier` |
 
 ### Albums and Actions
@@ -331,8 +331,8 @@ the user clicks meanwhile wins. Such a list cannot be reloaded in place, so the 
 
 The setting of the recycle bin is read again after the question, because it can be switched off in DSM
 meanwhile. When the NAS does not answer a delete, or not clearly, nobody knows whether it ran: the app says so
-and syncs. Only an error code from the NAS counts as a refusal. A
-delete stops between two parts when the account changes.
+and syncs. Only an error code from the NAS counts as a refusal. A delete stops between two parts when the
+account changes.
 
 Only the last delete can be undone. An item in the recycle bin has no photo id, so it is found by name and
 size, and only when exactly one entry fits. What was in the bin before does not count when its state was

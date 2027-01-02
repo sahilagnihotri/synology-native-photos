@@ -31,6 +31,10 @@ Completed work with commit hashes. Newest at top.
   new test: right after a reload, Select All started at a page behind the new end.
 - Recently Deleted reads again when it opens, and works with the keyboard
   (`d979e41`). People, places, subjects and tags past the first 500 (`b5a2dee`).
+- Map: a failed load says so and keeps its pins, and it loads again after a sync
+  without moving (`dd81c4c`). Syncs take turns, progress belongs to its space and
+  account, and a failed refresh shows over the library (`b9b8f8b`). Before, a
+  switch of the space during an import failed at once.
 - WIN-4: the whole gate on the Mac. `scripts/ci/ci.sh all` passed for the format,
   clippy, Rust (515 tests) and the scripts. Its Swift stage cannot run in the agent
   sandbox (MAC-3), so the same tests ran with `xcodebuild test`: 683 passed, none
