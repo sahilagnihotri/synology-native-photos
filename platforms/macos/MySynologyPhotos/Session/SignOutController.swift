@@ -10,8 +10,7 @@ import PhotosCore
 /// once.
 ///
 /// Sequence, always run in this order regardless of failures along the way:
-///  1. Server-side logout via the core (`PhotosCoreClient.signOut`), so the
-///     NAS drops the session server-side too, not just locally.
+///  1. Advance `sessionWatch`: what was started before no longer counts.
 ///  2. Clear this account's Keychain-stored SID (`KeychainSID.clear`) so a
 ///     later launch's `AuthStateMachine.restore` has nothing to restore and
 ///     genuinely lands on the login screen rather than silently re-logging
@@ -22,8 +21,14 @@ import PhotosCore
 ///  4. Drop the in-memory thumbnail cache (`ThumbnailCache`) and run the
 ///     optional temp-cache teardown hook, so nothing from this account's
 ///     session lingers in memory either.
-///  5. Reset `AuthStateMachine` back to `.loggedOut`, the state the login
-///     view renders from.
+///  5. Sign out in the core (`PhotosCoreClient.signOut`), which waits for the
+///     NAS to drop the session too. That can take long, and the NAS can refuse
+///     the old session meanwhile, which shows the login screen: somebody else
+///     may be signed in when the wait is over. All above is done before it, so
+///     that it cannot take anything from them.
+///  6. Only if nobody signed in meanwhile: steps 3 and 4 again, for photos that
+///     arrived during the wait, and `AuthStateMachine` back to `.loggedOut`,
+///     the state the login view renders from.
 ///
 /// This type never touches the NAS beyond the ordinary, reversible act of
 /// logging the session out server-side (the same as closing a browser tab on
@@ -36,8 +41,8 @@ import PhotosCore
 /// the cache directory. The point of "sign out" is to *always* land the app
 /// back on the login screen for a clean account switch; a partial failure on
 /// any one of these best-effort steps must never leave the user stuck mid
-/// sign-out. `auth.reset()` always runs last and always succeeds, so
-/// `signOut()` always ends on the login screen and is safe to call again
+/// sign-out. `auth.reset()` runs last unless somebody signed in meanwhile, so
+/// `signOut()` never leaves the old account on screen and is safe to call again
 /// (idempotent) if the app is already signed out. Only a session that stays in
 /// the Keychain is told there (`.invalid` instead of `.loggedOut`).
 @MainActor
@@ -99,22 +104,31 @@ final class SignOutController {
     /// an error, every step degrades to a no-op, and the phase is still
     /// `.loggedOut` afterward.
     func signOut() async {
-        // 1. Server-side logout. Best-effort: an already-expired session or
-        // a dropped connection must not block the rest of the teardown.
+        client.sessionWatch.advance()
+        let epoch = client.sessionWatch.epoch
+
+        // Before the wait: the next sign in may be of the same account.
+        // Prefer the host the live session logged in with: the launch-time
+        // host handed to the initialiser is empty after a first login.
+        var isSessionKept = false
+        do { try clearSession(auth.sessionHost ?? keychainHost, keychainUsername) } catch { isSessionKept = true }
+
+        await clearCaches()
+
+        // Best-effort: an already-expired session or a dropped connection must
+        // not block the rest of the teardown.
         let isEndedOnNas: Bool
         do { try await client.signOut(); isEndedOnNas = true } catch { isEndedOnNas = false }
 
-        // 2. Drop the stored SID so a later restore has nothing to pick up.
-        // Prefer the host the live session logged in with: the launch-time
-        // host handed to the initialiser is empty after a first login.
-        var problem: String?
-        do { try clearSession(auth.sessionHost ?? keychainHost, keychainUsername) } catch {
-            problem = Self.keptSessionMessage(isEndedOnNas: isEndedOnNas)
-        }
+        guard isNobodySignedIn(since: epoch) else { return }
+        await clearCaches()
+        guard isNobodySignedIn(since: epoch) else { return }
+        auth.reset(problem: isSessionKept ? Self.keptSessionMessage(isEndedOnNas: isEndedOnNas) : nil)
+    }
 
-        // 3. Wipe this account's on-disk cache directory contents. Missing
-        // directory (nothing to clear) or a per-item removal failure both
-        // fall through silently; whatever can be removed is removed.
+    private func clearCaches() async {
+        // Missing directory (nothing to clear) or a per-item removal failure
+        // both fall through silently; whatever can be removed is removed.
         if let items = try? FileManager.default.contentsOfDirectory(
             at: accountCacheDir, includingPropertiesForKeys: nil
         ) {
@@ -122,14 +136,14 @@ final class SignOutController {
                 try? FileManager.default.removeItem(at: item)
             }
         }
-
-        // 4. Drop in-memory caches for this account.
         await thumbnailCache.invalidate(assetId: -1)
         await clearTempCache()
+    }
 
-        // 5. Always land back on the login screen, even if every step above
-        // failed. This must never leave the user stuck mid sign-out.
-        auth.reset(problem: problem)
+    /// Nor is trying to. The epoch also changes when the NAS refuses the old
+    /// session during the sign out, and then the phase is `.expired`.
+    private func isNobodySignedIn(since epoch: Int) -> Bool {
+        client.sessionWatch.epoch == epoch || auth.phase == .expired
     }
 
     static func keptSessionMessage(isEndedOnNas: Bool) -> String {

@@ -89,3 +89,17 @@
   Whoever compares marks across awaits compares the epoch too.
 - A read of the grid can apply a removal that a delete during a sync queued. That
   happens only if the sync could not apply it at its end, which is rare.
+
+## RR-6: a slow sign out and the next sign in
+
+- While the NAS has not answered the sign out, it can refuse the old session.
+  That shows the sign in form, so somebody else can be signed in when the wait
+  ends. The steps after it then took their Keychain session, caches and phase
+  (ACC-2). Quitting during the wait left the old session in the Keychain (ACC-1).
+- `SignOutController` now advances `sessionWatch` first, and clears the Keychain
+  and the caches before the wait. Afterwards it clears the caches again and
+  resets the phase only if the epoch is still its own or the phase is `.expired`.
+  A form that waits for a code, or shows a failed attempt, is left alone too.
+- The core clears its own files before it waits, and accepts folders that are
+  already gone, so wiping them first is safe (read in the code, not run).
+- `RootView` did not have to change.

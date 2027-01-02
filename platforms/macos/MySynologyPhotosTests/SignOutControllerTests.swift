@@ -40,7 +40,7 @@ struct SignOutControllerTests {
         #expect(FileManager.default.fileExists(atPath: dummy.path) == false)
         #expect(FileManager.default.fileExists(atPath: cacheDir.path) == true)
         #expect(auth.phase == .loggedOut)
-        #expect(tempCacheClearedCount == 1)
+        #expect(tempCacheClearedCount == 2, "before the wait for the NAS and after it")
     }
 
     /// R4-1: the app's launch-time host is empty after a first login, so the
@@ -118,6 +118,114 @@ struct SignOutControllerTests {
 
         #expect(auth.phase == .loggedOut)
         #expect(fake.signOutCallCount == 1)
+    }
+
+    // MARK: - Somebody signs in while the NAS has not answered (RR-6, ACC-1, ACC-2)
+
+    private static let host = "https://signout-slow.local:5001"
+
+    /// The app, signed in as "old", with one file in its cache.
+    private struct App {
+        let fake = FakePhotosCore()
+        let client: PhotosCoreClient
+        let auth: AuthStateMachine
+        let cacheDir: URL
+        let controller: SignOutController
+        let seen: Seen
+        /// `stored` stands for the Keychain: no session of a test goes there.
+        @MainActor final class Seen { var clears = 0, stored: Set<String> = [] }
+
+        @MainActor init(cacheDir: URL) async {
+            self.cacheDir = cacheDir
+            let client = PhotosCoreClient(core: fake), seen = Seen()
+            self.client = client
+            self.seen = seen
+            auth = AuthStateMachine(client: fake, watch: client.sessionWatch)
+            controller = SignOutController(
+                client: client, auth: auth, keychainHost: "", keychainUsername: "old", accountCacheDir: cacheDir,
+                thumbnailCache: ThumbnailCache(client: client), clearTempCache: { seen.clears += 1 },
+                clearSession: { host, name in if host == SignOutControllerTests.host { seen.stored.remove(name) } })
+            await signIn("old")
+            FileManager.default.createFile(atPath: file("old").path, contents: Data([1]))
+        }
+        func file(_ name: String) -> URL { cacheDir.appendingPathComponent(name) }
+        @MainActor func signIn(_ username: String) async {
+            fake.loginResult = .success(Session(sid: "S-\(username)", synoToken: nil, username: username, deviceDid: nil))
+            await auth.attemptLogin(
+                host: SignOutControllerTests.host, username: username, password: "pw", otpCode: nil, pinnedCertDer: nil,
+                rememberMe: false)
+            seen.stored.insert(username)
+        }
+    }
+
+    /// `next` is another user, or the same one again.
+    @Test(arguments: ["new", "old"])
+    func aSlowSignOutTakesNothingFromTheNextSignIn(next: String) async {
+        let cacheDir = makeCacheDir()
+        let app = await App(cacheDir: cacheDir), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+        app.fake.onCall = { if $0.hasPrefix("signOut") { await gate.pass() } }
+        let signOut = Task { await app.controller.signOut() }
+        await waitUntil { gate.isWaiting }
+        #expect(app.seen.stored.isEmpty, "quitting now must not sign in again at the next start")
+        #expect(!FileManager.default.fileExists(atPath: app.file("old").path))
+
+        // The NAS refuses the old session, which leads to the sign in form.
+        app.client.sessionWatch.refused(in: app.client.sessionWatch.epoch)
+        await waitUntil { app.auth.phase == .expired }
+        await app.signIn(next)
+        FileManager.default.createFile(atPath: app.file("next").path, contents: Data([1]))
+        let (epoch, cleared) = (app.client.sessionWatch.epoch, app.seen.clears)
+
+        gate.open()
+        await signOut.value
+        #expect(app.auth.phase == .valid(Session(sid: "S-\(next)", synoToken: nil, username: next, deviceDid: nil)))
+        #expect(app.client.sessionWatch.epoch == epoch, "what the next user started goes on")
+        #expect(FileManager.default.fileExists(atPath: app.file("next").path))
+        #expect(app.seen.clears == cleared)
+        #expect(app.seen.stored == [next])
+    }
+
+    /// Refused meanwhile, but nobody signed in: an ordinary sign out.
+    @Test(arguments: [true, false])
+    func withoutANextSignInItEndsOnTheSignInForm(isRefused: Bool) async {
+        let cacheDir = makeCacheDir()
+        let app = await App(cacheDir: cacheDir), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+        let before = app.client.sessionWatch.epoch
+        app.fake.onCall = { if $0.hasPrefix("signOut") { await gate.pass() } }
+        let signOut = Task { await app.controller.signOut() }
+        await waitUntil { gate.isWaiting }
+        #expect(app.client.sessionWatch.epoch != before, "nothing the old user started counts any more")
+        // A late refusal of a call from before the sign out says nothing.
+        app.client.sessionWatch.refused(in: before)
+        if isRefused {
+            app.client.sessionWatch.refused(in: app.client.sessionWatch.epoch)
+            await waitUntil { app.auth.phase == .expired }
+        }
+        FileManager.default.createFile(atPath: app.file("late").path, contents: Data([1]))
+        gate.open()
+        await signOut.value
+        #expect(app.auth.phase == .loggedOut)
+        #expect(!FileManager.default.fileExists(atPath: app.file("late").path))
+        #expect(app.seen.clears == 2, "what arrived during the wait goes too")
+        #expect(app.seen.stored.isEmpty)
+    }
+
+    /// The form asks for the code of somebody: that must not disappear.
+    @Test func aSignInThatWaitsForItsCodeGoesOn() async {
+        let cacheDir = makeCacheDir()
+        let app = await App(cacheDir: cacheDir), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+        app.fake.onCall = { if $0.hasPrefix("signOut") { await gate.pass() } }
+        let signOut = Task { await app.controller.signOut() }
+        await waitUntil { gate.isWaiting }
+        app.fake.loginResult = .failure(.OtpRequired)
+        await app.auth.attemptLogin(
+            host: Self.host, username: "new", password: "pw", otpCode: nil, pinnedCertDer: nil, rememberMe: false)
+        gate.open()
+        await signOut.value
+        #expect(app.auth.phase == .needsOtp(username: "new"))
     }
 
     @Test(arguments: [true, false])
