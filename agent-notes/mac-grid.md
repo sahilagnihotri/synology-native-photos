@@ -46,6 +46,16 @@
   works only after scrolling through all of it. That needs the rows to be read first, which is
   more than a few lines.
 
+## FR-1: a drag after Select All left photos out
+
+* AppKit leaves a photo without a file promise out of the drag and says nothing. After Select All
+  in a large library only the loaded photos reached the folder.
+* A drag now starts only when every dragged photo is loaded. If not, `onDragRefused` is called.
+  RootView has to show `PhotoGridController.dragRefusedMessage` as a notice. Asking loads no pages.
+* Not checked: when AppKit asks. A drag with made up mouse events never reached
+  `canDragItemsAt`, and the header does not say. Check by hand that a plain click on a photo after
+  Select All shows no notice, and that one drag shows one.
+
 ## MAC-9: tile size, length of a video, count
 
 * `GridZoomModel(defaults:)` keeps the size in `UserDefaults` under `grid.itemSize`. The

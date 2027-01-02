@@ -357,6 +357,10 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// The list loaded again and it was not certain which photos were selected.
     var onSelectionLost: (() -> Void)?
     static let selectionLostMessage = "The list changed, so the selection was cleared. Select again."
+    /// A drag did not start, as not all of its photos are loaded.
+    var onDragRefused: (() -> Void)?
+    static let dragRefusedMessage =
+        "Not all selected photos are loaded yet, so nothing was dragged. Choose Save a Copy to save all of them."
     /// From here on a sync looks for the selected photos in the whole list.
     private static let largeSelection = 1000
 
@@ -978,13 +982,15 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         }
     }
 
-    /// `NSCollectionViewDelegate`: only a cell backed by an already-loaded
-    /// asset can be dragged. A not-yet-loaded placeholder row (see
-    /// `applySnapshot()`'s doc comment on negative placeholder ids) has no
-    /// `unit_id`/`cache_key` to download from yet, so it must not start a
-    /// drag that would only ever fail to fulfill.
+    /// `NSCollectionViewDelegate`: a drag starts only when every dragged photo
+    /// is loaded. A row that is not loaded has nothing to download from yet, and
+    /// AppKit would leave it out without a word: after Select All the folder
+    /// would look like a complete copy.
     func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>) -> Bool {
-        indexPaths.contains { dataSource.item(at: absoluteIndex(for: $0)) != nil }
+        guard !indexPaths.isEmpty else { return false }
+        if indexPaths.allSatisfy({ dataSource.residentItem(at: absoluteIndex(for: $0)) != nil }) { return true }
+        onDragRefused?()
+        return false
     }
 
     /// `NSCollectionViewDelegate`: the drag-to-Finder export itself. Builds

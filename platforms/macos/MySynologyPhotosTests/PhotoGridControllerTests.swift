@@ -799,6 +799,28 @@ struct PhotoGridControllerTests {
         #expect(canDrag == false)
     }
 
+    /// FR-1: the photos that were not loaded were left out of the drag.
+    @Test func aDragOfPhotosThatAreNotAllLoadedIsRefusedAndSaysSo() async {
+        let (controller, ds, fake) = await pagedController(25, pageSize: 10)
+        var refused = 0
+        controller.onDragRefused = { refused += 1 }
+        let drag = { (items: Range<Int>) in
+            controller.collectionView(
+                controller.collectionView, canDragItemsAt: Set(items.map { IndexPath(item: $0, section: 0) }))
+        }
+        #expect(drag(0..<10))
+        #expect(!drag(0..<0))
+        #expect(refused == 0)
+        fake.onFetchAssets = { _ in Issue.record("asking loads no pages") }
+        #expect(!drag(0..<25))
+        #expect(refused == 1)
+        try? await Task.sleep(for: .milliseconds(50))
+        fake.onFetchAssets = nil
+        await ds.loadWindow(offset: 10, limit: 15)
+        #expect(drag(0..<25))
+        #expect(refused == 1)
+    }
+
     @Test func pasteboardWriterBuildsAFilePromiseProviderForALoadedRow() async {
         let (controller, _) = await makeController(count: 5)
         let writer = controller.collectionView(
