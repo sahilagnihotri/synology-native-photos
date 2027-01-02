@@ -48,6 +48,15 @@ enum OriginalDiskName {
         name.wholeMatch(of: /syno-orig-[0-9a-f]{16}/) != nil
     }
 
+    /// What `name(cacheKey:preferredFilename:)` makes.
+    static func isOfThisCache(_ name: String) -> Bool {
+        name.wholeMatch(of: /[0-9a-f]{1,16}\.[^.]+/) != nil
+    }
+
+    /// A copy into the cache that is not finished.
+    static func partial() -> String { ".ingest-\(UUID().uuidString)" }
+    static func isPartial(_ name: String) -> Bool { name.wholeMatch(of: /\.ingest-[0-9A-F-]{36}/) != nil }
+
     private static func sanitizeExtension(_ raw: String) -> String {
         let cleaned = raw
             .replacingOccurrences(of: "/", with: "")
@@ -123,6 +132,8 @@ actor OriginalImageCache {
     private var diskSizes: [String: Int] = [:]
     private var diskTotal = 0
     private var didScan = false
+    /// Files that no photo belongs to go as soon as no download runs.
+    private var removesLeftovers = false
 
     /// Downloads on their way, by disk filename, so a second request joins.
     private var downloads: [String: Task<URL, Error>] = [:]
@@ -157,12 +168,15 @@ actor OriginalImageCache {
     ///   - ramLimitBytes: total decoded-byte budget for the RAM tier.
     ///   - diskLimitBytes: total byte budget for the disk tier.
     ///   - account: a number that changes at every sign in and sign out.
+    ///
+    /// Brings what earlier launches left within the limit, in the background.
     init(cacheDir: URL, ramLimitBytes: Int, diskLimitBytes: Int, account: @escaping @Sendable () -> Int = { 0 }) {
         self.account = account
         self.cacheDir = cacheDir
         self.diskLimitBytes = max(0, diskLimitBytes)
         ram.totalCostLimit = max(0, ramLimitBytes)
         try? fileManager.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        Task(priority: .utility) { await ensureScanned() }
     }
 
     // MARK: - Photo decode (RAM + disk + network)
@@ -227,7 +241,7 @@ actor OriginalImageCache {
         let name = OriginalDiskName.name(cacheKey: cacheKey, preferredFilename: preferredFilename)
         let url = cacheDir.appendingPathComponent(name)
         // Look at the disk every time: macOS may empty the Caches folder.
-        guard fileManager.fileExists(atPath: url.path) else {
+        guard regularFile(name) != nil else {
             forget(name)
             return nil
         }
@@ -315,6 +329,7 @@ actor OriginalImageCache {
         handovers[file] = (id, Task {
             _ = await task.result
             if handovers[file]?.id == id { handovers[file] = nil }
+            if removesLeftovers, handovers.isEmpty { removeLeftovers() }
         })
         return try await task.value
     }
@@ -362,8 +377,37 @@ actor OriginalImageCache {
         for name in diskOrder where !(keepingWhatLoads && readers[name] != nil) {
             forget(name)
             passing.remove(name)
-            try? fileManager.removeItem(at: cacheDir.appendingPathComponent(name))
+            remove(name)
         }
+        // One of them may be a download that just arrived.
+        if keepingWhatLoads, !handovers.isEmpty { removesLeftovers = true } else { removeLeftovers() }
+    }
+
+    /// Removes the files in the folder that belong to no photo: downloads of the
+    /// core that nobody took over, which older versions left in great numbers,
+    /// and copies that a crash cut off.
+    private func removeLeftovers(olderThan age: TimeInterval = 0) {
+        removesLeftovers = false
+        for name in (try? fileManager.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        where OriginalDiskName.isOfTheCore(name) || OriginalDiskName.isPartial(name) {
+            guard let date = regularFile(name)?.date, age == 0 || date.timeIntervalSinceNow < -age else { continue }
+            remove(name)
+        }
+    }
+
+    /// Size and date of a file in the folder. Nil for a folder or a link.
+    private func regularFile(_ name: String) -> (size: Int, date: Date)? {
+        guard let about = try? fileManager.attributesOfItem(atPath: cacheDir.appendingPathComponent(name).path),
+              about[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return (about[.size] as? Int ?? 0, about[.modificationDate] as? Date ?? .distantPast)
+    }
+
+    /// The only place that deletes from the folder: one file, never a folder or
+    /// a link, and only under a name that this app makes.
+    private func remove(_ name: String) {
+        guard OriginalDiskName.isOfThisCache(name) || OriginalDiskName.isOfTheCore(name) || OriginalDiskName.isPartial(name),
+              regularFile(name) != nil else { return }
+        try? fileManager.removeItem(at: cacheDir.appendingPathComponent(name))
     }
 
     // MARK: - Internals
@@ -397,7 +441,7 @@ actor OriginalImageCache {
             // Complete: the core gives it this name only after the last byte.
             try Self.replace(destination, with: sourcePath)
         } else {
-            let temp = cacheDir.appendingPathComponent(".ingest-\(UUID().uuidString)")
+            let temp = cacheDir.appendingPathComponent(OriginalDiskName.partial())
             defer { try? fileManager.removeItem(at: temp) }
             try fileManager.copyItem(atPath: sourcePath, toPath: temp.path)
             try Self.replace(destination, with: temp.path)
@@ -419,7 +463,7 @@ actor OriginalImageCache {
     private func isDownloadOfTheCore(_ path: String) -> Bool {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         return url.deletingLastPathComponent().path == cacheDir.standardizedFileURL.path
-            && OriginalDiskName.isOfTheCore(url.lastPathComponent)
+            && OriginalDiskName.isOfTheCore(url.lastPathComponent) && regularFile(url.lastPathComponent) != nil
     }
 
     /// On-disk byte size of the file at `path`, or 0 if it cannot be read.
@@ -484,34 +528,30 @@ actor OriginalImageCache {
             }
             forget(victim)
             passing.remove(victim)
-            try? fileManager.removeItem(at: cacheDir.appendingPathComponent(victim))
+            remove(victim)
         }
     }
 
     /// One-time scan of the cache directory so a fresh actor instance inherits
     /// whatever a previous launch cached, ordered oldest-first by modification
-    /// date to approximate LRU across launches. Temp ingest files are ignored.
+    /// date to approximate LRU across launches, and brings it within the limit.
+    /// Files this app does not name are neither counted nor removed.
     private func ensureScanned() {
         guard !didScan else { return }
         didScan = true
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: cacheDir,
-            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        let sized: [(name: String, size: Int, date: Date)] = entries.compactMap { url in
-            let name = url.lastPathComponent
-            if name.hasPrefix(".ingest-") { return nil }
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            let size = values?.fileSize ?? 0
-            let date = values?.contentModificationDate ?? .distantPast
-            return (name, size, date)
+        let names = (try? fileManager.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        let files = names.filter(OriginalDiskName.isOfThisCache).compactMap { name in
+            regularFile(name).map { (name: name, size: $0.size, date: $0.date) }
         }
-        for entry in sized.sorted(by: { $0.date < $1.date }) {
-            diskOrder.append(entry.name)
-            diskSizes[entry.name] = entry.size
-            diskTotal += entry.size
+        for file in files.sorted(by: { $0.date < $1.date }) {
+            diskOrder.append(file.name)
+            diskSizes[file.name] = file.size
+            diskTotal += file.size
         }
         evictIfNeeded()
+        // A second copy of the app may be downloading right now.
+        removeLeftovers(olderThan: Self.leftoverAge)
     }
+
+    private static let leftoverAge: TimeInterval = 60 * 60
 }

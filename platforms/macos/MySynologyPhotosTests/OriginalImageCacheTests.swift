@@ -529,6 +529,91 @@ struct OriginalImageCacheTests {
         #expect(try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { other })?.size.width == 20)
     }
 
+    // MARK: - What earlier launches left
+
+    private func file(_ name: String, in dir: URL, bytes: Int = 100, hoursOld: Double = 2) throws {
+        let url = dir.appendingPathComponent(name)
+        try Data(count: bytes).write(to: url)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -hoursOld * 3600)], ofItemAtPath: url.path)
+    }
+    private func names(in dir: URL) -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+    }
+    private static let partial = ".ingest-E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+
+    /// R4-7: without a photo being opened, so already at launch.
+    @Test func aLaunchBringsTheFolderWithinItsLimitOldestFirst() async throws {
+        let dir = freshCacheDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try file("a1.jpg", in: dir, hoursOld: 30)
+        try file("b2.mov", in: dir, hoursOld: 10)
+        try file("c3.heic", in: dir, hoursOld: 20)
+        try file("syno-orig-0123456789abcdef", in: dir, bytes: 5000, hoursOld: 2)
+        try file(Self.partial, in: dir, hoursOld: 2)
+        // Perhaps still being written or read, by another copy of the app.
+        try file("syno-orig-fedcba9876543210", in: dir, hoursOld: 0)
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 250)
+        let expected: Set = ["b2.mov", "c3.heic", "syno-orig-fedcba9876543210"]
+        for _ in 0..<500 where names(in: dir) != expected { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(names(in: dir) == expected)
+        #expect(await cache.currentDiskUsage() == 200)
+    }
+
+    /// Neither a launch nor Clear Cache nor a sign out touches anything else.
+    @Test(arguments: [true, false])
+    func onlyFilesOfTheAppAreRemoved(isClearCache: Bool) async throws {
+        let dir = freshCacheDir(), outside = freshCacheDir()
+        defer { for d in [dir, outside] { try? FileManager.default.removeItem(at: d) } }
+        let own = ["a1.jpg", "syno-orig-0123456789abcdef", "syno-orig-fedcba9876543210", Self.partial]
+        for name in own { try file(name, in: dir, hoursOld: name.contains("fed") ? 0 : 2) }
+        let others = [
+            "holiday.jpg", "a1", "a1.tar.gz", "0123456789abcdef0.jpg", "F1.jpg", "syno-orig-0123", "syno-orig-2222222222ABCDEF",
+            "syno-orig-0123456789abcdef.jpg", ".tmp-12-0123456789abcdef-0", ".ingest-1", ".DS_Store",
+        ]
+        for name in others { try file(name, in: dir, hoursOld: 50) }
+        // A folder and links under names of the app.
+        try file("target.jpg", in: outside)
+        let folder = dir.appendingPathComponent("d4.jpg")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try file("inside.jpg", in: folder)
+        for name in ["e5.jpg", "syno-orig-1111111111111111"] {
+            try FileManager.default.createSymbolicLink(
+                at: dir.appendingPathComponent(name), withDestinationURL: outside.appendingPathComponent("target.jpg"))
+        }
+        let kept = Set(others + ["d4.jpg", "e5.jpg", "syno-orig-1111111111111111"])
+
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 0)
+        #expect(await cache.diskFileCount() == 1, "only a1.jpg is a photo of this cache")
+        #expect(names(in: dir) == kept.union(["a1.jpg", "syno-orig-fedcba9876543210"]))
+        await cache.clear(keepingWhatLoads: isClearCache)
+        #expect(names(in: dir) == kept)
+        #expect(names(in: folder) == ["inside.jpg"])
+        #expect(names(in: outside) == ["target.jpg"])
+    }
+
+    /// Clear Cache covers the files of the core too, but not one that has just
+    /// arrived and is about to be taken over.
+    @Test func clearCacheRemovesLeftoversAfterARunningDownload() async throws {
+        let dir = freshCacheDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_000_000)
+        #expect(await cache.diskFileCount() == 0)
+        _ = try coreFile(in: dir, "left behind", digit: "b")
+        let read = try await cache.withOriginal(
+            cacheKey: "k", preferredFilename: "x.jpg",
+            download: {
+                let path = try self.coreFile(in: dir, "photo")
+                await cache.clear(keepingWhatLoads: true)
+                return path
+            }
+        ) { try String(contentsOf: $0, encoding: .utf8) }
+        #expect(read == "photo")
+        let expected: Set = [OriginalDiskName.name(cacheKey: "k", preferredFilename: "x.jpg")]
+        for _ in 0..<500 where names(in: dir) != expected { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(names(in: dir) == expected)
+    }
+
     /// macOS may empty the Caches folder while the app runs.
     @Test func aFileThatVanishedIsDownloadedAgain() async throws {
         let dir = freshCacheDir()

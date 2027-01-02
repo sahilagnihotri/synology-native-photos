@@ -49,3 +49,20 @@
 - The license button shows only if the bundle has
   `licenses/ThirdPartyNotices.txt`, which every build has since 3ab2218.
 - Not checked: how the taller settings window looks, as the app was not launched.
+
+## R4-7: what the originals folder may grow to
+
+- Nothing in the core limits `originals`: only a take over by the Mac cache, a
+  sign out or an account change removes its `syno-orig-` files.
+- Now each launch of the app brings the folder within the limit of the settings,
+  oldest first, and removes `syno-orig-` files and cut off `.ingest-` copies
+  older than an hour (a younger one may belong to a second copy of the app).
+  Clear Cache removes those of any age. During a download it waits for its end.
+- Removed are only regular files directly in that folder with a name the app
+  makes. Folders, links and all other files stay and do not count. The core
+  sweeps its own `.tmp-` files. No change in the core is needed.
+- Oldest means the longest ago downloaded, not the longest ago looked at: the
+  order of use is not kept across launches.
+- The unit test host opened the REAL index and cache folders of the user. Early
+  test runs of this change did so too, and did not change the real folder: its
+  date is from July 2026. Since d723624 test runs use temporary folders.
