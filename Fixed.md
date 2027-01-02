@@ -4,6 +4,10 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Small Mac items: own text when the Shared Space is off, MAC-18 (`2ffc54d`). A sign out
+  tells when the session stays in the Keychain, MAC-8 (`d6e9df1`). Photos that cannot be
+  loaded say so, with Try Again, MAC-7, and a map cluster shows what is left after a
+  delete without an answer, MAC-15 (`46b571b`). The views themselves have no test (MAC-13).
 - Undo from a recycle bin list with gaps, all three systems: MAC-5 (`5b160cf`).
   The core says when the list is not complete (too many files, a folder that is too
   deep or cannot be read, a count that does not fit), and then undo restores nothing.

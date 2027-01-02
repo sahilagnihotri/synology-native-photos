@@ -30,10 +30,6 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   one after the other and never for another account, so nothing is lost.
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
-- [ ] MAC-7 (low): a page of the library that cannot be read from the local index
-  stays grey without a message.
-- [ ] MAC-8 (low): when the Keychain refuses to remove the session at a sign out,
-  nobody is told. The NAS has ended that session by then, unless it was offline.
 - [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; originals are
   on disk twice and Clear Cache leaves the copies of the core (see R4-7); keys of
   the viewer, Retry for a video; the tile size is not remembered, no length on
@@ -48,17 +44,14 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   the Finder or the viewer is about to copy. That one then fails, a second try works.
 - [ ] MAC-13 (low): the wiring in `RootView` has no test: which photos an action
   gets, when the viewer closes, the sync that leaves lists of the NAS alone, the
-  sync notice, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
+  sync notice, the notice about photos that cannot be loaded, what stays in a map
+  cluster after a delete, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
 - [ ] MAC-14 (low): a request that runs when the user cancels an action goes on
   in the background until the NAS answers, unseen.
-- [ ] MAC-15 (low): when the NAS does not answer a delete inside a map cluster,
-  the library syncs but the cluster shows the photos until it is opened again.
 - [ ] MAC-16 (low): a manual Refresh, and a sync during which the user selects
   all, clear a Select All with photos that are not loaded, without a word.
 - [ ] MAC-17 (low): a Refresh or an undo in one space waits while the other space
   is imported, which can take long the first time. The core allows one at a time.
-- [ ] MAC-18 (low): no own text when the Shared Space is turned off (error 801),
-  as Windows has. The Mac shows the general error.
 - [ ] MAC-19 (low): a session that is lost while the editor is open drops the
   unsaved edits without a question. The sign in screen takes the place of the library.
 - [ ] MAC-20 (low): Clear Cache while a photo or a video loads ends that load with

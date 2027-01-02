@@ -391,6 +391,10 @@ later, when the NAS has indexed it.
 `SignOutController` signs out at the NAS, removes the session from the Keychain, empties the cache folder and
 the caches in memory, and returns to the form. It does not delete the index folder, the certificates or the
 device token.
+If the Keychain refuses, the sign in screen says so (`AuthStateMachine.reset(problem:)`).
+
+A page of the grid that cannot be read sets `WindowedDataSource.pageError`. A bar above the grid shows it, and
+its Try Again calls `retryFailedPages`.
 
 Two gaps to know. No button removes an approved certificate (`forgetPin` has no caller): delete its file in
 `pins` by hand. And nothing in the app calls `markExpired`, so a session that ends while the app runs shows
