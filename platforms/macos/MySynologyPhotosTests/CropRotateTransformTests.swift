@@ -214,11 +214,13 @@ struct CropRotateTransformTests {
     private func centre(_ source: CGImageSource) throws -> [UInt8] {
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         var px = [UInt8](repeating: 0, count: 4)
-        let ctx = CGContext(
-            data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        px.withUnsafeMutableBytes { buffer in
+            let ctx = CGContext(
+                data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
         return Array(px.prefix(3))
     }
 
@@ -329,10 +331,12 @@ struct CropRotateTransformTests {
 
         let out = try #require(PhotoTransformRenderer.rotatedAndCropped(image, steps: steps, normalizedCrop: crop))
         var bytes = [UInt8](repeating: 0, count: out.width * out.height)
-        let ctx = CGContext(
-            data: &bytes, width: out.width, height: out.height, bitsPerComponent: 8, bytesPerRow: out.width,
-            space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+        bytes.withUnsafeMutableBytes { buffer in
+            let ctx = CGContext(
+                data: buffer.baseAddress, width: out.width, height: out.height, bitsPerComponent: 8,
+                bytesPerRow: out.width, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+        }
         let actual = stride(from: 0, to: bytes.count, by: out.width).map { Array(bytes[$0..<$0 + out.width]) }
         #expect(actual == expected)
     }
