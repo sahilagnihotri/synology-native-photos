@@ -100,7 +100,8 @@ Found in the second round of 2027-01-02:
   was done. Wait until the sync is done, then select again." `ActionStatus.load` needs a
   message that `RootView` can set while `client.indexWatch.mark` is nil.
 - [ ] MAC-33 (after 1.1.0): swipe between photos in the viewer and the larger info panel are
-  written and wait in the scratch folder of the session (stages `s6` and `s7`). Their
+  written and wait in `.superpowers/viewer-stages` on the Mac of the owner (not in git,
+  stages `s6` and `s7`). Their
   tests were not seen failing. Also missing: a dial to straighten a photo.
 - [ ] MAC-35 (low, core and all apps): Cancel frees the app at once, but the request to
   the NAS runs on, because the generated Swift code does not pass a cancel to Rust. To
@@ -113,9 +114,8 @@ Found in the second round of 2027-01-02:
 - [ ] TEST-4 (low): three drag tests in `PhotoDragExportTests.swift` expect success and use
   the default alert, so a real fault there would stop the whole run instead of failing one
   test. 12 loops `for ... where` in six Mac test files do not stop early; use `waitUntil`.
-- [ ] TEST-5 (low): `prepareForReuseDropsStaleLoadThatResolvesAfterReuse` waits a fixed 60 ms
-  and failed once on a busy Mac. The Mac tests still write `.tests.<pid>` items to the real
-  Keychain, because `AuthStateMachine` has no store that a test can replace.
+- [ ] TEST-5 (low): the Mac tests write `.tests.<pid>` items to the real Keychain,
+  because `AuthStateMachine` has no store that a test can replace.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] ACC-3 (low, Mac, found by reading): Undo does not check the account again after it

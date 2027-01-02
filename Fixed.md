@@ -4,7 +4,8 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
-- Mac fixes from the last reviews, each test seen failing (full run of 843 tests). Unsaved
+- Mac fixes from the last reviews, each test seen failing (final run on `93fc419`: 856 and 6 XCTest
+  passed, none skipped, normal and optimized, with the current core). Unsaved
   edits survive a lost session and come back for the same user only, MAC-19 (`1b4b53b`). An
   edited photo never goes to another account (`ae15038`). Flip in the editor (`72141a3`).
   Select All stays complete over a large sync (`034f339`). One decode per photo and size
@@ -16,6 +17,10 @@ Completed work with commit hashes. Newest at top.
   screen, RR-5 (`76763f2`).
 - The core of a release holds no path of the build machine, REL-1 (`356bd3a`, 0 such paths
   in the built library).
+- A drag to the Finder takes all selected photos or none, and says why, FR-1 (`6599850`,
+  `0e5e687`, `93fc419`). A Shift click never starts from a photo of the list before, FR-6
+  (`9b2f638`, `1318e75`). A cell test waits for the picture and not for a fixed time
+  (`4504b6f`, `37096b9`).
 - The Mac unit run hung now and then because a drag test showed a real alert (`c2fd140`).
 - Mac files and settings (802 tests, each new one seen failing): Clear Cache does not end
   a load, MAC-20 (`201d7d8`). Save a Copy uses the cached original when it is the right
