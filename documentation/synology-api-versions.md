@@ -3,9 +3,9 @@
 Single source of truth for every Synology Web API this app depends on. When
 a DSM release changes a version range, this is the one file to check first.
 
-The advertised ranges below were captured against the user's real NAS on
+The advertised ranges below were captured against a real NAS on
 2026-07-25. Photos live in the Personal space (`SYNO.Foto.*`); the Shared
-space (`SYNO.FotoTeam.*`) is not enabled on this account and returns error
+space (`SYNO.FotoTeam.*`) was not enabled there and returned error
 801, so the `FotoTeam` ranges could not be captured live and are inferred to
 mirror their `Foto` counterparts.
 
@@ -20,38 +20,46 @@ per API. If that probe fails after a sign in, the versions in the table are sent
 as they are. With a window known it calls
 `pin_version(&caps, api, desired)` before each request.
 `pin_version` clamps `desired` into the advertised window
-(`core/synology-api/src/info.rs:98`), so a "version the app sends" value
+(`core/synology-api/src/info.rs`), so a "version the app sends" value
 listed below is really "the version the app asks for, clamped into whatever
-range this NAS advertises". Two APIs (`SYNO.API.Auth`, `SYNO.API.Info`) and
-one facet call (`SYNO.Foto.Search.Filter`) send a hardcoded literal instead,
-noted in the table.
+range this NAS advertises". An API that the NAS did not advertise is called with
+the desired version. `SYNO.API.Auth`, `SYNO.API.Info`, `SYNO.Foto.Search.Filter`,
+`SYNO.Foto.Index`, `SYNO.Core.User.Home` and all of File Station send a fixed
+version instead.
 
 ## API table
 
-Line numbers are from 2026-07-25; search for the function name instead. Not in
-the table, added since: `SYNO.FileStation.List`, `.CopyMove`, `.Delete`,
-`.Upload` and `.Thumb`, `SYNO.Core.User.Home` (all in `recycle.rs` and
-`upload.rs`), `SYNO.Foto.Index` and `SYNO.Foto.Browse.NormalAlbum` (version 1, `album_write.rs`).
+Functions without a file are methods of `PhotosCore` in
+`core/photoscore/src/lib.rs`. The other files are in `core/synology-api/src/`.
+"Not captured" means that nobody noted the range.
 
-| API | Advertised range on this NAS (min..max) | Version the app sends | Where the version is pinned or sent |
+| API | Advertised range on this NAS (min..max) | Version the app sends | Where |
 | --- | --- | --- | --- |
-| SYNO.API.Auth | 1..7 | 3 (hardcoded) | `core/synology-api/src/auth.rs:69` `AUTH_VERSION`, used by `login`/`logout` |
-| SYNO.API.Info | 1 (issued at `/webapi/query.cgi`) | 1 (hardcoded) | `core/synology-api/src/info.rs:32` `INFO_VERSION`, used by `probe_capabilities` |
-| SYNO.Foto.Browse.Item | 1..7 | 2 (pinned, desired 2); subjects 4; favorites (`list_with_filter`, `set_favorite`) and delete 7 | `core/photoscore/src/lib.rs:722` `page_source_for`; also `discovery_call_context` at `lib.rs:750` for `fetch_assets_for` |
-| SYNO.FotoTeam.Browse.Item | 1..7 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs` fallback in `page_source_for` |
-| SYNO.Foto.Thumbnail | 1..2 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` |
-| SYNO.FotoTeam.Thumbnail | not captured (Shared space returns 801; mirrors 1..2) | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:528` `thumbnail` (Shared branch, api name from `namespace.rs:19`) |
-| SYNO.Foto.Download | 1..2 | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:575` `download_original` |
-| SYNO.FotoTeam.Download | not captured (Shared space returns 801; mirrors 1..2) | 2 (pinned, desired 2) | `core/photoscore/src/lib.rs:575` `download_original` (Shared branch, api name from `namespace.rs:26`) |
-| SYNO.Foto.Search.Search | advertised (method `list_item`, param `keyword`) | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:433`/`455` via `discovery_call_context` (`lib.rs:750`); request built in `core/synology-api/src/browse.rs:506` |
-| SYNO.Foto.Search.Filter | advertised (method `list`; v1..4 return identical payload) | 1 (hardcoded) | `core/synology-api/src/search_filter.rs:141`, called by `fetch_search_facets` at `core/photoscore/src/lib.rs:470` |
-| SYNO.Foto.Browse.Person | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:366` via `discovery_call_context`; request in `core/synology-api/src/discovery.rs:165` |
-| SYNO.Foto.Browse.Geocoding | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:373` via `discovery_call_context`; `discovery.rs:196` |
-| SYNO.Foto.Browse.Concept | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:384` via `discovery_call_context`; `discovery.rs:259` |
-| SYNO.Foto.Browse.GeneralTag | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:391` via `discovery_call_context`; `discovery.rs:228` |
-| SYNO.Foto.Browse.Album | advertised | 1 (pinned, desired 1) | `core/photoscore/src/lib.rs:355` via `discovery_call_context`; `list_albums` in `core/synology-api/src/browse.rs` |
-| SYNO.Foto.Favorite | advertised, but not used | not sent | It has no list call. Favorites are a filter: `Browse.Item` v7 `list_with_filter` with `favorite=[true]` (measured 2026-12-31) |
-| SYNO.Core.RecycleBin | 1..1 (config/status only; does NOT list files) | not sent yet | No shipped code path sends it; the delete feature that will use it is in progress and out of scope for this doc |
+| SYNO.API.Auth | 1..7 | 3 (fixed) | `AUTH_VERSION` in `auth.rs` |
+| SYNO.API.Info | 1 (issued at `/webapi/query.cgi`) | 1 (fixed) | `INFO_VERSION` in `info.rs` |
+| SYNO.Foto.Browse.Item | 1..7 | 2 for lists; 4 for subjects; 7 for favorites and delete | `page_source_for`, `discovery_call_context`, `restore_session`; `fetch_assets_for`, `set_favorite`, `delete_assets` |
+| SYNO.FotoTeam.Browse.Item | 1..7 | 2 for lists; 7 for delete | `page_source_for`, `delete_assets` |
+| SYNO.Foto.Thumbnail | 1..2 | 2 | `thumbnail` |
+| SYNO.FotoTeam.Thumbnail | not captured (mirrors 1..2) | 2 | `thumbnail`, name from `namespace.rs` |
+| SYNO.Foto.Download | 1..2 | 2 | `download_original` |
+| SYNO.FotoTeam.Download | not captured (mirrors 1..2) | 2 | `download_original`, name from `namespace.rs` |
+| SYNO.Foto.Search.Search | advertised (method `list_item`, param `keyword`) | 1 | `search_assets`, `search_assets_filtered` |
+| SYNO.Foto.Search.Filter | advertised (method `list`; 1..4 return the same) | 1 (fixed) | `search_facets` in `search_filter.rs` |
+| SYNO.Foto.Browse.Person | advertised | 1 | `fetch_people` |
+| SYNO.Foto.Browse.Geocoding | advertised | 1 | `fetch_places` |
+| SYNO.Foto.Browse.Concept | advertised | 1 | `fetch_subjects` |
+| SYNO.Foto.Browse.GeneralTag | advertised | 1 | `fetch_tags` |
+| SYNO.Foto.Browse.Album | advertised | 1 | `fetch_albums`, `delete_album` |
+| SYNO.Foto.Browse.NormalAlbum | not captured | 1 | `create_album`, `add_to_album`, `remove_from_album` |
+| SYNO.Foto.Index | not captured | 1 (fixed) | `trigger_reindex` in `recycle.rs` |
+| SYNO.Core.User.Home | not captured | 1 (fixed) | `recycle_bin_status` in `recycle.rs` |
+| SYNO.FileStation.List | not captured | 2 (fixed) | `recycle.rs` |
+| SYNO.FileStation.CopyMove | not captured | 3 (fixed) | `recycle.rs` |
+| SYNO.FileStation.Delete | not captured | 2 (fixed) | `recycle.rs` |
+| SYNO.FileStation.Thumb | not captured | 2 (fixed) | `recycle_thumbnail` in `recycle.rs` |
+| SYNO.FileStation.Upload | not captured | 2 (fixed) | `upload_file` in `upload.rs` |
+| SYNO.Foto.Favorite | advertised | not sent | It has no list call. Favorites are a filter: `Browse.Item` 7 `list_with_filter` with `favorite=[true]` (measured 2026-12-31) |
+| SYNO.Core.RecycleBin | 1..1 (settings only, lists no files) | not sent | The app asks `SYNO.Core.User.Home` whether the bin is on, and reads the bin through File Station |
 
 ## Gotchas
 
@@ -83,11 +91,9 @@ the table, added since: `SYNO.FileStation.List`, `.CopyMove`, `.Delete`,
    `SYNO.Foto.Thumbnail` ever dropped to max 1, the desired-2 pin would
    clamp to 1 automatically.
 3. If a required method is renamed, removed, or a NEW method/param is
-   needed, that is a code change at the cited call site (the "Where the
-   version is pinned or sent" column), not just a doc edit. `pin_version`
-   fails closed with `CapabilityUnavailable` when an API disappears from the
-   advertised set entirely, which surfaces the break rather than silently
-   sending a request to an endpoint that no longer exists.
-4. Keep the small API list in `platforms/macos/MySynologyPhotos/About/AboutInfo.swift`
-   (`knownApiVersions`) in sync with the "Version the app sends" column, so
-   the About window and this doc never disagree.
+   needed, that is a code change at the place in the "Where" column, not just a
+   doc edit. An API that disappears is still called, and the error of the NAS
+   reaches the user.
+4. Keep the small API lists that users see equal to the "Version the app sends"
+   column: `knownApiVersions` in `platforms/macos/MySynologyPhotos/About/AboutInfo.swift`,
+   and the text in `Pages/SettingsPage.cs` of the Windows and of the Linux app.
