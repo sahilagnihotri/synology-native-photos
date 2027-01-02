@@ -11,13 +11,22 @@ Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or th
 
 | Worker | Items | Owned paths | Status |
 | --- | --- | --- | --- |
-| core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | awaiting-verification |
+| core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | in-progress (review findings) |
 | mac-session | MAC-19, MAC-14, REV-F1, hookups, MAC-13 | `RootView.swift`, `MySynologyPhotosApp.swift`, `Auth/`, `Session/`, `Map/`, `Menu/`, `Sidebar/`, `CoreBridge/` and their tests | in-progress |
-| mac-grid | MAC-16, selection badge, scrubber jump, Home and End, tile size, video length, count | `Grid/`, `Filter/`, `Search/` and their tests | awaiting-verification |
+| mac-grid | MAC-16, selection badge, scrubber jump, Home and End, tile size, video length, count | `Grid/`, `Filter/`, `Search/` and their tests | in-progress (review findings) |
 | mac-viewer | crop presets and flip, viewer keys, Retry for a video, swipe paging | `Detail/` and its tests | in-progress |
 | mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | in-progress |
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | in-progress |
-| round-review | reads the risky commits of this round | nothing, read only | in-progress |
+| round-review | read the risky commits of this round | nothing, read only | done, findings below |
+
+Findings of `round-review`, each a fix before this round counts as done:
+
+| ID | Finding | Owner | Status |
+| --- | --- | --- | --- |
+| RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | in-progress |
+| RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, then mac-session | in-progress |
+| RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | queued |
+| RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | queued |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
