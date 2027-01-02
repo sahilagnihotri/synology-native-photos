@@ -65,6 +65,9 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   takes 3 ms but loses the pinned header container and changes the lists of VoiceOver,
   so it was not built. Look again when a real library has more than about 3,000 days
   (`fdc771d`, `agent-notes/mac-grid.md`). Select All takes about 0.4 s there.
+- [ ] NET-4 (low, Windows and Linux): when the app is killed while it saves a copy, a
+  hidden `.part` file can stay in the user's folder, or an empty file with the real name.
+  Nothing removes them.
 - [ ] MAC-28 (low): not known from the real NAS: whether the size of a Live Photo is the
   still or both files. If both, Save a Copy downloads such a photo again each time.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the

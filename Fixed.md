@@ -12,6 +12,9 @@ Completed work with commit hashes. Newest at top.
   device (`b05de9d`, `9e200ad`). After a cancel the app says that the NAS is still
   finishing, MAC-14 (`cc3afda`); really stopping a request needs the core, interface in
   `agent-notes/mac-session.md`.
+- Windows and Linux: a saved copy gets its real name only when it is complete, and a file
+  is replaced only when the user was asked about it (`29847d4`, shared tests 208, each
+  new one seen failing). The Windows app itself was not compiled (MAC-22).
 - Mac grid: the selection stays over a Refresh, MAC-16 (`a763ccd`; RR-4 and RR-5 in
   `tasks.md` are its open rest). Length on videos, count, tile size kept (`82fe347`,
   `f81dea2`). Home and End (`3929f62`), scrubber drag (`62c579a`), check mark on selected
