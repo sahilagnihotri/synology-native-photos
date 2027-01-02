@@ -60,12 +60,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// `PhotoExportPromiseDelegate`). Never used for anything that would
     /// mutate NAS state; the grid's own reads all go through `dataSource`.
     private let client: PhotosCoreClient
+    private let originalCache: OriginalImageCache?
     let collectionView = KeyHandlingCollectionView()
-    /// Retains every `PhotoExportPromiseDelegate` created for the drag
-    /// currently in flight (see `pasteboardWriterForItemAt:`'s doc comment
-    /// on why retention is needed at all), cleared once the drag session
-    /// ends.
-    private var pendingExportDelegates: [PhotoExportPromiseDelegate] = []
     private var diffable: NSCollectionViewDiffableDataSource<GridSectionID, AssetItemID>?
     /// Small, fixed inter-item gap, matching Photos' tight justified grid.
     /// Item size itself is variable (driven by `applyZoom`); the gap stays
@@ -221,10 +217,15 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         return DateSectionFormatter.headerTitle(dayStart: sections.sections[section].dayStart)
     }
 
-    init(dataSource: WindowedDataSource, cache: ThumbnailCache, client: PhotosCoreClient) {
+    /// Without `originalCache` a drag to Finder always downloads.
+    init(
+        dataSource: WindowedDataSource, cache: ThumbnailCache, client: PhotosCoreClient,
+        originalCache: OriginalImageCache? = nil
+    ) {
         self.dataSource = dataSource
         self.cache = cache
         self.client = client
+        self.originalCache = originalCache
         super.init(nibName: nil, bundle: nil)
         selection.identify = { [weak self] in self?.shownId(at: $0) }
     }
@@ -866,32 +867,12 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
 
     /// `NSCollectionViewDelegate`: the drag-to-Finder export itself. Builds
     /// one `NSFilePromiseProvider` per dragged cell, backed by a
-    /// `PhotoExportPromiseDelegate` that fulfills by downloading the
-    /// asset's ORIGINAL file on demand (never a thumbnail, never anything
-    /// already cached at a lower resolution). Read-only: nothing here
-    /// touches the NAS beyond that download.
-    ///
-    /// The delegate is retained in `pendingExportDelegates` for the
-    /// duration of the drag: `NSFilePromiseProvider.delegate` is a `weak`
-    /// reference (see the AppKit header), so nothing else keeps this
-    /// object alive between the drag starting and Finder actually asking
-    /// for the promise to be fulfilled, which can be well after this
-    /// method returns.
+    /// `PhotoExportPromiseDelegate` that hands over the asset's ORIGINAL file,
+    /// never a thumbnail. Read-only on the NAS.
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         guard let asset = dataSource.item(at: absoluteIndex(for: indexPath)) else { return nil }
-        let delegate = PhotoExportPromiseDelegate(asset: asset, space: dataSource.space, client: client)
-        pendingExportDelegates.append(delegate)
-        let provider = NSFilePromiseProvider(fileType: PhotoDragExport.fileType(for: asset), delegate: delegate)
-        return provider
-    }
-
-    /// `NSCollectionViewDelegate`: the drag session (successful or not) is
-    /// over, so every `PhotoExportPromiseDelegate` retained for it can be
-    /// released. A cancelled or failed drag still reaches this callback,
-    /// so delegates are never retained forever on a drag the user abandons
-    /// mid-gesture.
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
-        pendingExportDelegates.removeAll()
+        return PhotoExportPromiseDelegate.provider(
+            for: asset, space: dataSource.space, client: client, originalCache: originalCache)
     }
 
     /// `NSCollectionViewDelegate`: mirrors AppKit's own hit-testing/modifier

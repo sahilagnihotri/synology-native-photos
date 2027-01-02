@@ -755,6 +755,45 @@ struct PhotoGridControllerTests {
         #expect(writer is NSFilePromiseProvider)
     }
 
+    /// The grid hands its originals cache to the drag, and the file can be
+    /// asked for after the drag has ended.
+    @Test func aDraggedPhotoComesFromTheOriginalsCacheAlsoAfterTheDrag() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("grid-drag-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = asset(0)
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = [photo]
+        fake.progressBySpace[.personal] = CrawlProgress(space: .personal, done: 1, total: 1, complete: true)
+        fake.downloadResult = .failure(.Network(message: "offline"))
+        let source = root.appendingPathComponent("source")
+        try Data("original".utf8).write(to: source)
+        let originals = OriginalImageCache(
+            cacheDir: root.appendingPathComponent("cache", isDirectory: true), ramLimitBytes: 1000, diskLimitBytes: 1000)
+        try await originals.ingest(
+            cacheKey: photo.cacheKey, preferredFilename: QuickLookFilename.derive(for: photo), sourcePath: source.path)
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: 2)
+        let controller = PhotoGridController(
+            dataSource: ds, cache: ThumbnailCache(client: client), client: client, originalCache: originals)
+        _ = controller.view
+        await ds.refreshCount()
+        await ds.loadWindow(offset: 0, limit: 1)
+        await controller.applySnapshot()
+
+        let writer = controller.collectionView(
+            controller.collectionView, pasteboardWriterForItemAt: IndexPath(item: 0, section: 0))
+        let provider = try #require(writer as? NSFilePromiseProvider)
+        let delegate = try #require(provider.delegate)
+        let target = root.appendingPathComponent("out.jpg")
+        let error: Error? = await withCheckedContinuation { continuation in
+            delegate.filePromiseProvider(provider, writePromiseTo: target) { continuation.resume(returning: $0) }
+        }
+        #expect(error == nil)
+        #expect(try Data(contentsOf: target) == Data("original".utf8))
+        #expect(fake.downloadOriginalCallCount == 0)
+    }
+
     @Test func pasteboardWriterIsNilForAnUnloadedPlaceholderRow() async {
         let fake = FakePhotosCore()
         fake.assets[.personal] = (0..<5).map { asset(Int64($0)) }
