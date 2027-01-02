@@ -20,6 +20,8 @@ import Observation
 final class PhotoSelectionModel {
     private(set) var selected: Set<Int> = []
     private(set) var anchor: Int?
+    /// The photo at the anchor. The anchor place need not be selected.
+    @ObservationIgnored private var anchorId: Int64?
     /// The id of the photo on screen at a place, or nil when none is.
     @ObservationIgnored var identify: ((Int) -> Int64?)?
     /// What the user saw at each selected place when they selected it. A list
@@ -49,7 +51,12 @@ final class PhotoSelectionModel {
     /// selection, and moves the anchor to it.
     func click(_ index: Int) {
         set([index])
+        setAnchor(index)
+    }
+
+    private func setAnchor(_ index: Int?) {
         anchor = index
+        anchorId = index.flatMap { identify?($0) }
     }
 
     /// Cmd-click: toggles `index` in/out of the selection without touching
@@ -57,7 +64,20 @@ final class PhotoSelectionModel {
     /// following shift-click still ranges from the last plain click, not
     /// from this toggle).
     func toggle(_ index: Int) {
-        set(selected.symmetricDifference([index]), keeping: selected)
+        if selected.contains(index) { deselect([index]) } else { add(index) }
+    }
+
+    /// In place: after Select All there can be 100,000 of them, and AppKit
+    /// reports nearly all as deselected after one plain click.
+    func deselect(_ indices: [Int]) {
+        selected.subtract(indices)
+        for index in indices { shown[index] = nil }
+    }
+
+    /// Adds one place and keeps the others.
+    func add(_ index: Int) {
+        guard selected.insert(index).inserted else { return }
+        if let id = identify?(index) { shown[index] = id }
     }
 
     /// Shift-click: selects every index between the anchor and `index`
@@ -81,11 +101,11 @@ final class PhotoSelectionModel {
     func selectAll(count: Int) {
         guard count > 0 else {
             set([])
-            anchor = nil
+            setAnchor(nil)
             return
         }
         set(Set(0..<count))
-        anchor = count - 1
+        setAnchor(count - 1)
     }
 
     /// Clears the selection (e.g. Escape, or a click on empty space).
@@ -104,12 +124,12 @@ final class PhotoSelectionModel {
     /// The list changed under the selection: follows each photo to its new
     /// place and leaves out the ones that are gone.
     func follow(_ place: (Int64) -> Int?) {
-        let anchorId = anchor.flatMap { shown[$0] }
         var next: [Int: Int64] = [:]
         for id in shown.values { if let now = place(id) { next[now] = id } }
         shown = next
         selected = Set(next.keys)
         anchor = anchorId.flatMap(place)
+        if anchor == nil { anchorId = nil }
     }
 
     /// A stable, sorted view of the current selection, for callers (the

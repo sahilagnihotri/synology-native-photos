@@ -173,4 +173,39 @@ struct PhotoSelectionModelTests {
         #expect(model.selected == Set(10...11))
         #expect(model.anchor == 10)
     }
+
+    /// A plain click after Select All: AppKit reports all the others.
+    @Test func deselectingNearlyEverythingIsQuick() {
+        let m = PhotoSelectionModel()
+        m.identify = { Int64($0) }
+        m.selectAll(count: 20_000)
+        let took = ContinuousClock().measure { m.deselect(Array(1..<20_000)) }
+        #expect(m.selected == [0])
+        #expect(m.shown == [0: 0])
+        #expect(took < .seconds(1))
+    }
+
+    @Test func addKeepsWhatIsSelected() {
+        let m = PhotoSelectionModel()
+        var ids: [Int: Int64] = [1: 10, 2: 20]
+        m.identify = { ids[$0] }
+        m.click(1)
+        ids = [1: 99, 2: 20]
+        m.add(1)
+        m.add(2)
+        #expect(m.selected == [1, 2])
+        #expect(m.shown == [1: 10, 2: 20], "the first one stays as the user saw it")
+    }
+
+    /// Escape clears the selection and keeps the anchor for the arrow keys.
+    @Test func theAnchorIsFollowedAlsoWhenItIsNotSelected() {
+        let m = PhotoSelectionModel()
+        m.identify = { Int64($0) + 100 }
+        m.click(5)
+        m.clear()
+        m.follow { $0 == 105 ? 7 : nil }
+        #expect(m.anchor == 7)
+        m.follow { _ in nil }
+        #expect(m.anchor == nil)
+    }
 }

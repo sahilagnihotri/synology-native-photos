@@ -81,6 +81,30 @@ struct DeleteConfirmGateTests {
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
+    @Test func aBinSwitchedOffWhileTheQuestionIsOpenStopsTheDelete() async {
+        let (controller, fake) = makeDelete()
+        await controller.requestDelete(ids: [1])
+        fake.recycleBinStatusResult = .success(.disabled)
+        await controller.confirmDelete {}
+        #expect(fake.deleteAssetsCallCount == 0)
+        #expect(controller.isShowingRecycleBinOff)
+        #expect(controller.progressText == nil)
+    }
+
+    /// The user agreed to "can be restored", and nobody knows that any more.
+    @Test func aBinThatCannotBeCheckedAgainStopsTheDelete() async {
+        for answer: Result<RecycleBinStatus, CoreError> in [
+            .success(.unknown), .failure(.Auth(message: "expired")),
+        ] {
+            let (controller, fake) = makeDelete()
+            await controller.requestDelete(ids: [1])
+            fake.recycleBinStatusResult = answer
+            await controller.confirmDelete {}
+            #expect(fake.deleteAssetsCallCount == 0)
+            #expect(controller.errorMessage != nil)
+        }
+    }
+
     @Test func enabledRecycleBinRaisesTheRecoverableConfirmAndDeletesOnConfirm() async {
         let (controller, fake) = makeDelete()
         fake.recycleBinStatusResult = .success(.enabled)
@@ -124,12 +148,13 @@ struct DeleteConfirmGateTests {
         let (controller, fake) = makeDelete()
         await controller.requestDelete(ids: [1])
         await controller.confirmDelete {}
-        #expect(fake.recycleBinStatusCallCount == 1)
+        // Once for the question and once more after the answer.
+        #expect(fake.recycleBinStatusCallCount == 2)
         // The user turns the bin off in DSM between two deletes: the second
         // request must see it, not a remembered "enabled".
         fake.recycleBinStatusResult = .success(.disabled)
         await controller.requestDelete(ids: [2])
-        #expect(fake.recycleBinStatusCallCount == 2)
+        #expect(fake.recycleBinStatusCallCount == 3)
         #expect(!controller.isShowingDeleteConfirm)
         #expect(controller.isShowingRecycleBinOff)
         await controller.confirmDelete {}

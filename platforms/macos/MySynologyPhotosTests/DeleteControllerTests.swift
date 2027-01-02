@@ -63,7 +63,7 @@ struct DeleteControllerTests {
 
     @Test func confirmDeleteFailureSurfacesErrorAndSkipsRefresh() async {
         let (controller, fake) = makeController()
-        fake.deleteAssetsResult = .failure(.Network(message: "dropped"))
+        fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "no"))
         await controller.requestDelete(ids: [1])
 
         var didRefresh = false
@@ -268,15 +268,138 @@ struct DeleteControllerTests {
         #expect(fake.deleteAssetsCallCount == 0)
     }
 
-    /// A second Delete press while the photos of the first one load.
-    @Test func aRequestDuringAnotherOneIsIgnored() async {
+    /// A second Delete press while the photos of the first one load: the user
+    /// means the ones selected now.
+    @Test func aRequestReplacesOneThatIsBeingPrepared() async {
         let (controller, fake) = makeController()
         await controller.requestDelete(in: .personal) {
             await controller.requestDelete(ids: [9])
             return [asset(1)]
         }
         #expect(fake.recycleBinStatusCallCount == 1)
+        #expect(controller.pendingDelete.map(\.id) == [9])
+    }
+
+    @Test func aRequestWhileTheConfirmIsUpIsIgnored() async {
+        let (controller, _) = makeController()
+        await controller.requestDelete(ids: [1])
+        await controller.requestDelete(ids: [2])
         #expect(controller.pendingDelete.map(\.id) == [1])
+    }
+
+    /// The confirm would ask about other photos than the highlighted ones.
+    @Test func aRequestWhoseSelectionChangedIsDropped() async {
+        let (controller, _) = makeController()
+        var selected = 1
+        await controller.requestDelete(in: .personal, isCurrent: { selected == 1 }) {
+            selected = 2
+            return [asset(1)]
+        }
+        #expect(!controller.isShowingDeleteConfirm)
+        #expect(controller.pendingDelete.isEmpty)
+        #expect(controller.errorMessage == nil)
+    }
+
+    // MARK: - In parts
+
+    @Test func aBigDeleteGoesInPartsAndAllOfItCanBeUndone() async {
+        let (controller, fake) = makeController()
+        let ids = (1...250).map(Int64.init)
+        await controller.requestDelete(ids: ids)
+        await controller.confirmDelete {}
+        #expect(fake.deleteAssetsCallCount == 3)
+        #expect(fake.deletedIds == ids)
+        #expect(controller.lastDeleted.map(\.id) == ids)
+        #expect(controller.lastDeletedIds == ids)
+        #expect(controller.progressText == nil)
+    }
+
+    @Test func aDeleteThatFailsHalfwayKeepsTheUndoOfWhatIsGone() async {
+        let (controller, fake) = makeController()
+        fake.onDeleteAssets = { if $0 == 2 { fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "no")) } }
+        await controller.requestDelete(ids: (1...250).map(Int64.init))
+        var didRefresh = false
+        await controller.confirmDelete { didRefresh = true }
+        #expect(fake.deleteAssetsCallCount == 2, "nothing goes on after a failure")
+        #expect(controller.lastDeletedIds.count == 100)
+        #expect(controller.canUndoDelete)
+        #expect(didRefresh)
+        #expect(!controller.isOutcomeUnknown)
+        #expect(controller.errorMessage?.hasPrefix("100 of 250 items were deleted.") == true)
+    }
+
+    /// The NAS can go on with a delete whose answer never came.
+    @Test func aDeleteWithoutAnAnswerIsNotCalledFailed() async {
+        let (controller, fake) = makeController()
+        fake.deleteAssetsResult = .failure(.Network(message: "timed out"))
+        await controller.requestDelete(ids: [1])
+        var didRefresh = false
+        await controller.confirmDelete { didRefresh = true }
+        #expect(controller.isOutcomeUnknown)
+        #expect(didRefresh)
+        #expect(!controller.canUndoDelete)
+        #expect(controller.errorMessage?.contains("may have been deleted") == true)
+        // The next one starts clean.
+        fake.deleteAssetsResult = .success(())
+        await controller.requestDelete(ids: [2])
+        await controller.confirmDelete {}
+        #expect(!controller.isOutcomeUnknown)
+    }
+
+    /// The ids mean other photos to the next account.
+    @Test func aDeleteStopsWhenTheAccountChanges() async {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        let controller = DeleteController(client: client)
+        fake.onDeleteAssets = { _ in client.sessionWatch.advance() }
+        await controller.requestDelete(ids: (1...250).map(Int64.init))
+        await controller.confirmDelete { Issue.record("another account's grid") }
+        #expect(fake.deleteAssetsCallCount == 1)
+        #expect(!controller.canUndoDelete)
+        // Also between the question and the answer.
+        fake.onDeleteAssets = nil
+        await controller.requestDelete(ids: [1])
+        client.sessionWatch.advance()
+        await controller.confirmDelete {}
+        #expect(fake.deleteAssetsCallCount == 1)
+    }
+
+    // MARK: - What the bin had before
+
+    /// DSM did not say that the bin is on. When it is off, the only match is a
+    /// file from an earlier delete.
+    @Test func undoIgnoresFilesThatWereInTheBinBefore() async {
+        let (controller, fake) = makeController()
+        fake.recycleBinStatusResult = .success(.unknown)
+        fake.recentlyDeleted = [recycle("#recycle/old", "a.jpg", 1)]
+        await controller.requestDelete(ids: [1, 2], filenames: ["a.jpg", "b.jpg"])
+        await controller.confirmDelete {}
+        fake.recentlyDeleted.append(recycle("#recycle/b", "b.jpg", 1))
+        await controller.undoLastDelete {}
+        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/b"])
+        #expect(controller.errorMessage?.contains("1 item could not be matched") == true)
+    }
+
+    @Test func noUndoWhenItIsNotKnownWhatTheBinHad() async {
+        let (controller, fake) = makeController()
+        fake.recycleBinStatusResult = .success(.unknown)
+        fake.fetchRecentlyDeletedResult = .failure(.Network(message: "x"))
+        await controller.requestDelete(ids: [1])
+        await controller.confirmDelete {}
+        #expect(fake.deletedIds == [1])
+        #expect(!controller.canUndoDelete)
+    }
+
+    /// The core lists the 5000 newest files. The right one can be missing then.
+    @Test func undoRestoresNothingWhenTheBinIsTooBigToListCompletely() async {
+        let (controller, fake) = makeController()
+        await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
+        await controller.confirmDelete {}
+        fake.recentlyDeleted = (1..<5000).map { recycle("#recycle/\($0)", "\($0).jpg", 1000) }
+            + [recycle("#recycle/a", "a.jpg", 1)]
+        await controller.undoLastDelete {}
+        #expect(fake.restoreRecentlyDeletedCallCount == 0)
+        #expect(controller.errorMessage?.contains("Recently Deleted") == true)
     }
 
     @Test func recyclePathsNeedOneEntryAndOnePhotoPerNameAndSize() {

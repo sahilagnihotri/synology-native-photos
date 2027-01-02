@@ -149,66 +149,18 @@ final class WindowedDataSource {
     func refreshCount() async {
         let asked = generation
         defer { revision += 1 }
-        switch source {
-        case .space(let space):
-            do {
-                let count = try await client.assetCount(space: space)
-                let progress = try await client.crawlProgress(space: space)
-                // Same DB snapshot as the count above: the histogram's counts
-                // sum to `assetCount`, so `dateSections.totalCount` matches
-                // `totalCount` and the grid's section geometry stays in step
-                // with the flat count it pages by.
-                let histogram = try await client.dateHistogram(space: space)
-                guard asked == generation else { return }
-                totalCount = Int(count)
-                isReady = progress.complete
-                dateSections = GridDateSections(histogram: histogram)
-                loadError = nil
-            } catch {
-                guard asked == generation else { return }
-                totalCount = 0
-                isReady = false
-                dateSections = nil
-                loadError = Self.message(for: error)
-            }
-        case .filter(let space, let query):
-            do {
-                let count = try await client.filterCount(
-                    space: space,
-                    mediaKind: query.mediaKind,
-                    takenAfter: query.takenAfter,
-                    takenBefore: query.takenBefore,
-                    minRating: query.minRating)
-                guard asked == generation else { return }
-                totalCount = Int(count)
-                // A filtered read is a local-index read like `fetchAssets`:
-                // the count is authoritative the instant we have it, so the
-                // grid is ready to page it (there is no separate crawl barrier
-                // to wait on here). The filtered grid is a single flat section,
-                // never date-sectioned, so its section geometry is cleared.
-                isReady = true
-                dateSections = nil
-                loadError = nil
-            } catch {
-                guard asked == generation else { return }
-                totalCount = 0
-                isReady = false
-                dateSections = nil
-                loadError = Self.message(for: error)
-            }
-        case .fixed(_, let assets):
-            // The map-cluster set is already in memory: its count is exact and
-            // it is ready to page immediately, exactly like a `.filter` read but
-            // with the count taken straight from the array rather than a
-            // `filterCount` call. A single flat section, never date-sectioned.
-            totalCount = assets.count
-            isReady = true
-            dateSections = nil
-        case .collection, .search, .remoteFilter:
-            // No local count for a live-fetched source (discovery, search, or a
-            // server-side People/Geolocation filter): totalCount/isReady are
-            // driven by `loadWindow`'s page-size heuristic as pages arrive.
-            break
+        // A live source has no local count: its pages drive totalCount and
+        // isReady as they arrive, see `noteLivePage`.
+        guard !isLive else { return }
+        do {
+            let now = try await localState()
+            guard asked == generation else { return }
+            (totalCount, isReady, dateSections) = now
+            loadError = nil
+        } catch {
+            guard asked == generation else { return }
+            clearCount()
+            loadError = Self.message(for: error)
         }
     }
 
@@ -221,30 +173,15 @@ final class WindowedDataSource {
         guard offset >= 0, limit > 0 else { return [] }
         let asked = generation
         do {
+            let isLive = self.isLive
             let rows: [Asset]
-            // A live source has no local count, see `noteLivePage`.
-            var isLive = false
             switch source {
-            case .space(let space):
-                rows = try await client.fetchAssets(space: space, offset: UInt32(offset), limit: UInt32(limit))
             case .collection(let collection):
-                rows = try await client.fetchAssetsFor(collection: collection, offset: UInt32(offset), limit: UInt32(limit))
-                isLive = true
+                rows = try await client.fetchAssetsFor(
+                    collection: collection, offset: UInt32(offset), limit: UInt32(limit))
             case .search(let keyword, let filters):
-                rows = try await client.searchAssetsFiltered(keyword: keyword, filters: filters, offset: UInt32(offset), limit: UInt32(limit))
-                isLive = true
-            case .filter(let space, let query):
-                // Like `.space`, a local read whose count/readiness are owned
-                // by `refreshCount` (from `filterCount`), so this only fetches
-                // the requested slice and never touches totalCount/isReady.
-                rows = try await client.filterAssets(
-                    space: space,
-                    mediaKind: query.mediaKind,
-                    takenAfter: query.takenAfter,
-                    takenBefore: query.takenBefore,
-                    minRating: query.minRating,
-                    offset: UInt32(offset),
-                    limit: UInt32(limit))
+                rows = try await client.searchAssetsFiltered(
+                    keyword: keyword, filters: filters, offset: UInt32(offset), limit: UInt32(limit))
             case .remoteFilter(let space, let personId, let geocodingId, let startTime, let endTime):
                 rows = try await client.filterItemsRemote(
                     space: space,
@@ -254,14 +191,8 @@ final class WindowedDataSource {
                     geocodingId: geocodingId,
                     offset: UInt32(offset),
                     limit: UInt32(limit))
-                isLive = true
-            case .fixed(_, let assets):
-                // Served straight from the in-memory array; count/readiness are
-                // owned by `refreshCount` (from the array length), so this only
-                // slices the requested window and never touches them.
-                let lower = min(offset, assets.count)
-                let upper = min(offset + limit, assets.count)
-                rows = lower < upper ? Array(assets[lower..<upper]) : []
+            case .space, .filter, .fixed:
+                rows = try await localRows(offset: offset, limit: limit)
             }
             // The source changed or was reloaded meanwhile: these rows belong
             // to places that mean other photos now.
@@ -273,12 +204,7 @@ final class WindowedDataSource {
             return rows
         } catch {
             guard asked == generation else { return [] }
-            switch source {
-            case .collection, .search, .remoteFilter:
-                loadError = Self.message(for: error)
-            case .space, .filter, .fixed:
-                break
-            }
+            if isLive { loadError = Self.message(for: error) }
             return []
         }
     }
@@ -311,6 +237,7 @@ final class WindowedDataSource {
     ///     also gives `nil`.
     func resolve(_ indices: [Int], generation asked: Int, shown: [Int: Int64]) async -> [Asset]? {
         guard asked == generation else { return nil }
+        let (count, days) = (totalCount, dateSections)
         let missing = Set(indices.filter { resident[$0] == nil }.map(pageIndex(for:)))
         for page in missing.sorted() {
             await loadPage(page)
@@ -322,7 +249,7 @@ final class WindowedDataSource {
             guard let asset = resident[index] else {
                 // The spare cell after a full page of a live source (see
                 // `noteLivePage`) turned out to have no photo.
-                if index >= totalCount, shown[index] == nil { continue }
+                if isLive, index == totalCount, shown[index] == nil { continue }
                 return nil
             }
             if let seen = shown[index], seen != asset.id { return nil }
@@ -330,7 +257,62 @@ final class WindowedDataSource {
             guard ids.insert(asset.id).inserted else { return nil }
             found.append(asset)
         }
+        // A sync writes page by page, so a photo nobody has seen can be among
+        // the ones that were loaded only now.
+        if !missing.isEmpty, !isLive {
+            guard let now = try? await localState(), asked == generation,
+                  now.count == count, now.days == days else { return nil }
+        }
         return found
+    }
+
+    /// Whether `reload(keeping:moved:)` works for the current source.
+    var canReloadInPlace: Bool { !isLive }
+
+    /// True for a source that is read from the NAS page by page.
+    private var isLive: Bool {
+        switch source {
+        case .collection, .search, .remoteFilter: return true
+        case .space, .filter, .fixed: return false
+        }
+    }
+
+    /// What the local index says now about the current source.
+    private func localState() async throws -> (count: Int, isReady: Bool, days: GridDateSections?) {
+        switch source {
+        case .space(let space):
+            let count = Int(try await client.assetCount(space: space))
+            let progress = try await client.crawlProgress(space: space)
+            // The histogram's counts sum to the count above, so the sections
+            // of the grid stay in step with the places it pages by.
+            let days = GridDateSections(histogram: try await client.dateHistogram(space: space))
+            return (count, progress.complete, days)
+        case .filter(let space, let query):
+            let count = try await client.filterCount(
+                space: space, mediaKind: query.mediaKind, takenAfter: query.takenAfter,
+                takenBefore: query.takenBefore, minRating: query.minRating)
+            return (Int(count), true, nil)
+        case .fixed(_, let assets):
+            return (assets.count, true, nil)
+        case .collection, .search, .remoteFilter:
+            return (totalCount, isReady, nil)
+        }
+    }
+
+    private func localRows(offset: Int, limit: Int) async throws -> [Asset] {
+        switch source {
+        case .space(let space):
+            return try await client.fetchAssets(space: space, offset: UInt32(offset), limit: UInt32(limit))
+        case .filter(let space, let query):
+            return try await client.filterAssets(
+                space: space, mediaKind: query.mediaKind, takenAfter: query.takenAfter,
+                takenBefore: query.takenBefore, minRating: query.minRating,
+                offset: UInt32(offset), limit: UInt32(limit))
+        case .fixed(_, let assets):
+            return Array(assets.dropFirst(offset).prefix(limit))
+        case .collection, .search, .remoteFilter:
+            return []
+        }
     }
 
     /// Makes sure these rows are loaded. Rows that are here are not read
@@ -358,6 +340,7 @@ final class WindowedDataSource {
     func setSpace(_ newSpace: Space) async {
         source = .space(newSpace)
         resetResident()
+        clearCount()
         await refreshCount()
     }
 
@@ -370,71 +353,116 @@ final class WindowedDataSource {
     /// those indices. Callers `loadWindow` + re-apply the snapshot after this.
     func reload() async {
         resetResident()
-        switch source {
-        case .collection, .search, .remoteFilter: totalIsStale = true
-        default: break
-        }
+        if isLive { totalIsStale = true }
         await refreshCount()
     }
 
-    /// Like `reload()` for the plain library, but what is on screen stays until
-    /// the new rows are here, so the grid and an open photo do not blink.
-    /// Loads the pages of `places` and the ones around where they went. Calls
+    /// Like `reload()` for a local source, but what is on screen stays until the
+    /// new rows are here, so the grid and an open photo do not blink. Calls
     /// `moved` in the same turn in which the new rows take over.
     ///
-    /// - Returns: false when the new state cannot be read or another source
-    ///   took over. Then nothing changed.
-    func reload(keeping places: [Int], moved: (Moves) -> Void) async -> Bool {
-        guard case .space(let space) = source else { return false }
+    /// - Parameter places: the places whose photos must be followed, and the
+    ///   ones on screen, which must have a photo afterwards. Asked again after
+    ///   every read, as the user can scroll or click meanwhile.
+    /// - Returns: false when the new state cannot be read, changed while it was
+    ///   read, or another source took over. Then nothing changed.
+    func reload(
+        keeping places: () -> (photos: [Int], visible: [Int]), moved: (Moves) -> Void
+    ) async -> Bool {
+        guard !isLive else { return false }
         let asked = generation
         do {
-            let count = Int(try await client.assetCount(space: space))
-            let progress = try await client.crawlProgress(space: space)
-            let histogram = try await client.dateHistogram(space: space)
-            // Most syncs add or remove a few photos above these places.
-            let lastPage = max(0, pageIndex(for: count - 1))
-            var pages: Set<Int> = [0]
-            for place in places {
-                for now in [place, place + count - totalCount] {
-                    let page = pageIndex(for: max(0, now))
-                    pages.formUnion((page - 1...page + 1).filter { (0...lastPage).contains($0) })
-                }
-            }
-            var rows: [Int: Asset] = [:]
-            for page in pages.sorted() {
-                let offset = page * pageSize
-                let found = try await client.fetchAssets(
-                    space: space, offset: UInt32(offset), limit: UInt32(pageSize))
-                for (i, asset) in found.enumerated() { rows[offset + i] = asset }
-            }
+            let new = try await localState()
             guard asked == generation else { return false }
+            let lastPage = max(0, pageIndex(for: new.count - 1))
+            var rows: [Int: Asset] = [:]
+            var pages: Set<Int> = []
+            var placeOf: [Int64: Int] = [:]
+            func load(_ wanted: Set<Int>) async throws -> Bool {
+                for page in wanted.subtracting(pages).sorted() {
+                    let offset = page * pageSize
+                    for (i, asset) in try await localRows(offset: offset, limit: pageSize).enumerated() {
+                        // Twice means that the index changed between two reads.
+                        guard placeOf.updateValue(offset + i, forKey: asset.id) == nil else { return false }
+                        rows[offset + i] = asset
+                    }
+                    pages.insert(page)
+                    guard asked == generation else { return false }
+                }
+                return true
+            }
+
+            guard try await load([0]) else { return false }
+            var searched: Set<Int64> = []
+            while true {
+                let wanted = places()
+                // Most syncs add or remove a few photos above these places.
+                var near: Set<Int> = []
+                for place in wanted.photos + wanted.visible {
+                    for now in [place, place + new.count - totalCount] {
+                        let page = pageIndex(for: max(0, now))
+                        near.formUnion((page - 1...page + 1).filter { (0...lastPage).contains($0) })
+                    }
+                }
+                if !near.isSubset(of: pages) {
+                    guard try await load(near) else { return false }
+                    continue
+                }
+                // The others went further, or are gone. Only a look at the
+                // whole list can tell.
+                let lost = Set(wanted.photos.compactMap { resident[$0]?.id })
+                    .subtracting(placeOf.keys).subtracting(searched)
+                if lost.isEmpty { break }
+                let found = try await findPlaces(of: lost, count: new.count)
+                guard asked == generation, try await load(Set(found.map(pageIndex(for:)))) else { return false }
+                searched.formUnion(lost)
+            }
+            // The rows above were read one page after the other.
+            let now = try await localState()
+            guard asked == generation, now.count == new.count, now.days == new.days else { return false }
             let before = resident
             resetResident()
             resident = rows
             loadedPages = pages
-            totalCount = count
-            isReady = progress.complete
-            dateSections = GridDateSections(histogram: histogram)
-            moved(Moves(before: before, now: rows))
+            (totalCount, isReady, dateSections) = now
+            moved(Moves(before: before, now: placeOf, count: now.count))
             return true
         } catch {
             return false
         }
     }
 
+    /// Reads the list in large steps until every photo is found.
+    private func findPlaces(of ids: Set<Int64>, count: Int) async throws -> [Int] {
+        let asked = generation
+        let step = max(pageSize, 1000)
+        var left = ids
+        var found: [Int] = []
+        for offset in stride(from: 0, to: count, by: step) where !left.isEmpty {
+            for (i, asset) in try await localRows(offset: offset, limit: step).enumerated()
+            where left.remove(asset.id) != nil { found.append(offset + i) }
+            guard asked == generation else { break }
+        }
+        return found
+    }
+
     /// Where photos went in a `reload(keeping:moved:)`.
     struct Moves {
         private let before: [Int: Asset]
         private let places: [Int64: Int]
+        private let count: Int
 
-        init(before: [Int: Asset], now: [Int: Asset]) {
-            self.before = before
-            places = Dictionary(now.map { ($0.value.id, $0.key) }, uniquingKeysWith: min)
+        init(before: [Int: Asset], now places: [Int64: Int], count: Int) {
+            (self.before, self.places, self.count) = (before, places, count)
         }
 
         func place(ofPhoto id: Int64) -> Int? { places[id] }
-        /// The new place of the photo that was at `old`, nil when it is gone.
-        func place(ofOldPlace old: Int) -> Int? { before[old].flatMap { places[$0.id] } }
+        /// The new place of the photo that was at `old`, nil when it is gone. A
+        /// place where no photo was loaded yet stays as it is.
+        func place(ofOldPlace old: Int) -> Int? {
+            guard let photo = before[old] else { return old < count ? old : nil }
+            return places[photo.id]
+        }
     }
 
     private static func message(for error: Error) -> String {
@@ -491,6 +519,7 @@ final class WindowedDataSource {
     func setFilter(space: Space, query: FilterQuery) async {
         source = .filter(space, query)
         resetResident()
+        clearCount()
         await refreshCount()
     }
 
@@ -543,6 +572,13 @@ final class WindowedDataSource {
         loadError = nil
         isReady = true
         revision += 1
+    }
+
+    /// The count of one source says nothing about the places of the next.
+    private func clearCount() {
+        totalCount = 0
+        isReady = false
+        dateSections = nil
     }
 
     private func resetResident() {

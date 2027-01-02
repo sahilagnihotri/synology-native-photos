@@ -454,7 +454,7 @@ struct PhotoGridControllerTests {
         _ = cell.view
 
         cell.configure(asset: asset(5), space: .personal, cache: cache)
-        try await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<200 where cell.displayedImage == nil { try await Task.sleep(for: .milliseconds(10)) }
         let firstImage = try #require(cell.displayedImage)
 
         // Reconfigure for the exact same asset, as a redundant diffable
@@ -886,7 +886,7 @@ struct PhotoGridControllerTests {
         fake.assets[.personal]?.insert(asset(500), at: 0)
 
         var open: Int?
-        await controller.reloadInPlace(viewing: 7) { open = $0.place(ofOldPlace: 7) }
+        await controller.reloadInPlace(viewing: { 7 }) { open = $0.place(ofOldPlace: 7) }
         #expect(open.flatMap { ds.residentItem(at: $0)?.id } == ids[2])
         #expect(await controller.resolveSelection()?.map(\.id) == [ids[0], ids[2]])
         #expect(controller.collectionView.selectionIndexPaths.count == 2)
@@ -898,5 +898,38 @@ struct PhotoGridControllerTests {
         #expect(controller.selection.isAllShown)
         controller.perform(.selectAll)
         #expect(!controller.selection.isAllShown)
+    }
+
+    /// Following only the loaded ones would turn "all" into a few.
+    @Test func aSyncDropsASelectAllThatIsNotLoaded() async {
+        let (controller, _, _) = await pagedController(25, pageSize: 10)
+        controller.perform(.selectAll)
+        await controller.reloadInPlace(viewing: { nil }) { _ in }
+        #expect(controller.selection.isEmpty)
+        #expect(controller.collectionView.selectionIndexPaths.isEmpty)
+    }
+
+    /// A sync writes while pages load: the last photo of one page is also the
+    /// first of the next.
+    @Test func aPhotoThatIsThereTwiceGetsOneIdentifierInTheSnapshot() async {
+        let (controller, ds, fake) = await pagedController(20, pageSize: 10)
+        fake.assets[.personal]?.insert(asset(500), at: 0)
+        await ds.loadWindow(offset: 10, limit: 10)
+        #expect(ds.residentItem(at: 9)?.id == ds.residentItem(at: 10)?.id)
+        await controller.applySnapshot()
+        #expect(controller.snapshotItemCount() == 20)
+        controller.perform(.selectAll)
+        #expect(await controller.resolveSelection() == nil)
+    }
+
+    /// Rows that load get another identifier, and AppKit drops their cells
+    /// from its selection.
+    @Test func theHighlightStaysWhenTheSelectedRowsLoad() async {
+        let (controller, ds, _) = await pagedController(20, pageSize: 10)
+        controller.perform(.selectAll)
+        #expect(controller.collectionView.selectionIndexPaths.count == 20)
+        await ds.loadWindow(offset: 10, limit: 10)
+        await controller.applySnapshot()
+        #expect(controller.collectionView.selectionIndexPaths.count == 20)
     }
 }

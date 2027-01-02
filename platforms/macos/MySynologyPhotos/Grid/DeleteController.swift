@@ -36,8 +36,15 @@ final class DeleteController {
     /// one by the time the user answers.
     private(set) var pendingSpace: Space = .personal
     var pendingDeleteCount: Int { pendingDelete.count }
-    /// A request is being prepared. Another one must not replace it.
-    private var isPreparing = false
+    /// The session the photos were selected in. Their ids mean other photos to
+    /// another account.
+    private var pendingEpoch = 0
+    /// Counts the requests: a newer one replaces one that is being prepared.
+    private var latestRequest = 0
+    /// The files in the bin before the delete, when DSM did not say that the
+    /// bin is on. Read while the confirm is up; nil when it could not be read.
+    private var binBefore: Task<Set<String>?, Never>?
+    private var undoIgnores: Set<String> = []
     /// The recycle bin status read for the pending request; picks the confirm
     /// wording. Never `.disabled` while a confirm is up, since a disabled bin
     /// never raises one.
@@ -54,11 +61,17 @@ final class DeleteController {
     /// The asset ids of the most recent SUCCESSFUL delete. Kept so a caller can
     /// reconcile an in-memory view (e.g. a map-cluster grid backed by a fixed
     /// asset set) against exactly what was just removed, without re-querying.
-    /// Overwritten by the next successful delete, unlike
-    /// `lastDeleted` also for the Shared space.
+    /// Overwritten by the next delete, unlike `lastDeleted` also for the
+    /// Shared space.
     private(set) var lastDeletedIds: [Int64] = []
+    /// The NAS did not answer the last delete, so it may have done it or still
+    /// be at it. Only a sync can tell.
+    private(set) var isOutcomeUnknown = false
     /// Whether there is a just-deleted set the next Cmd-Z can bring back.
     var canUndoDelete: Bool { !lastDeleted.isEmpty && !isUndoing }
+
+    /// What a running delete is doing, or nil.
+    private(set) var progressText: String?
 
     /// Surfaced to the user when the delete throws (e.g. auth expiry mid
     /// action). Nil while there is nothing to report.
@@ -69,15 +82,22 @@ final class DeleteController {
     /// The grid's delete: gets the photos behind the selection, which may
     /// have to load first, then goes on like `requestDelete(_:in:)`. A
     /// selection that does not resolve deletes nothing and says so.
-    func requestDelete(in space: Space, resolving photos: () async -> [Asset]?) async {
-        guard !isPreparing else { return }
-        isPreparing = true
-        defer { isPreparing = false }
-        guard let assets = await photos() else {
+    ///
+    /// - Parameter isCurrent: whether the same photos are still selected. When
+    ///   not, the confirm would be about others than the user looks at now.
+    func requestDelete(
+        in space: Space, isCurrent: () -> Bool = { true }, resolving photos: () async -> [Asset]?
+    ) async {
+        guard !isShowingDeleteConfirm, progressText == nil else { return }
+        latestRequest += 1
+        let (request, epoch) = (latestRequest, client.sessionWatch.epoch)
+        let found = await photos()
+        guard request == latestRequest, epoch == client.sessionWatch.epoch, isCurrent() else { return }
+        guard let assets = found else {
             errorMessage = Self.selectionChangedMessage
             return
         }
-        await prepare(assets, in: space)
+        await prepare(assets, in: space, request: request, epoch: epoch, isCurrent: isCurrent)
     }
 
     static let selectionChangedMessage =
@@ -95,22 +115,23 @@ final class DeleteController {
     /// that says the delete may be permanent. If the check itself throws,
     /// nothing is raised and `errorMessage` is set.
     func requestDelete(_ assets: [Asset], in space: Space) async {
-        guard !isPreparing else { return }
-        isPreparing = true
-        defer { isPreparing = false }
-        await prepare(assets, in: space)
+        await requestDelete(in: space) { assets }
     }
 
-    private func prepare(_ assets: [Asset], in space: Space) async {
+    private func prepare(
+        _ assets: [Asset], in space: Space, request: Int, epoch: Int, isCurrent: () -> Bool
+    ) async {
         guard !assets.isEmpty else { return }
         var status: RecycleBinStatus
         do {
             status = try await client.recycleBinStatus()
         } catch {
+            guard request == latestRequest else { return }
             errorMessage = (error as? CoreError)?.userMessage
                 ?? "Could not check the Synology recycle bin, so nothing was deleted."
             return
         }
+        guard request == latestRequest, epoch == client.sessionWatch.epoch, isCurrent() else { return }
         guard status != .disabled else {
             cancelDelete()
             isShowingRecycleBinOff = true
@@ -118,37 +139,103 @@ final class DeleteController {
         }
         // DSM answers for home folders only. Shared photos have another bin.
         if space != .personal { status = .unknown }
+        binBefore = nil
+        if space == .personal, status == .unknown {
+            binBefore = Task { [weak self] in
+                guard let bin = (try? await self?.recycleBinContents()) ?? nil else { return nil }
+                return Set(bin.map(\.recyclePath))
+            }
+        }
+        pendingEpoch = epoch
         pendingDelete = assets
         pendingSpace = space
         pendingRecycleBinStatus = status
         isShowingDeleteConfirm = true
     }
 
+    /// Reads the recycle bin setting again once the user confirmed: it can be
+    /// switched off in DSM while the question is open, and the user agreed to
+    /// what the question said about getting the photos back. False, with the
+    /// reason on screen, when that no longer holds.
+    private func binIsStill(
+        _ confirmed: RecycleBinStatus, in space: Space, epoch: Int
+    ) async -> Bool {
+        let now: RecycleBinStatus
+        do {
+            now = try await client.recycleBinStatus()
+        } catch {
+            guard epoch == client.sessionWatch.epoch else { return false }
+            errorMessage = (error as? CoreError)?.userMessage
+                ?? "Could not check the Synology recycle bin, so nothing was deleted."
+            return false
+        }
+        guard epoch == client.sessionWatch.epoch else { return false }
+        if now == .disabled {
+            isShowingRecycleBinOff = true
+            return false
+        }
+        if space == .personal, confirmed == .enabled, now != .enabled {
+            errorMessage = "Could not check the Synology recycle bin, so nothing was deleted."
+            return false
+        }
+        return true
+    }
+
     /// Step 2: the user confirmed. Deletes the pending photos from the library
-    /// (recoverable via the recycle bin), clears the confirm, then runs
-    /// `onDone` (the caller's grid refresh / viewer close) only after the
-    /// delete succeeds. On failure nothing is refreshed and `errorMessage`
-    /// is set. On success the photos become the pending undo.
+    /// (recoverable via the recycle bin) and clears the confirm. In parts: one
+    /// request for thousands of photos can take longer than the time an answer
+    /// may take. `onDone` (the caller's grid refresh / viewer close) runs when
+    /// something was deleted or may have been. What was deleted for certain
+    /// becomes the pending undo, also when a later part failed.
     func confirmDelete(onDone: () async -> Void) async {
         let assets = pendingDelete
         let space = pendingSpace
         let status = pendingRecycleBinStatus
+        let (epoch, binBefore) = (pendingEpoch, binBefore)
         cancelDelete()
         // A disabled recycle bin never raises a confirm; refuse here too so no
         // path can turn the everyday delete into a permanent one.
         guard !assets.isEmpty, status != .disabled else { return }
         // Whatever happens now, an undo must never restore an older delete.
         lastDeleted = []
+        lastDeletedIds = []
+        isOutcomeUnknown = false
+        progressText = "Deleting…"
+        defer { progressText = nil }
+        guard await binIsStill(status, in: space, epoch: epoch) else { return }
+        let ignored = status == .enabled ? [] : await binBefore?.value
+        var deleted: [Asset] = []
         do {
-            try await client.deleteAssets(space: space, assetIds: assets.map(\.id))
-            // Undo looks in the home recycle bin, so not for shared photos.
-            if space == .personal { lastDeleted = assets }
-            lastDeletedIds = assets.map(\.id)
-            await onDone()
+            for start in stride(from: 0, to: assets.count, by: Self.partSize) {
+                guard epoch == client.sessionWatch.epoch else { return }
+                let part = assets[start..<min(start + Self.partSize, assets.count)]
+                try await client.deleteAssets(space: space, assetIds: part.map(\.id))
+                deleted += part
+                progressText = "Deleting… \(deleted.count) of \(assets.count)"
+            }
         } catch {
-            errorMessage = (error as? CoreError)?.userMessage ?? "Could not delete the selected items."
+            let reason = (error as? CoreError)?.userMessage ?? "Could not delete the selected items."
+            if case CoreError.Network = error { isOutcomeUnknown = true }
+            if isOutcomeUnknown {
+                errorMessage = reason + " Some of the items may have been deleted. Check Recently Deleted."
+            } else if deleted.isEmpty {
+                errorMessage = reason
+            } else {
+                errorMessage = "\(deleted.count) of \(assets.count) items were deleted. " + reason
+            }
         }
+        guard epoch == client.sessionWatch.epoch else { return }
+        // Undo looks in the home recycle bin, so not for shared photos. And
+        // never without knowing what was in it, see `binBefore`.
+        if space == .personal, let ignored {
+            lastDeleted = deleted
+            undoIgnores = ignored
+        }
+        lastDeletedIds = deleted.map(\.id)
+        if !deleted.isEmpty || isOutcomeUnknown { await onDone() }
     }
+
+    static let partSize = 100
 
     /// Confirm dialog wording, kept here (not inline in the view) so a test can
     /// pin that the everyday delete says the items are recoverable only when
@@ -185,6 +272,7 @@ final class DeleteController {
         isShowingDeleteConfirm = false
         pendingDelete = []
         pendingRecycleBinStatus = .unknown
+        binBefore = nil
     }
 
     // MARK: - Undo the last delete (best-effort, via the recycle bin)
@@ -200,7 +288,9 @@ final class DeleteController {
         isUndoing = true
         defer { isUndoing = false }
         do {
-            let paths = Self.recyclePathsToRestore(for: wanted, in: try await recycleBinContents())
+            let bin = try await recycleBinContents() ?? []
+            let paths = Self.recyclePathsToRestore(
+                for: wanted, in: bin.filter { !undoIgnores.contains($0.recyclePath) })
             if !paths.isEmpty { try await client.restoreRecentlyDeleted(recyclePaths: paths) }
             // Not a delete that was made meanwhile.
             if lastDeleted == wanted { lastDeleted = [] }
@@ -216,15 +306,19 @@ final class DeleteController {
     }
 
     static let recyclePageSize: UInt32 = 1000
-    static let recycleMaximum = 10_000
+    /// The core lists no more files than this (`MAX_FILES` in `recycle.rs`).
+    static let recycleMaximum = 5000
 
     /// The whole bin: it is ordered by the age of the files and not by when
-    /// they were deleted, so a file deleted just now can be on any page.
-    private func recycleBinContents() async throws -> [RecycleItem] {
+    /// they were deleted, so a file deleted just now can be on any page. Nil
+    /// when it has more files than are listed: then the right one can be
+    /// missing, and another one with its name would look like the only match.
+    private func recycleBinContents() async throws -> [RecycleItem]? {
         var all: [RecycleItem] = []
-        while all.count < Self.recycleMaximum {
+        while true {
             let page = try await client.fetchRecentlyDeleted(offset: UInt32(all.count), limit: Self.recyclePageSize)
             all += page
+            if all.count >= Self.recycleMaximum { return nil }
             if page.count < Int(Self.recyclePageSize) { break }
         }
         return all
@@ -261,7 +355,19 @@ struct DeleteConfirmModifier: ViewModifier {
     let onDone: () async -> Void
 
     func body(content: Content) -> some View {
-        content.alert(
+        content.overlay(alignment: .bottom) {
+            if let text = controller.progressText {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(text)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 20)
+                .accessibilityIdentifier("delete.progress")
+            }
+        }
+        .alert(
             DeleteController.confirmTitle(count: controller.pendingDeleteCount),
             isPresented: $controller.isShowingDeleteConfirm
         ) {

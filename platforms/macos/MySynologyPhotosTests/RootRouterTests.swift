@@ -235,6 +235,27 @@ struct LibraryWiringTests {
         #expect(env.dataSource.totalCount == 10, "the library, not the old search, must be showing")
     }
 
+    /// The data source outlives a sign out, and its rows are then another
+    /// account's: a delete would send their ids.
+    @Test func startupDropsTheRowsOfTheAccountBefore() async throws {
+        let fake = makeFake()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wiring-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let env = AppEnvironment(core: fake, accountCacheDir: dir, host: "https://wiring.local:5001")
+        let size = env.dataSource.pageSize
+        fake.assets[.personal] = (0..<(2 * size)).map { asset(Int64($0)) }
+        await LibraryStartup.prepare(env: env)
+        await env.dataSource.loadWindow(offset: size, limit: size)
+        let before = env.dataSource.generation
+
+        fake.assets[.personal] = (0..<(2 * size)).map { asset(Int64($0) + 7000) }
+        await LibraryStartup.prepare(env: env)
+        #expect(env.dataSource.residentItem(at: size) == nil)
+        #expect(env.dataSource.residentItem(at: 0)?.id == 7000)
+        #expect(env.dataSource.generation != before)
+    }
+
     /// fdf4855: a sidebar change drops an active search and invalidates runs.
     @Test func aSidebarChangeDropsAnActiveSearchAndInFlightRuns() {
         let session = SearchSession()

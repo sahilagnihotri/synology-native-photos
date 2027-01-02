@@ -634,7 +634,7 @@ struct WindowedDataSourceTests {
         await ds.loadWindow(offset: 0, limit: 50)
         let before = ds.generation
         fake.assetCountError = .Network(message: "x")
-        #expect(await ds.reload(keeping: [3]) { _ in Issue.record("nothing moved") } == false)
+        #expect(await ds.reload(keeping: { ([3], []) }) { _ in Issue.record("nothing moved") } == false)
         #expect(ds.totalCount == 10)
         #expect(ds.residentItem(at: 3)?.id == 3)
         #expect(ds.generation == before)
@@ -646,7 +646,7 @@ struct WindowedDataSourceTests {
         // 120 new photos in front, more than two pages.
         fake.assets[.personal]?.insert(contentsOf: (5000..<5120).map { asset(Int64($0)) }, at: 0)
         var place: Int?
-        #expect(await ds.reload(keeping: [720]) { place = $0.place(ofOldPlace: 720) })
+        #expect(await ds.reload(keeping: { ([720], []) }) { place = $0.place(ofOldPlace: 720) })
         #expect(place == 840)
         #expect(ds.residentItem(at: 840)?.id == 720)
         #expect(ds.totalCount == 1120)
@@ -656,7 +656,7 @@ struct WindowedDataSourceTests {
     @Test func aReloadInPlaceLeavesAnotherSourceAlone() async {
         let (ds, _) = await library(10)
         await ds.setSearch("dog")
-        #expect(await ds.reload(keeping: [1]) { _ in } == false)
+        #expect(await ds.reload(keeping: { ([1], []) }) { _ in } == false)
     }
 
     /// R5-3: an answer for the previous source must not land in the new one.
@@ -758,5 +758,97 @@ struct WindowedDataSourceTests {
         await ds.loadWindow(offset: 0, limit: 50)
         #expect(ds.totalCount == 51)
         #expect(await ds.resolve(Array(0..<51), generation: ds.generation, shown: [:])?.count == 50)
+    }
+
+    /// Only what lies past the end of a live source may be left out.
+    @Test func resolveGivesNothingWhenTheListBecameShorter() async {
+        let (ds, _) = await library(10)
+        await ds.loadWindow(offset: 0, limit: 50)
+        #expect(await ds.resolve(Array(0..<12), generation: ds.generation, shown: [:]) == nil)
+        #expect(await ds.resolve([9, 10], generation: ds.generation, shown: [:]) == nil)
+    }
+
+    /// A running sync writes a photo that the user never saw into a part of the
+    /// library that was not loaded.
+    @Test func resolveGivesNothingWhenThePhotosThatWereNotLoadedChanged() async {
+        let (ds, fake) = await library(120)
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.assets[.personal]?.insert(asset(900), at: 70)
+        #expect(await ds.resolve(Array(0..<120), generation: ds.generation, shown: [:]) == nil)
+    }
+
+    @Test func anotherSourceStartsWithoutTheCountOfTheOneBefore() async {
+        let (ds, fake) = await library(10)
+        fake.assetCountError = .Network(message: "x")
+        await ds.setSpace(.shared)
+        #expect(ds.totalCount == 0)
+        #expect(ds.dateSections == nil)
+    }
+
+    /// Half of the new photos came before the open one, half after it: it moved
+    /// by 500, and neither to its old page nor by the whole change.
+    @Test func aReloadInPlaceFindsAPhotoThatMovedByAnotherNumberThanTheChange() async {
+        let (ds, fake) = await library(2000)
+        await ds.loadWindow(offset: 700, limit: 50)
+        fake.assets[.personal]?.append(contentsOf: (8000..<8500).map { asset(Int64($0)) })
+        fake.assets[.personal]?.insert(contentsOf: (5000..<5500).map { asset(Int64($0)) }, at: 0)
+        var (place, gone): (Int?, Int?) = (nil, 0)
+        fake.assets[.personal]?.removeAll { $0.id == 721 }
+        #expect(await ds.reload(keeping: { ([720, 721], []) }) {
+            (place, gone) = ($0.place(ofOldPlace: 720), $0.place(ofOldPlace: 721))
+        })
+        #expect(place == 1220)
+        #expect(ds.residentItem(at: 1220)?.id == 720)
+        #expect(gone == nil)
+    }
+
+    /// The user scrolls and clicks while the new pages are read.
+    @Test func aReloadInPlaceAlsoFollowsWhatIsChosenMeanwhile() async {
+        let (ds, fake) = await library(1000)
+        await ds.loadWindow(offset: 700, limit: 50)
+        fake.assets[.personal]?.insert(asset(5000), at: 0)
+        var (asked, place): (Int, Int?) = (0, nil)
+        #expect(await ds.reload(keeping: {
+            asked += 1
+            return (asked == 1 ? [0] : [720], [])
+        }) { place = $0.place(ofOldPlace: 720) })
+        #expect(place == 721)
+    }
+
+    /// An open photo whose page is still on its way is not gone.
+    @Test func aPlaceWithoutAPhotoStaysInAReloadInPlace() async {
+        let (ds, _) = await library(1000)
+        var (place, past): (Int?, Int?) = (nil, 0)
+        #expect(await ds.reload(keeping: { ([300], []) }) {
+            (place, past) = ($0.place(ofOldPlace: 300), $0.place(ofOldPlace: 1000))
+        })
+        #expect(place == 300)
+        #expect(past == nil)
+    }
+
+    @Test func aReloadInPlaceChangesNothingWhenTheIndexChangesWhileItReads() async {
+        let (ds, fake) = await library(200)
+        await ds.loadWindow(offset: 0, limit: 50)
+        let before = ds.generation
+        let new = asset(900)
+        // At the end: no photo is seen twice, only the count tells.
+        fake.onFetchAssets = { offset in
+            if offset == 50, fake.assets[.personal]?.last?.id != 900 { fake.assets[.personal]?.append(new) }
+        }
+        #expect(await ds.reload(keeping: { ([3], []) }) { _ in Issue.record("taken over") } == false)
+        #expect(ds.generation == before)
+        #expect(ds.totalCount == 200)
+    }
+
+    @Test func aReloadInPlaceWorksForAQuickFilter() async {
+        let (ds, fake) = await library(10)
+        await ds.setFilter(space: .personal, query: FilterQuery())
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.assets[.personal]?.insert(asset(900), at: 0)
+        var place: Int?
+        #expect(await ds.reload(keeping: { ([4], []) }) { place = $0.place(ofOldPlace: 4) })
+        #expect(place == 5)
+        #expect(ds.totalCount == 11)
+        #expect(ds.dateSections == nil)
     }
 }

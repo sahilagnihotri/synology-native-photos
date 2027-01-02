@@ -25,9 +25,8 @@ enum LibraryStartup {
     static func prepare(env: AppEnvironment) async {
         // A re-login re-creates the view over a data source that may still be
         // pointed at a search or collection from the last session.
-        if !env.dataSource.isShowingSpace(env.spaceSelection.current) {
-            await env.dataSource.setSpace(env.spaceSelection.current)
-        }
+        // Also when it shows this space: the rows may be another account's.
+        await env.dataSource.setSpace(env.spaceSelection.current)
         await env.crawl.startCrawl(space: env.spaceSelection.current)
         await env.dataSource.refreshCount()
         await env.dataSource.loadWindow(offset: 0, limit: env.dataSource.pageSize)
@@ -537,6 +536,8 @@ struct LibraryView: View {
                 // refresh would re-serve the just-deleted rows. Prune them from
                 // the cluster set (and the fixed source) instead.
                 await pruneMapClusterAfterDelete(deletedIds: deleteController.lastDeletedIds)
+            } else if deleteController.isOutcomeUnknown {
+                await reconcileAndReloadGrid()
             } else {
                 await refreshCurrentGrid()
             }
@@ -985,8 +986,14 @@ struct LibraryView: View {
     /// re-applies the snapshot so removed rows disappear. Clears the selection
     /// because its absolute indices no longer line up once rows have shifted.
     private func refreshCurrentGrid() async {
+        let open = detailIndex.flatMap { env.dataSource.residentItem(at: $0)?.id }
         await env.dataSource.reload()
         await env.dataSource.loadWindow(offset: 0, limit: env.dataSource.pageSize)
+        // An open photo stays only when it is still at its place.
+        if let index = detailIndex {
+            await env.dataSource.ensureLoaded([index])
+            if detailIndex == index, env.dataSource.residentItem(at: index)?.id != open { detailIndex = nil }
+        }
         controller.clearSelection()
         await controller.applySnapshot()
         controller.refreshVisibleCells()
@@ -1006,14 +1013,15 @@ struct LibraryView: View {
     private func reconcileAndReloadGrid() async {
         lastAutoSyncAt = Date()
         await env.crawl.reconcile(space: env.spaceSelection.current)
-        guard env.dataSource.isShowingSpace(env.spaceSelection.current) else {
+        guard env.dataSource.canReloadInPlace else {
             await refreshCurrentGrid()
             return
         }
-        await controller.reloadInPlace(viewing: detailIndex) { moves in
+        // When this fails the list changed meanwhile, and the next sync does it.
+        await controller.reloadInPlace(viewing: { detailIndex }, moved: { moves in
             // A photo that is gone closes the viewer.
             if let open = detailIndex { detailIndex = moves.place(ofOldPlace: open) }
-        }
+        })
     }
 
     /// The visible Refresh action for the library, guarded against overlapping
@@ -1231,9 +1239,19 @@ struct LibraryView: View {
         Task {
             guard status.begin() else { return }
             defer { status.finish() }
-            guard let assets = await status.load({ await controller.resolveSelection() }) else { return }
-            await deleteController.requestDelete(assets, in: space)
+            let selected = controller.selection.selected
+            guard let assets = await status.load({ await selectedPhotos() }) else { return }
+            await deleteController.requestDelete(
+                in: space, isCurrent: { controller.selection.selected == selected }, resolving: { assets })
         }
+    }
+
+    /// The photos behind the selection. Nil when the list changed: then it is
+    /// read again, or the next try would fail for the same reason.
+    private func selectedPhotos() async -> [Asset]? {
+        if let photos = await controller.resolveSelection() { return photos }
+        if !Task.isCancelled { await refreshCurrentGrid() }
+        return nil
     }
 
     // MARK: - Albums, favorites and copies
@@ -1261,7 +1279,7 @@ struct LibraryView: View {
             photos = { open.map { [$0] } }
         } else {
             hasPhotos = isShowingPhotoGrid && !controller.selection.isEmpty
-            photos = { await controller.resolveSelection() }
+            photos = { await selectedPhotos() }
         }
         let can = PhotoActionAvailability.compute(
             hasPhotos: hasPhotos, space: space, collection: shown,

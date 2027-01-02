@@ -359,12 +359,16 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     // MARK: - Windowed read (local only)
 
     func fetchAssets(space: Space, offset: UInt32, limit: UInt32) throws -> [Asset] {
+        onFetchAssets?(Int(offset))
         let all = assets[space] ?? []
         let start = Int(offset)
         guard start < all.count else { return [] }
         let end = min(start + Int(limit), all.count)
         return Array(all[start..<end])
     }
+
+    /// Runs before `fetchAssets` answers, with the offset that is asked for.
+    var onFetchAssets: ((Int) -> Void)?
 
     /// Makes the count of the local index fail.
     var assetCountError: CoreError?
@@ -520,11 +524,17 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     // MARK: - Real delete + recycle bin
 
+    /// Runs in `deleteAssets` before it answers, with the number of the call.
+    var onDeleteAssets: ((Int) -> Void)?
+    private(set) var deletedIds: [Int64] = []
+
     func deleteAssets(space: Space, assetIds: [Int64]) async throws {
         deleteAssetsCallCount += 1
         lastDeleteAssetsSpace = space
         lastDeleteAssetsIds = assetIds
+        onDeleteAssets?(deleteAssetsCallCount)
         try deleteAssetsResult.get()
+        deletedIds += assetIds
     }
 
     func recycleBinStatus() async throws -> RecycleBinStatus {
@@ -566,13 +576,18 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     // MARK: - Discovery browse
 
+    /// Runs in the calls for people, places and search facets, before they answer.
+    var onFacetCall: (@MainActor () async -> Void)?
+
     func fetchPeople(offset: UInt32, limit: UInt32) async throws -> [Person] {
         fetchPeopleCallCount += 1
+        await onFacetCall?()
         return try window(try peopleResult.get(), offset: offset, limit: limit)
     }
 
     func fetchPlaces(offset: UInt32, limit: UInt32) async throws -> [Place] {
         fetchPlacesCallCount += 1
+        await onFacetCall?()
         return try window(try placesResult.get(), offset: offset, limit: limit)
     }
 
@@ -625,6 +640,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func fetchSearchFacets() async throws -> SearchFacets {
         fetchSearchFacetsCallCount += 1
+        await onFacetCall?()
         return try searchFacetsResult.get()
     }
 

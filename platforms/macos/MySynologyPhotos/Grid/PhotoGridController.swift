@@ -205,7 +205,11 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         if let asset = dataSource.residentItem(at: absolute) {
             return AssetItemID(space: asset.space, serverId: asset.id)
         }
-        return AssetItemID(space: dataSource.space, serverId: -Int64(absolute) - 1)
+        return placeholder(forAbsolute: absolute)
+    }
+
+    private func placeholder(forAbsolute absolute: Int) -> AssetItemID {
+        AssetItemID(space: dataSource.space, serverId: -Int64(absolute) - 1)
     }
 
     /// The formatted date title for a section, read from the current section
@@ -672,6 +676,14 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         // and `prefetchItemsAt` as they scroll into view.
         var proposedSections: [GridSectionID] = []
         var proposedItems: [[AssetItemID]] = []
+        // While a sync writes, a page read later can repeat a photo of an
+        // earlier one. A snapshot must not hold an identifier twice.
+        var used: Set<AssetItemID> = []
+        func uniqueIdentifier(forAbsolute index: Int) -> AssetItemID {
+            let id = identifier(forAbsolute: index)
+            guard id.serverId >= 0, !used.insert(id).inserted else { return id }
+            return placeholder(forAbsolute: index)
+        }
         if let sections = dataSource.dateSections, sections.totalCount > 0 {
             proposedSections.reserveCapacity(sections.sections.count)
             proposedItems.reserveCapacity(sections.sections.count)
@@ -680,7 +692,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
                 var ids: [AssetItemID] = []
                 ids.reserveCapacity(section.count)
                 for offset in 0..<section.count {
-                    ids.append(identifier(forAbsolute: section.base + offset))
+                    ids.append(uniqueIdentifier(forAbsolute: section.base + offset))
                 }
                 proposedItems.append(ids)
             }
@@ -689,7 +701,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             var ids: [AssetItemID] = []
             ids.reserveCapacity(dataSource.totalCount)
             for index in 0..<dataSource.totalCount {
-                ids.append(identifier(forAbsolute: index))
+                ids.append(uniqueIdentifier(forAbsolute: index))
             }
             proposedItems.append(ids)
         }
@@ -723,19 +735,27 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             snapshot.appendItems(proposedItems[i], toSection: sectionID)
         }
         diffable.apply(snapshot, animatingDifferences: false)
+        // A row that loads gets another identifier, and AppKit then drops its
+        // cell from the selection.
+        syncSelectionHighlight()
     }
 
     /// Shows the library again after a sync. The selection stays on its
     /// photos, and `moved` lets an open viewer stay on its own. When the new
     /// state cannot be read, everything stays as it is.
-    func reloadInPlace(viewing: Int?, moved: (WindowedDataSource.Moves) -> Void) async {
-        var places = selection.sortedIndices
-        if let viewing { places.append(viewing) }
-        if isViewLoaded { places += collectionView.indexPathsForVisibleItems().map(absoluteIndex(for:)) }
-        let isNew = await dataSource.reload(keeping: places) { moves in
-            selection.follow(moves.place(ofPhoto:))
+    func reloadInPlace(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async {
+        let isNew = await dataSource.reload(keeping: {
+            // A Select All is not followed, see below.
+            var photos = selection.isAllShown ? selection.sortedIndices : []
+            if let open = viewing() { photos.append(open) }
+            let visible = isViewLoaded ? collectionView.indexPathsForVisibleItems().map(absoluteIndex(for:)) : []
+            return (photos, visible)
+        }, moved: { moves in
+            // A Select All also has photos that are not loaded. Following only
+            // the others would quietly turn "all" into a few.
+            if selection.isAllShown { selection.follow(moves.place(ofPhoto:)) } else { selection.clear() }
             moved(moves)
-        }
+        })
         guard isNew else { return }
         await applySnapshot()
         refreshVisibleCells()
@@ -847,7 +867,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         if flags.contains(.shift) {
             selection.shiftClick(index)
         } else if flags.contains(.command) {
-            selection.toggle(index)
+            // AppKit reports a cell it showed as not selected.
+            selection.add(index)
         } else {
             selection.click(index)
         }
@@ -861,10 +882,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// once nothing at all remains selected (e.g. the user dismisses the
     /// sheet, which deselects the underlying cell).
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
-        for indexPath in indexPaths {
-            let index = absoluteIndex(for: indexPath)
-            if selection.isSelected(index) { selection.toggle(index) }
-        }
+        selection.deselect(indexPaths.map(absoluteIndex(for:)))
         if collectionView.selectionIndexPaths.isEmpty {
             onSelectionChanged?(nil)
         }
