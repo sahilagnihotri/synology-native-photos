@@ -43,3 +43,10 @@
 * `DetailViewerKeyTests.plusAndMinusZoomThePhotoOnScreen` and
   `spaceClosesAPhotoButNotWhileItIsStillHeld` fail now and then in my copy, without any
   change of mine in `Detail/`. They passed in three full runs before. Told mac-viewer.
+
+## Check mark on selected tiles (UX review 7)
+
+* White check mark on an accent circle plus the ring, as in Recently Deleted. Looked at
+  rendered tiles (white, black, accent colored and a 60 point tile) in light and dark: the
+  mark can be read on all of them. VoiceOver says "selected" from the label of the tile.
+* At the smallest tile size the length of a video over an hour is cut off ("1:...").

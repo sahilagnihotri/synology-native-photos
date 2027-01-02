@@ -86,6 +86,24 @@ struct PhotoGridControllerTests {
         #expect(!cell.isShowingPlayBadge)
     }
 
+    /// UX review 7. VoiceOver gets it from the label.
+    @Test func aSelectedTileShowsACheckmark() {
+        let cell = PhotoCellView()
+        _ = cell.view
+        let cache = ThumbnailCache(client: PhotosCoreClient(core: FakePhotosCore()))
+        cell.configure(asset: asset(1), space: .personal, cache: cache)
+        #expect(!cell.isShowingCheckmark)
+        cell.isSelected = true
+        #expect(cell.isShowingCheckmark)
+        #expect(cell.view.accessibilityLabel()?.hasSuffix(", selected") == true)
+        cell.isSelected = false
+        #expect(!cell.isShowingCheckmark)
+        #expect(cell.view.accessibilityLabel()?.hasSuffix(", selected") == false)
+        cell.isSelected = true
+        cell.prepareForReuse()
+        #expect(!cell.isShowingCheckmark)
+    }
+
     @Test func aVideoTileShowsItsLengthWhenItIsKnown() {
         let cell = PhotoCellView()
         _ = cell.view

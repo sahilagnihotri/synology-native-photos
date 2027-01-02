@@ -15,10 +15,11 @@ final class PhotoCellView: NSCollectionViewItem {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("PhotoCellView")
 
     private let thumbView = NSImageView()
-    /// Thin accent-colored ring drawn only while selected, matching
-    /// Photos' own selection treatment (a rounded highlight border rather
-    /// than a filled overlay, so the thumbnail itself stays fully visible).
+    /// Accent-colored ring and, in the corner, a white check mark on an accent
+    /// circle, as in Recently Deleted. The check mark is also there for those
+    /// who cannot tell the ring from the picture by its color.
     private let selectionRing = CALayer()
+    private let checkmark = NSImageView()
     /// Shown in the bottom-trailing corner of a video: a play symbol and the
     /// length, on a dark shade so that it is readable on any picture.
     private let videoBadge = NSStackView()
@@ -73,6 +74,9 @@ final class PhotoCellView: NSCollectionViewItem {
     /// For tests, as above.
     var displayedLength: String { lengthLabel.isHidden ? "" : lengthLabel.stringValue }
 
+    /// For tests, as above.
+    var isShowingCheckmark: Bool { !checkmark.isHidden && checkmark.image != nil }
+
     override func loadView() {
         let container = NSView()
         container.wantsLayer = true
@@ -94,6 +98,17 @@ final class PhotoCellView: NSCollectionViewItem {
         selectionRing.cornerRadius = Self.cornerRadius
         selectionRing.isHidden = true
         container.layer?.addSublayer(selectionRing)
+
+        checkmark.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
+        checkmark.translatesAutoresizingMaskIntoConstraints = false
+        checkmark.isHidden = true
+        // The label of the cell says "selected".
+        checkmark.setAccessibilityElement(false)
+        container.addSubview(checkmark)
+        NSLayoutConstraint.activate([
+            checkmark.trailingAnchor.constraint(equalTo: thumbView.trailingAnchor, constant: -6),
+            checkmark.topAnchor.constraint(equalTo: thumbView.topAnchor, constant: 6),
+        ])
 
         let play = NSImageView()
         play.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
@@ -138,6 +153,9 @@ final class PhotoCellView: NSCollectionViewItem {
     override var isSelected: Bool {
         didSet {
             refreshAccessibilityLabel()
+            checkmark.isHidden = !isSelected
+            checkmark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+                .applying(.init(paletteColors: [.white, .controlAccentColor]))
             selectionRing.isHidden = !isSelected
             selectionRing.borderColor = NSColor.controlAccentColor.cgColor
             selectionRing.frame = view.bounds
