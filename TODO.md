@@ -87,6 +87,9 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 - [ ] MAC-33 (after 1.1.0): swipe between photos in the viewer and the larger info panel are
   written and wait in the scratch folder of the session (stages `s6` and `s7`). Their
   tests were not seen failing. Also missing: a dial to straighten a photo.
+- [ ] TEST-4 (low): three drag tests in `PhotoDragExportTests.swift` expect success and use
+  the default alert, so a real fault there would stop the whole run instead of failing one
+  test. 12 loops `for ... where` in six Mac test files do not stop early; use `waitUntil`.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] ACC-3 (low, Mac, found by reading): Undo does not check the account again after it
