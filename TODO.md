@@ -26,6 +26,9 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   `MainWindow.xaml.cs` of the WinUI app changed (`5b160cf`, `abe019e`, `efa330d`,
   `d97596a`) and cannot be compiled on a Mac. The same changes are built and tested
   in the Linux app.
+  Checked on 2027-01-02 without Windows: all its C# compiles against the real packages
+  and its XAML has no wrong name (`64c5186`). Not seen: the real XAML compiler, the
+  installer and everything at run time.
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
 - [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; the core and the
@@ -70,6 +73,14 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   Nothing removes them.
 - [ ] MAC-28 (low): not known from the real NAS: whether the size of a Live Photo is the
   still or both files. If both, Save a Copy downloads such a photo again each time.
+- [ ] MAC-29 (low, waits for MAC-28): a drag and the viewer take a cached original also
+  when its size is wrong, which only damage from outside causes. `expectedSize` as in
+  Save a Copy helps, but not before the size of Live Photos is known: else each of them
+  is downloaded again, and fails offline. Clear Cache helps until then.
+- [ ] MAC-30 (low, found by reading): the title can say "Filtered" over a list without a
+  filter when the sidebar changes while the filter loads (`activeFilter` in `RootView`).
+- [ ] MAC-31 (low): the About windows name old versions of `SYNO.Foto.Browse.Item`. The core
+  asks for 2, 4 and 7.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] NET-1 (low, Windows and Linux, found by reading): after an undo that fails half

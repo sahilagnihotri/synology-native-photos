@@ -19,7 +19,7 @@ Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or th
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | verified on `29847d4` with the current core: shared 208 and pieces 72 (Debug and Release), screens 128, window 54 checks, 0 skipped. The WinUI app is not compiled (MAC-22) |
 | mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
 | final-review-accounts, final-review-mac | last review of accounts and of the Mac actions | nothing, read only | in-progress |
-| windows-compile | type check of the WinUI app without Windows | nothing in the repo | in-progress |
+| windows-compile | type check of the WinUI app without Windows | nothing in the repo | done: compiles, becomes `scripts/windows/check-app.sh` |
 | release-prep | what a Mac release needs, draft notes, list to try by hand | nothing in the repo | done, REL-1 and the build are left |
 | docs | all guides in line with the code, second pass after the last fixes | `README.md`, `TLDR.md`, `documentation/` without plans, reviews, research and design, `platforms/windows/README.md`, `scripts/README.md` | in-progress |
 | round-review | read the risky commits of this round | nothing, read only | done, findings below |
@@ -39,7 +39,8 @@ Findings of `round-review`, each a fix before this round counts as done:
 | FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | queued |
 | FR-3 | Each zoom step can decode the large picture again (older) | final-review-mac | in-progress |
 | FR-4 | Space held down closes a photo and opens it again | final-review-mac | in-progress |
-| FR-5 | A drag takes a damaged cached file (older) | final-review-mac | in-progress |
+| FR-5 | A drag takes a damaged cached file (older) | nobody | moved to MAC-29 |
+| FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | in-progress |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
