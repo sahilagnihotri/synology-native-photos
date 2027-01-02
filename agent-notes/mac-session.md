@@ -63,3 +63,35 @@ sign out, and a failure leads to the form.
   With a `select!` around the request, a new `CoreError::Cancelled`, and the
   partial file removed. Reads only. A delete, an upload or an album change must
   not be cut off, because then nobody knows what the NAS did.
+
+## Hookups for the grid, the cache and the settings
+
+- f81dea2: tile size between launches, the number of photos in the window's subtitle, and
+  the notice for a lost selection. An open map group has no subtitle: its title has the number.
+- 3fac004: the cache of originals knows the sign in, Save a Copy uses that cache. That Save
+  a Copy is given this cache is checked by the compiler only: its test would open a folder panel.
+- 9e200ad: the chosen theme, set when `RootView` appears. The screen for an index that cannot
+  be opened follows macOS.
+
+## The unit test host (d723624)
+
+- It opened the real index and cache folder, and read the real settings. Now a new folder
+  below the temporary folder per run, and `UserDefaults.app`, a store of its own. When the
+  folder cannot be made nothing is opened at all.
+- New code must use `UserDefaults.app`, not `.standard`. That `app` is not `.standard` in a
+  test run is asserted, but was not seen failing: that would need the real settings.
+- The temporary folders stay until macOS clears them.
+- The UI test target is not covered: it launches the app as a normal launch does.
+
+## MAC-13, tests for the wiring in RootView
+
+- Rules now in small types: `MapModel.left`, `AutoSyncGate.Screen`, `LibraryProblem`,
+  `OpenPhoto`, `ActionTarget`, `OpenEditors.closeUnlessItAsks` (sign out, sidebar).
+- `HostedLibrary` in `RootRouterTests.swift` puts the real `LibraryView` over a fake NAS in an
+  invisible window and returns its grid controller. Use it for wiring.
+- It cannot read text on screen: SwiftUI builds no accessibility tree inside a unit test. So
+  the texts on screen (sync notice, kept edits on the sign in screen) are tested as values only.
+- Still without a test: that a confirmed delete calls the `OpenPhoto` rule, that the Sign Out
+  menu item and the sidebar call `closeUnlessItAsks`, and that the sync timer runs.
+- `DetailViewerKeyTests.plusAndMinusZoomThePhotoOnScreen` failed once in about ten full runs,
+  before b423d69 fixed the focus of the viewer. Not seen since.
