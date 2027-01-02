@@ -8,7 +8,8 @@
 use crate::schema::map_sql;
 use crate::Store;
 use models::{Asset, CoreError, DayCount, MediaKind, Space};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
+use std::collections::HashSet;
 
 /// Converts `Space` to its storage representation (0 Personal, 1 Shared).
 ///
@@ -386,6 +387,36 @@ impl Store {
         Ok(out)
     }
 
+    /// The server id of every asset `fetch_assets` would return for `space`.
+    /// A sync needs them all at once, and the rows themselves take more than
+    /// 1 KB each in memory.
+    pub fn server_ids(&self, space: Space) -> Result<HashSet<i64>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT server_id FROM assets WHERE space = ?1 AND in_trash = 0")
+            .map_err(map_sql)?;
+        let ids = stmt
+            .query_map(params![space_to_int(space)], |r| r.get(0))
+            .map_err(map_sql)?;
+        ids.collect::<rusqlite::Result<_>>().map_err(map_sql)
+    }
+
+    /// One asset of `space`, or `None` when `fetch_assets` would not return it.
+    pub fn asset(&self, space: Space, server_id: i64) -> Result<Option<Asset>, CoreError> {
+        let sql = format!(
+            "SELECT {ASSET_SELECT_COLUMNS}
+                 FROM assets
+                 WHERE space = ?1 AND server_id = ?2 AND in_trash = 0"
+        );
+        self.conn
+            .prepare_cached(&sql)
+            .and_then(|mut stmt| {
+                stmt.query_row(params![space_to_int(space), server_id], row_to_asset)
+                    .optional()
+            })
+            .map_err(map_sql)
+    }
+
     /// Returns every asset in `space` that has a GPS coordinate (both latitude
     /// and longitude non-null), newest first. Backs the Map view, which plots
     /// located photos. Not windowed: the located subset is small relative to the
@@ -661,6 +692,41 @@ mod tests {
         let ids: Vec<i64> = page.iter().map(|a| a.id).collect();
         assert_eq!(ids, vec![2, 3, 1]);
         assert_eq!(page[0].space, Space::Personal);
+    }
+
+    /// The sync compares with `server_ids` and `asset`, so they must agree with
+    /// `fetch_assets` on which rows there are and on every field.
+    #[test]
+    fn server_ids_and_asset_agree_with_fetch_assets() {
+        let store = Store::open_in_memory().unwrap();
+        let mut full = asset(Space::Personal, 1, Some(100), Some(7));
+        full.description = "d".into();
+        full.rating = 4;
+        full.latitude = Some(59.913_868_123_4);
+        store
+            .upsert_assets(&[
+                full,
+                asset(Space::Personal, 2, None, None),
+                asset(Space::Personal, 3, Some(300), None),
+                asset(Space::Shared, 1, Some(5), None),
+                asset(Space::Shared, 9, Some(5), None),
+            ])
+            .unwrap();
+        flag_trashed(&store, 3, 1);
+
+        for space in [Space::Personal, Space::Shared] {
+            let rows = store.fetch_assets(space, 0, 10).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                store.server_ids(space).unwrap(),
+                rows.iter().map(|a| a.id).collect()
+            );
+            for row in rows {
+                assert_eq!(store.asset(space, row.id).unwrap(), Some(row));
+            }
+        }
+        assert_eq!(store.asset(Space::Personal, 3).unwrap(), None, "trashed");
+        assert_eq!(store.asset(Space::Personal, 9).unwrap(), None, "shared");
     }
 
     /// unit_id must survive upsert followed by a windowed fetch, and must

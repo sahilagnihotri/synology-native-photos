@@ -19,3 +19,10 @@ A changed doc comment on an exported function changes its UniFFI checksum (`sign
 - An unmatched request gets a 501 from mockito, which is also an error. So a test that expects an error must also assert that its mock was hit, or it passes for the wrong reason. Those tests do that now.
 - Seen failing: 17 changes of the sent parameters in a copy (restore that overwrites, copies or goes to another folder, a delete with an extra parameter, a missing `_sid` or token, wrong versions, an upload that overwrites and more). All were caught.
 - No defect in the source was found by this.
+
+## R3-8: the reconcile no longer holds the whole library in memory
+
+- Measured in a release build with 100,000 rows with realistic metadata, pages of 200, no network. Peak memory of the process: 135 MB before, 14 MB now (151 MB and 14 MB when every row changed). Time: 0.17 s before, 0.35 s now (2.4 s and 2.5 to 3.2 s when every row changed). The extra 0.2 s is spread over 500 pages, each of which waits for the NAS anyway. The machine was busy, so read the times as rough.
+- Now only the ids are loaded at the start, and the rows of a page are looked up by key.
+- The sweep rules are the same code with the same inputs. All reconcile tests, the new ones too, also pass on the old reconcile, and old and new leave the same 100,000 rows after a sync that changes all of them.
+- A trap that the obvious version falls into: a photo that the user deletes during a sync is taken out through the second connection. A page that the NAS put together earlier still lists it, and a plain lookup would write it back. An id that was there at the start and has no row now is therefore skipped.

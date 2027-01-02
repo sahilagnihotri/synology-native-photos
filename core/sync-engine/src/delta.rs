@@ -31,7 +31,7 @@
 use crate::PageSource;
 use models::{Asset, CoreError, CrawlProgress, Space};
 use persistence::Store;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Whether `listed` must be written over `stored`. No field is compared with a
 /// clock, only with the same field of the local row.
@@ -107,8 +107,8 @@ impl<'a> DeltaReconciler<'a> {
     /// this module only ever removes local rows and never sends a write or
     /// delete request to the NAS.
     pub async fn reconcile(&self, space: Space) -> Result<CrawlProgress, CoreError> {
-        let local = self.store.fetch_assets(space, 0, u32::MAX)?;
-        let mut known: HashMap<i64, Asset> = local.into_iter().map(|a| (a.id, a)).collect();
+        // Only the ids: whole rows of a large library take over 100 MB.
+        let mut known: HashSet<i64> = self.store.server_ids(space)?;
 
         let limit = self.page_limit.max(1);
         let mut offset: u32 = 0;
@@ -128,16 +128,20 @@ impl<'a> DeltaReconciler<'a> {
             }
             seen_ids.extend(page.skipped_ids.iter().copied());
 
-            let to_write: Vec<_> = page
-                .assets
-                .iter()
-                .filter(|a| is_changed(known.get(&a.id), a))
-                .cloned()
-                .collect();
+            let mut to_write: Vec<Asset> = Vec::new();
+            for a in &page.assets {
+                let stored = self.store.asset(space, a.id)?;
+                // The user deleted this photo while the sync was running. The
+                // page may be older than that, so it must not bring it back.
+                let deleted_meanwhile = stored.is_none() && known.contains(&a.id);
+                if !deleted_meanwhile && is_changed(stored.as_ref(), a) {
+                    to_write.push(a.clone());
+                }
+            }
 
             if !to_write.is_empty() {
                 self.store.upsert_assets(&to_write)?;
-                known.extend(to_write.into_iter().map(|a| (a.id, a)));
+                known.extend(to_write.iter().map(|a| a.id));
             }
 
             if let Some(v) = page.assets.iter().filter_map(|a| a.server_version).max() {
@@ -162,7 +166,7 @@ impl<'a> DeltaReconciler<'a> {
         // upserts above still stand), leaves `reconcile_at` unset and
         // returns an error so the caller does not report a clean sync.
         let local_count = known.len();
-        let stale = known.keys().filter(|id| !seen_ids.contains(id)).count();
+        let stale = known.difference(&seen_ids).count();
         let mut keep_ids: Vec<i64> = seen_ids.into_iter().collect();
         keep_ids.sort_unstable();
         if stale > 0 && !self.sweep_is_plausible(space, &keep_ids, stale, local_count)? {
@@ -413,6 +417,55 @@ mod tests {
         store.upsert_assets(std::slice::from_ref(&item)).unwrap();
         let stored = store.fetch_assets(Space::Personal, 0, 10).unwrap();
         assert!(!is_changed(Some(&stored[0]), &item));
+    }
+
+    /// A NAS that answers with a page it put together just before the user
+    /// deleted photo 2. The app takes the row out through its second
+    /// connection while the sync has the first one.
+    struct DeletedDuringTheSync {
+        db: std::path::PathBuf,
+        listed: Vec<Asset>,
+    }
+    #[async_trait::async_trait]
+    impl PageSource for DeletedDuringTheSync {
+        async fn list_items(
+            &self,
+            space: Space,
+            _offset: u32,
+            _limit: u32,
+        ) -> Result<AssetPage, CoreError> {
+            Store::open_at(&self.db)?.delete_assets(space, &[2])?;
+            Ok(AssetPage {
+                assets: self.listed.clone(),
+                total: self.listed.len() as u64,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_photo_deleted_during_the_sync_does_not_come_back() {
+        let dir = std::env::temp_dir().join(format!("sync-deleted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("photos.sqlite");
+        let store = Store::open_at(&db).unwrap();
+        store
+            .upsert_assets(&[asset_v(1, 1, Some(100)), asset_v(2, 1, Some(200))])
+            .unwrap();
+        let listed = vec![
+            asset_v(1, 2, Some(100)),
+            asset_v(2, 1, Some(200)),
+            asset_v(3, 1, Some(300)),
+        ];
+        let src = DeletedDuringTheSync { db, listed };
+        let rec = DeltaReconciler::new(&store, &src, 100);
+        rec.reconcile(Space::Personal).await.unwrap();
+
+        let rows = store.fetch_assets(Space::Personal, 0, 10).unwrap();
+        let rows: Vec<_> = rows.iter().map(|a| (a.id, a.server_version)).collect();
+        assert_eq!(rows, [(3, Some(1)), (1, Some(2))]);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An id the reconciler's own full-listing pass never sees is gone
@@ -673,6 +726,20 @@ mod tests {
             "101 of 500 must be refused, got {result:?}"
         );
         assert_eq!(store.asset_count(Space::Personal).unwrap(), 500);
+    }
+
+    /// The share is taken of all local rows, with the new ones of this same
+    /// sync: 101 gone is over 20 percent of 500 and under 20 percent of 510.
+    #[tokio::test]
+    async fn new_items_count_as_local_rows_in_the_threshold() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store, 1..=500);
+        let src = listing(102..=510);
+        DeltaReconciler::new(&store, &src, 200)
+            .reconcile(Space::Personal)
+            .await
+            .unwrap();
+        assert_eq!(store.asset_count(Space::Personal).unwrap(), 409);
     }
 
     /// A sweep that goes through clears the pending fingerprint, so an old
