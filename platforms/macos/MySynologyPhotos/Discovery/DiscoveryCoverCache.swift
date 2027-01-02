@@ -7,7 +7,7 @@ import PhotosCore
 /// Deliberately separate from `ThumbnailCache`: that cache's composite key
 /// requires a real `cache_key`, but `SYNO.Foto.Browse.Person` returns only
 /// a bare `cover` unit_id with no accompanying cache_key (verified against
-/// the real NAS). This cache keys on unit_id alone and passes an empty
+/// the real NAS). This cache keys on both and passes an empty
 /// cache_key to the core's `thumbnail` call when the caller has none, which
 /// is exactly what the `Person.coverUnitId` doc comment on the core side
 /// documents as the expected way to fetch it. An Album cover does carry a
@@ -22,7 +22,9 @@ import PhotosCore
 /// enough here.
 actor DiscoveryCoverCache {
     private let client: PhotosCoreClient
-    private var memory: [Int64: Image] = [:]
+    private struct Key: Hashable { let unitId: Int64, cacheKey: String }
+    private var memory: [Key: Image] = [:]
+    private var account = 0
 
     init(client: PhotosCoreClient) {
         self.client = client
@@ -37,15 +39,23 @@ actor DiscoveryCoverCache {
     /// rather than propagate an error for what is, from the user's point of
     /// view, just a missing photo.
     func cover(unitId: Int64, cacheKey: String = "") async -> Image? {
-        if let hit = memory[unitId] { return hit }
+        let (key, asked) = (Key(unitId: unitId, cacheKey: cacheKey), account)
+        if let hit = memory[key] { return hit }
         do {
             let data = try await client.thumbnail(space: .personal, unitId: unitId, cacheKey: cacheKey, size: .m)
-            guard let nsImage = NSImage(data: data.bytes) else { return nil }
+            guard asked == account, let nsImage = NSImage(data: data.bytes) else { return nil }
             let image = Image(nsImage: nsImage)
-            memory[unitId] = image
+            memory[key] = image
             return image
         } catch {
             return nil
         }
+    }
+
+    /// Another account: its ids name other photos. Also drops what is still on
+    /// its way.
+    func forget() {
+        account += 1
+        memory = [:]
     }
 }

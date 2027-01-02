@@ -189,4 +189,38 @@ struct QuickFilterModelTests {
         #expect(model.people.isEmpty)
         #expect(model.places.isEmpty)
     }
+
+    @Test func aListThatCannotBeReadSaysWhyAndKeepsWhatWasThere() async {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        fake.peopleResult = .success([Person(id: 1, name: "A", itemCount: 1, coverUnitId: 1, show: true)])
+        fake.placesResult = .failure(.Network(message: "x"))
+        let model = QuickFilterModel()
+        await model.loadFacets(using: client)
+        #expect(model.peopleError == nil)
+        #expect(model.placesError != nil)
+        fake.peopleResult = .failure(.Network(message: "x"))
+        fake.placesResult = .success([])
+        await model.loadFacets(using: client)
+        #expect(model.people.map(\.id) == [1])
+        #expect(model.peopleError != nil)
+        #expect(model.placesError == nil)
+    }
+
+    @Test func forgetDropsTheNamesOfTheAccountAlsoTheOnesOnTheirWay() async {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        fake.peopleResult = .success([Person(id: 1, name: "A", itemCount: 1, coverUnitId: 1, show: true)])
+        let model = QuickFilterModel()
+        await model.loadFacets(using: client)
+        model.personId = 1
+        model.forget()
+        #expect(model.people.isEmpty)
+        #expect(!model.facetsLoaded)
+        #expect(!model.hasActiveFilter)
+        fake.onFacetCall = { model.forget() }
+        await model.loadFacets(using: client)
+        #expect(model.people.isEmpty)
+        #expect(!model.facetsLoaded)
+    }
 }

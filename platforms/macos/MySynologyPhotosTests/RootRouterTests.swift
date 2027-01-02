@@ -1,5 +1,5 @@
 import Testing
-import Foundation
+import AppKit
 import PhotosCore
 @testable import MySynologyPhotos
 
@@ -254,6 +254,26 @@ struct LibraryWiringTests {
         #expect(env.dataSource.residentItem(at: size) == nil)
         #expect(env.dataSource.residentItem(at: 0)?.id == 7000)
         #expect(env.dataSource.generation != before)
+    }
+
+    /// People and places of one account must not be offered to the next.
+    @Test func startupForgetsTheFiltersAndCoversOfTheAccountBefore() async throws {
+        let fake = makeFake()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wiring-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let env = AppEnvironment(core: fake, accountCacheDir: dir, host: "https://wiring.local:5001")
+        env.quickFilter.personId = 7
+        env.searchFilters.startDate = Date()
+        let image = NSImage(size: NSSize(width: 2, height: 2), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+        fake.thumbnailResult = .success(ThumbnailData(cachedPath: "", bytes: try #require(image.tiffRepresentation)))
+        #expect(await env.discoveryCoverCache.cover(unitId: 1) != nil)
+        #expect(fake.thumbnailCallCount == 1)
+        await LibraryStartup.prepare(env: env)
+        #expect(!env.quickFilter.hasActiveFilter)
+        #expect(env.searchFilters.startDate == nil)
+        _ = await env.discoveryCoverCache.cover(unitId: 1)
+        #expect(fake.thumbnailCallCount == 2, "the picture came from the account before")
     }
 
     /// fdf4855: a sidebar change drops an active search and invalidates runs.

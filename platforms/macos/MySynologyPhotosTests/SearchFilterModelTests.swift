@@ -98,4 +98,19 @@ struct SearchFilterModelTests {
         #expect(model.loadError != nil)
         #expect(model.isLoadingFacets == false)
     }
+
+    @Test func forgetDropsTheFacetsOfTheAccountAlsoTheOnesOnTheirWay() async {
+        let fake = FakePhotosCore()
+        let model = SearchFilterModel(client: PhotosCoreClient(core: fake))
+        await model.loadFacetsIfNeeded()
+        model.startDate = Date()
+        #expect(model.facets != nil)
+        model.forget()
+        #expect(model.facets == nil)
+        #expect(!model.hasActiveFilter)
+        fake.onFacetCall = { model.forget() }
+        await model.loadFacetsIfNeeded()
+        #expect(model.facets == nil)
+        #expect(!model.isLoadingFacets)
+    }
 }

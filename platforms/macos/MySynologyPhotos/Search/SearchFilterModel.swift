@@ -24,6 +24,7 @@ final class SearchFilterModel {
     private(set) var facets: SearchFacets?
     private(set) var isLoadingFacets = false
     private(set) var loadError: String?
+    @ObservationIgnored private var account = 0
 
     /// The user's selected start of the date range, inclusive. `nil` means
     /// no lower bound.
@@ -70,15 +71,27 @@ final class SearchFilterModel {
     /// reopening the popover never re-fetches.
     func loadFacetsIfNeeded() async {
         guard facets == nil else { return }
+        let asked = account
         isLoadingFacets = true
         loadError = nil
         do {
-            facets = try await client.fetchSearchFacets()
-        } catch let error as CoreError {
-            loadError = error.userMessage
+            let found = try await client.fetchSearchFacets()
+            guard asked == account else { return }
+            facets = found
         } catch {
-            loadError = error.localizedDescription
+            guard asked == account else { return }
+            loadError = (error as? CoreError)?.userMessage ?? error.localizedDescription
         }
+        isLoadingFacets = false
+    }
+
+    /// Another account: nothing of the one before may show, also not an answer
+    /// that is still on its way.
+    func forget() {
+        account += 1
+        clear()
+        facets = nil
+        loadError = nil
         isLoadingFacets = false
     }
 }

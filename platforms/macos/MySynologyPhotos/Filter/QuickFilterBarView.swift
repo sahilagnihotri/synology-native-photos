@@ -17,6 +17,8 @@ struct QuickFilterBarView: View {
     /// The client used to load the People/Geolocation cluster lists when the
     /// popover opens.
     let client: PhotosCoreClient
+    /// Whether the grid is filtered now. A choice without Apply is not.
+    let isApplied: Bool
     /// Called when Apply is pressed, so the caller can switch the grid over to
     /// the built `FilterQuery`.
     let onApply: () -> Void
@@ -30,7 +32,7 @@ struct QuickFilterBarView: View {
         Button {
             isPresented = true
         } label: {
-            Label("Filter", systemImage: model.hasActiveFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Label("Filter", systemImage: isApplied ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .accessibilityIdentifier("quickfilter.button")
         .popover(isPresented: $isPresented) {
@@ -124,6 +126,7 @@ private struct QuickFilterPopoverContent: View {
             Text("People").font(.headline)
             clusterSection(
                 items: model.people.map { ($0.id, $0.name.isEmpty ? "Unnamed Person" : $0.name) },
+                error: model.peopleError,
                 selection: personBinding,
                 accessibilityId: "quickfilter.people")
 
@@ -132,6 +135,7 @@ private struct QuickFilterPopoverContent: View {
             Text("Geolocation").font(.headline)
             clusterSection(
                 items: model.places.map { ($0.id, $0.name.isEmpty ? "Unknown Place" : $0.name) },
+                error: model.placesError,
                 selection: geocodingBinding,
                 accessibilityId: "quickfilter.geolocation")
 
@@ -156,11 +160,17 @@ private struct QuickFilterPopoverContent: View {
     @ViewBuilder
     private func clusterSection(
         items: [(Int64, String)],
+        error: String?,
         selection: Binding<Int64>,
         accessibilityId: String
     ) -> some View {
         if items.isEmpty {
-            if model.facetsLoaded {
+            if let error {
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(accessibilityId).error")
+            } else if model.facetsLoaded {
                 Text("No conditions available")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

@@ -26,6 +26,10 @@ enum LibraryStartup {
         // A re-login re-creates the view over a data source that may still be
         // pointed at a search or collection from the last session.
         // Also when it shows this space: the rows may be another account's.
+        // So may the filters with their names, and the covers.
+        env.quickFilter.forget()
+        env.searchFilters.forget()
+        await env.discoveryCoverCache.forget()
         await env.dataSource.setSpace(env.spaceSelection.current)
         await env.crawl.startCrawl(space: env.spaceSelection.current)
         await env.dataSource.refreshCount()
@@ -1088,7 +1092,7 @@ struct LibraryView: View {
             // filter bar only makes sense once a keyword search is active.
             if activeSearch == nil, isLibraryGridRoute {
                 ToolbarItem(placement: .automatic) {
-                    QuickFilterBarView(model: env.quickFilter, client: env.client, onApply: {
+                    QuickFilterBarView(model: env.quickFilter, client: env.client, isApplied: activeFilter != nil, onApply: {
                         Task { await applyQuickFilter() }
                     }, onClear: {
                         Task { await clearQuickFilter() }
@@ -1418,9 +1422,12 @@ struct LibraryView: View {
             await switchSpace(to: space)
         case .discoveryGrid(let collection):
             await switchCollection(to: collection)
-        case .discoveryTiles, .recentlyDeleted, .map:
-            // None of a tile grid, the recycle bin, or the Map has a photo data
-            // source to restore: each fetches its own contents independently.
+        case .map:
+            // The photos of a tapped cluster; the pins need no data source.
+            if let mapClusterAssets { openMapCluster(mapClusterAssets) }
+        case .discoveryTiles, .recentlyDeleted:
+            // Neither a tile grid nor the recycle bin has a photo data source
+            // to restore: each fetches its own contents independently.
             break
         }
     }

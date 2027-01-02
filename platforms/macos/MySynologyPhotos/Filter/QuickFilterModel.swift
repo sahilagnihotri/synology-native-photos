@@ -47,6 +47,10 @@ final class QuickFilterModel {
     /// Whether `loadFacets` has completed at least once, so the popover can
     /// tell "still loading" apart from "loaded, but genuinely empty".
     private(set) var facetsLoaded = false
+    /// Why a list could not be read. Without it that would look like none.
+    private(set) var peopleError: String?
+    private(set) var placesError: String?
+    @ObservationIgnored private var account = 0
 
     init() {}
 
@@ -60,14 +64,35 @@ final class QuickFilterModel {
     var usesServerFilter: Bool { personId != nil || geocodingId != nil }
 
     /// Loads the People and Geolocation cluster lists from the NAS for the
-    /// popover to offer. Called when the popover opens. Each list fails soft to
-    /// empty (shown as "No conditions available") so a fetch error never blocks
-    /// the rest of the filter; `facetsLoaded` flips true once both attempts
-    /// finish regardless of outcome.
+    /// popover to offer. Called when the popover opens. A list that cannot be
+    /// read never blocks the rest of the filter: what was loaded before stays,
+    /// and the error is told in its place when there is nothing. `facetsLoaded`
+    /// flips true once both attempts finish regardless of outcome.
     func loadFacets(using client: PhotosCoreClient) async {
-        people = (try? await client.fetchPeople(offset: 0, limit: 1000)) ?? []
-        places = (try? await client.fetchPlaces(offset: 0, limit: 1000)) ?? []
+        let asked = account
+        let people = await Self.read { try await client.fetchPeople(offset: 0, limit: 1000) }
+        guard asked == account else { return }
+        (self.people, peopleError) = (people.rows ?? self.people, people.error)
+        let places = await Self.read { try await client.fetchPlaces(offset: 0, limit: 1000) }
+        guard asked == account else { return }
+        (self.places, placesError) = (places.rows ?? self.places, places.error)
         facetsLoaded = true
+    }
+
+    private static func read<T>(_ rows: () async throws -> [T]) async -> (rows: [T]?, error: String?) {
+        do { return (try await rows(), nil) } catch {
+            return (nil, (error as? CoreError)?.userMessage ?? "Could not load this list.")
+        }
+    }
+
+    /// Another account: nothing of the one before may show, also not an answer
+    /// that is still on its way.
+    func forget() {
+        account += 1
+        clear()
+        (people, places) = ([], [])
+        (peopleError, placesError) = (nil, nil)
+        facetsLoaded = false
     }
 
     /// Maps the current UI selection to the `FilterQuery` the data source and
