@@ -17,7 +17,7 @@ The short pages for users and for quick commands are in
 
 ## What it is
 
-A photo app for a Synology NAS: browse, view, edit, delete and search. The NAS
+A photo app for a Synology NAS: browse, view, edit, delete, albums and search. The NAS
 holds the photos. The app keeps an index of them on the PC, so that scrolling
 through many thousands of photos never waits for the network.
 

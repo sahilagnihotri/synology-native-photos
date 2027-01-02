@@ -180,7 +180,7 @@ installer takes its version from there.
 
 | App | Signed with | What the user sees |
 |---|---|---|
-| macOS | an "Apple Development" identity, not notarized | the first start on another Mac needs a right click and Open |
+| macOS | an "Apple Development" identity, not notarized | macOS blocks the first start on another Mac, see [how to allow it](../platforms/macos.md#install) |
 | Windows | a self signed certificate that `cert.ps1` makes on the PC that builds | "Windows protected your PC", then More info and Run anyway |
 | Linux | nothing. A `.sha256` file lies next to the package | nothing |
 
@@ -216,8 +216,9 @@ Never commit a key, a password or a session.
 | C# libraries | the `.csproj` files | the Avalonia packages all need the same version |
 | .NET | `TargetFramework` in the `.csproj` files, and `scripts/linux/Dockerfile` | |
 
-A new library needs a license text. The Windows and Linux release builds stop
-when they find none, and say which one it is.
+A new library needs a license text. Every Mac build (`scripts/macos/licenses.sh`)
+and the Windows and Linux release builds stop when they find none, and say which
+one it is.
 
 ## When something fails
 
