@@ -443,6 +443,115 @@ struct OriginalImageCacheTests {
         #expect(counter.count == 1)
     }
 
+    // MARK: - Shared decodes
+
+    /// Answers each decode when the test says so, and counts them.
+    @MainActor private final class Decodes {
+        private(set) var asked: [Int] = []
+        private var gates: [Gate] = []
+        private var images: [NSImage?] = []
+
+        func decode(_ maxPixel: Int) async -> NSImage? {
+            let number = asked.count
+            asked.append(maxPixel)
+            gates.append(Gate())
+            images.append(nil)
+            await gates[number].pass()
+            return images[number]
+        }
+        func wait(for count: Int) async throws {
+            for _ in 0..<1000 where asked.count < count { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(asked.count == count)
+        }
+        func answer(_ number: Int, _ image: NSImage?) async {
+            images[number] = image
+            await gates[number].open()
+        }
+    }
+
+    /// A cache with one file in it, and a way to ask for it.
+    @MainActor private func decodingCache() async throws -> (
+        cache: OriginalImageCache, decodes: Decodes, dir: URL, open: @MainActor (Int) -> Task<NSImage?, Error>
+    ) {
+        let dir = freshCacheDir(), decodes = Decodes(), source = writeBytes(10)
+        defer { try? FileManager.default.removeItem(atPath: source) }
+        let cache = OriginalImageCache(
+            cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_000,
+            decoder: { _, maxPixel in await decodes.decode(maxPixel).map { ($0, 1) } })
+        try await cache.ingest(cacheKey: "k", preferredFilename: "x.png", sourcePath: source)
+        return (cache, decodes, dir, { maxPixel in
+            Task {
+                try await cache.displayImage(
+                    cacheKey: "k", maxPixel: maxPixel, preferredFilename: "x.png",
+                    download: { throw CoreError.Network(message: "offline") })
+            }
+        })
+    }
+
+    /// Every step of the zoom slider asks for the full size. One that is
+    /// cancelled, also the first, takes nothing from the others.
+    @MainActor
+    @Test func requestsForOneSizeShareADecode() async throws {
+        let (_, decodes, dir, open) = try await decodingCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = open(100)
+        try await decodes.wait(for: 1)
+        let others = (0..<5).map { _ in open(100) }
+        first.cancel()
+        let small = open(20)
+        try await decodes.wait(for: 2)
+        try await Task.sleep(for: .milliseconds(100))
+        // Not #expect: more decodes would never be answered.
+        try #require(decodes.asked == [100, 20], "another size is another decode")
+
+        let image = NSImage(), smallImage = NSImage()
+        await decodes.answer(0, image)
+        await decodes.answer(1, smallImage)
+        for other in others { #expect(try await other.value === image) }
+        #expect(try await small.value === smallImage)
+        #expect(try await open(100).value === image)
+        #expect(decodes.asked.count == 2, "the last one came from memory")
+    }
+
+    @MainActor
+    @Test func aFailedDecodeIsNotRemembered() async throws {
+        let (_, decodes, dir, open) = try await decodingCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = open(100)
+        try await decodes.wait(for: 1)
+        await decodes.answer(0, nil)
+        #expect(try await first.value == nil)
+
+        let again = open(100), image = NSImage()
+        try await decodes.wait(for: 2)
+        await decodes.answer(1, image)
+        #expect(try await again.value === image)
+    }
+
+    /// The photo on screen still gets its image, but after Clear Cache nobody
+    /// else does, and it does not get in the way of the new decode.
+    @MainActor
+    @Test func aDecodeFromBeforeClearCacheIsNotUsedAgain() async throws {
+        let (cache, decodes, dir, open) = try await decodingCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = NSImage(), new = NSImage()
+        let before = open(100)
+        try await decodes.wait(for: 1)
+        await cache.clear(keepingWhatLoads: true)
+        let after = open(100)
+        try await decodes.wait(for: 2)
+
+        await decodes.answer(0, old)
+        #expect(try await before.value === old)
+        let joined = open(100)
+        try await Task.sleep(for: .milliseconds(100))
+        try #require(decodes.asked.count == 2)
+        await decodes.answer(1, new)
+        #expect(try await after.value === new)
+        #expect(try await joined.value === new)
+        #expect(try await open(100).value === new)
+    }
+
     // MARK: - Downloads of the core
 
     /// What the core does: it writes to a file of its own in the same folder.

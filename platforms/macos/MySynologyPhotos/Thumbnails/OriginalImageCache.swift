@@ -150,6 +150,17 @@ actor OriginalImageCache {
     /// previous user and must leave nothing behind.
     private var generation = 0
 
+    /// Decodes that run now, by memory key, so a second request joins.
+    private var decodes: [NSString: Task<Decoded?, Never>] = [:]
+    /// Counts how often the memory was emptied. A decode that began before
+    /// that is given to those who wait for it, and not kept.
+    private var emptied = 0
+    private let decoder: Decoder
+
+    /// An image and how many bytes it takes in memory.
+    typealias Decoded = (image: NSImage, cost: Int)
+    typealias Decoder = @Sendable (_ file: URL, _ maxPixel: Int) async -> Decoded?
+
     /// Boxes a decoded `NSImage` for `NSCache` (which requires class values)
     /// alongside the decoded-byte cost used for eviction bookkeeping.
     final class ImageBox {
@@ -168,10 +179,15 @@ actor OriginalImageCache {
     ///   - ramLimitBytes: total decoded-byte budget for the RAM tier.
     ///   - diskLimitBytes: total byte budget for the disk tier.
     ///   - account: a number that changes at every sign in and sign out.
+    ///   - decoder: another one only in tests.
     ///
     /// Brings what earlier launches left within the limit, in the background.
-    init(cacheDir: URL, ramLimitBytes: Int, diskLimitBytes: Int, account: @escaping @Sendable () -> Int = { 0 }) {
+    init(
+        cacheDir: URL, ramLimitBytes: Int, diskLimitBytes: Int, account: @escaping @Sendable () -> Int = { 0 },
+        decoder: Decoder? = nil
+    ) {
         self.account = account
+        self.decoder = decoder ?? { await Self.decode(url: $0, maxPixel: $1) }
         self.cacheDir = cacheDir
         self.diskLimitBytes = max(0, diskLimitBytes)
         ram.totalCostLimit = max(0, ramLimitBytes)
@@ -204,12 +220,29 @@ actor OriginalImageCache {
         let started = generation
         let decoded = try await withOriginal(
             cacheKey: cacheKey, preferredFilename: preferredFilename, download: download
-        ) { await Self.decode(url: $0, maxPixel: maxPixel) }
+        ) { await sharedDecode(of: $0, maxPixel: maxPixel, ramKey: ramKey) }
         guard started == generation else { throw CancellationError() }
-        guard let decoded else { return nil }
-        // Without the cost the memory limit has no effect.
-        ram.setObject(ImageBox(decoded.image, cost: decoded.cost), forKey: ramKey, cost: decoded.cost)
-        return decoded.image
+        return decoded
+    }
+
+    /// Requests for one photo in one size share a decode that is running: each
+    /// step of the zoom slider asks, and a full size takes hundreds of MB. It is
+    /// a task of its own, so a request that is cancelled does not end it.
+    private func sharedDecode(of file: URL, maxPixel: Int, ramKey: NSString) async -> NSImage? {
+        if let running = decodes[ramKey] { return await running.value?.image }
+        let started = emptied
+        let task = Task {
+            let decoded = await decoder(file, maxPixel)
+            guard started == emptied else { return decoded }
+            decodes[ramKey] = nil
+            if let decoded {
+                // Without the cost the memory limit has no effect.
+                ram.setObject(ImageBox(decoded.image, cost: decoded.cost), forKey: ramKey, cost: decoded.cost)
+            }
+            return decoded
+        }
+        decodes[ramKey] = task
+        return await task.value?.image
     }
 
     /// Resolves a near-full-resolution decode for the zoomed-in detail view,
@@ -373,6 +406,8 @@ actor OriginalImageCache {
             downloads.removeAll()
         }
         ram.removeAllObjects()
+        decodes.removeAll()
+        emptied += 1
         ensureScanned()
         for name in diskOrder where !(keepingWhatLoads && readers[name] != nil) {
             forget(name)
@@ -419,7 +454,7 @@ actor OriginalImageCache {
     /// Decodes `url` downsampled to `maxPixel` off the actor and wraps it as an
     /// `NSImage` sized to the decoded pixel dimensions (so the detail view's
     /// aspect-fit is correct). Returns the image plus its decoded-byte cost.
-    private static func decode(url: URL, maxPixel: Int) async -> (image: NSImage, cost: Int)? {
+    private static func decode(url: URL, maxPixel: Int) async -> Decoded? {
         let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
             ImageDownsample.downsample(fileURL: url, maxPixel: maxPixel)
         }.value
