@@ -4,6 +4,18 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Mac files and settings (802 tests, each new one seen failing): Clear Cache does not end
+  a load, MAC-20 (`201d7d8`). Save a Copy uses the cached original when it is the right
+  and complete one, and takes no file away from others, MAC-11 and MAC-12 (`6969415`,
+  `3fac004`). The originals stay within their limit across launches and Clear Cache
+  removes them all, R4-7 (`7a78c8c`). Theme, licenses and the note about a trusted
+  device (`b05de9d`, `9e200ad`). After a cancel the app says that the NAS is still
+  finishing, MAC-14 (`cc3afda`); really stopping a request needs the core, interface in
+  `agent-notes/mac-session.md`.
+- Mac grid: the selection stays over a Refresh, MAC-16 (`a763ccd`; RR-4 and RR-5 in
+  `tasks.md` are its open rest). Length on videos, count, tile size kept (`82fe347`,
+  `f81dea2`). Home and End (`3929f62`), scrubber drag (`62c579a`), check mark on selected
+  tiles (`46264a9`), pinch to zoom (`2fe452b`).
 - Sign Out clears the local index, also offline, during a sync and after a crash, R4-10
   (`7f9288e`), and removes the downloaded files with it before it waits for the NAS, so
   a quit cannot leave them for the next person, RR-1 (`8f413e3`, found by the review

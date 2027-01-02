@@ -28,32 +28,18 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   in the Linux app.
 - [ ] MAC-6 (low): an edited copy has no XMP data and no maker notes. Maker notes
   are left out on purpose, they hold positions in the old file.
-- [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; originals are
-  on disk twice and Clear Cache leaves the copies of the core (see R4-7); keys of
-  the viewer, Retry for a video; the tile size is not remembered, no length on
-  video tiles, no total count; settings have no theme, no licences and no note
-  about the trusted device.
+- [ ] MAC-9 (low), smaller gaps to Windows: wording of some errors; the core and the
+  Mac app each keep a copy of an original until the limit or Clear Cache removes it.
 - [ ] MAC-10 (low): no test for a Command click on a cell that AppKit took for
   selected, because a test cannot set `NSApp.currentEvent`.
-- [ ] MAC-11 (low): Save a Copy downloads an original again that the viewer has
-  in its cache. The cached file must not simply be passed on: `saveOne` removes
-  its source, and the key of that cache has no space in it.
-- [ ] MAC-12 (low): Save a Copy can remove the file of the core that a drag to
-  the Finder or the viewer is about to copy. That one then fails, a second try works.
 - [ ] MAC-13 (low): the wiring in `RootView` has no test: which photos an action
   gets, when the viewer closes, the sync that leaves lists of the NAS alone, the
   sync notice, the notice about photos that cannot be loaded, what stays in a map
   cluster after a delete, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
-- [ ] MAC-14 (low): a request that runs when the user cancels an action goes on
-  in the background until the NAS answers, unseen.
-- [ ] MAC-16 (low): a manual Refresh, and a sync during which the user selects
-  all, clear a Select All with photos that are not loaded, without a word.
 - [ ] MAC-17 (low): a Refresh or an undo in one space waits while the other space
   is imported, which can take long the first time. The core allows one at a time.
 - [ ] MAC-19 (low): a session that is lost while the editor is open drops the
   unsaved edits without a question. The sign in screen takes the place of the library.
-- [ ] MAC-20 (low): Clear Cache while a photo or a video loads ends that load with
-  an error. Try Again helps.
 
 Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 
@@ -79,6 +65,10 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   takes 3 ms but loses the pinned header container and changes the lists of VoiceOver,
   so it was not built. Look again when a real library has more than about 3,000 days
   (`fdc771d`, `agent-notes/mac-grid.md`). Select All takes about 0.4 s there.
+- [ ] MAC-28 (low): not known from the real NAS: whether the size of a Live Photo is the
+  still or both files. If both, Save a Copy downloads such a photo again each time.
+- [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
+  space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] NET-1 (low, Windows and Linux, found by reading): after an undo that fails half
   way, a photo that did come back stays hidden in an open map marker until the map is
   opened again.
@@ -176,7 +166,6 @@ Dispatch state and owned paths are in `tasks.md`.
   `1c2c107`. Those below are open, the others are in `Fixed.md` or VF-1. Reports
   with evidence and suggested fixes:
   `documentation/reviews/2026-11-26-full-repo-review/` (finding IDs match).
-  - [ ] R4-7 (medium): Downloaded originals stay in the system temp folder after sign-out and across launches. Partly done: originals now go to `<cache_dir>/originals`, emptied on sign out and on an account switch (`3478f2b`). Open: the cache still grows across launches while signed in.
   - [ ] R5-15 (low): Tests that do not test the delete wiring, and tests that encode the defects above.
 - [ ] REV-F1 (remainder): a session that expires during use leads back to the
   sign in form on the Mac now (`87bd543`), but nothing signs in again by itself
@@ -258,8 +247,6 @@ richer info panel (EXIF/rating/description/video metadata), click-drag pan,
 timeline date-section headers + date scrubber, and Quick Filter (file type / date
 / rating). Remaining:
 
-- [ ] Date scrubber drag-to-jump: read-only indicator shipped; add drag-to-jump
-  (the prefix-sum geometry `GridDateSections`/`dayStart(forAbsolute:)` is in place).
 - [ ] NAS-W1 share link of an album. The calls are known now (measured
   2026-12-31): `SYNO.Foto.Sharing.Passphrase` v1 `set_shared` with
   `policy="album"` (with the quotes), `album_id` and `enabled=true` or `false`
@@ -302,19 +289,15 @@ toolbar, circular People tiles, hidden Subjects; review #1-#5) shipped
 
 - [ ] Consolidate the two Filter buttons (Quick vs Search) into one; drop the
   non-functional Search facet browser (review #6).
-- [ ] Unify grid selection visuals on the checkmark-circle badge already used in
-  Recently Deleted (review #7).
 
 Medium:
 - [ ] Detail filmstrip + trackpad swipe/scroll paging (review #11).
 - [ ] Grid->detail zoom transition (matchedGeometry) instead of opacity fade
   (review #12).
-- [ ] Grid pinch-to-zoom, scroll-to-now / jump-to-top, Home/End; scrubber
-  drag-to-jump (review #13, overlaps the scrubber follow-up below).
 - [ ] Section headers carry a location line + select-whole-section (pairs with
   Map/geocoding) (review #14).
 - [ ] Appearance-adaptive info panel (or `.popover`) with a mini-map (review #16).
-- [ ] Crop aspect presets + straighten dial + flip (review #17).
+- [ ] Straighten dial + flip in the crop tool (review #17).
 - [ ] Dynamic Type in the AppKit header/scrubber (review #18).
 - [ ] Press-and-hold Live Photo playback; grid hover-scrub (review #15).
 - [ ] Inline Favorite/rating and Share/export once the write API lands
