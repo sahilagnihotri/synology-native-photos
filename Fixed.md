@@ -15,8 +15,9 @@ Completed work with commit hashes. Newest at top.
   person alone, RR-6, ACC-1, ACC-2 (`174a5fb`, C# `0d2024d`). Saving an edit must name its
   sign in (`025e248`). Select All with a filter during a sync takes only what was on
   screen, RR-5 (`76763f2`).
-- The core of a release holds no path of the build machine, REL-1 (`356bd3a`, 0 such paths
-  in the built library).
+- A Mac release holds no path of the build machine, REL-1: the core (`356bd3a`) and the debug
+  entries of the app (`10dc8c9`). Seen in a clean Release build: 1.1.0 (2), macOS 26, no
+  `get-task-allow`, three license files, no `/Users/` in any file.
 - A drag to the Finder takes all selected photos or none, and says why, FR-1 (`6599850`,
   `0e5e687`, `93fc419`). A Shift click never starts from a photo of the list before, FR-6
   (`9b2f638`, `1318e75`). A cell test waits for the picture and not for a fixed time

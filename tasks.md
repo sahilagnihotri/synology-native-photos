@@ -11,7 +11,7 @@ New ones start on Sonnet; Opus only for reviews of deletes, accounts and securit
 
 | Task | Goal | Owned paths | Status |
 | --- | --- | --- | --- |
-| Release 1.1.0 | all-clear, the owner tries it by hand, then tag and publish after the go | whole repo | in-progress: all suites passed on `93fc419`, release build is being checked |
+| Release 1.1.0 | all-clear, the owner tries it by hand, then tag and publish after the go | whole repo | awaiting the owner: all suites passed on `93fc419`, the Release build of `10dc8c9` is checked |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
