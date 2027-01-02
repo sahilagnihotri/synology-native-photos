@@ -9,6 +9,12 @@ Status: queued, in-progress, awaiting-verification, verified, abandoned.
 without asking the main session, because the Xcode project would change under everybody.
 Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or this file.
 
+**Paused on 2027-01-02 at 12:05, usage limit, goes on at 15:44.** Uncommitted Mac files in the
+tree belong to the workers below, leave them. REL-1 is tried: the `Makefile` of
+`w/final/repo` in the scratch folder gives an app without paths of the build machine, and no
+change of `rust-toolchain.toml` is needed. A trial Release build of `64c5186` is 1.1.0 (2)
+without `get-task-allow`.
+
 | Worker | Items | Owned paths | Status |
 | --- | --- | --- | --- |
 | core | R4-10, REV-F5, R1-12, R3-8, plan for AV-5 | `core/`, `platforms/macos/Generated`, `platforms/windows/src/MySynologyPhotos.Interop/Generated` | done, final run is left |
