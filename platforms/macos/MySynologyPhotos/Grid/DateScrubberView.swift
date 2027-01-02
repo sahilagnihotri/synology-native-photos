@@ -4,11 +4,42 @@ import AppKit
 /// scroll edge of the library grid while it scrolls and fades out when
 /// scrolling stops, matching Synology's date scrubber.
 ///
-/// Read-only in this pass: it names the date of the topmost visible cell but
-/// does not itself drive scrolling. Drag-to-jump (grab the indicator to scroll
-/// to a date) is a deliberate follow-up; the geometry it would need
-/// (`GridDateSections` prefix sums, already unit-tested) is in place.
+/// Dragging it scrolls through the whole library, and its date tells where that is.
 final class DateScrubberView: NSView {
+    /// Gets where its edge should go, in the superview, while it is dragged.
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnd: (() -> Void)?
+    /// How far from that edge the mouse took hold of it.
+    private var grip: CGFloat?
+    var isDragging: Bool { grip != nil }
+
+    /// Also transparent views get clicks, and those are for the photo below.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        alphaValue > 0 && frame.contains(point) ? self : nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func height(of event: NSEvent) -> CGFloat {
+        superview?.convert(event.locationInWindow, from: nil).y ?? 0
+    }
+
+    override func mouseDown(with event: NSEvent) { grip = height(of: event) - frame.minY }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let grip { onDrag?(height(of: event) - grip) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        grip = nil
+        onDragEnd?()
+    }
+
+    var isUnderMouse: Bool {
+        guard let window, let superview else { return false }
+        return frame.contains(superview.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
     private let label = NSTextField(labelWithString: "")
     private let background = NSVisualEffectView()
 
@@ -59,4 +90,5 @@ final class DateScrubberView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
 
     func setText(_ text: String) { label.stringValue = text }
+    var text: String { label.stringValue }
 }

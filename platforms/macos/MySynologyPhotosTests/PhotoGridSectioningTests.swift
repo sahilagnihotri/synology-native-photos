@@ -149,6 +149,50 @@ struct PhotoGridSectioningTests {
         #expect(offset(controller) == 0)
     }
 
+    private func mouse(_ type: NSEvent.EventType, _ y: CGFloat, in window: NSWindow) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: 560, y: y), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    @Test func draggingTheScrubberJumpsToADate() async {
+        let (controller, window) = await tallController()
+        defer { window.close() }
+        let scrubber = controller.scrubber
+        controller.collectionView.enclosingScrollView!.contentView.scroll(to: NSPoint(x: 0, y: 1))
+        #expect(scrubber.text == "2016 / 11")
+        // In the window 0 is the bottom. At the top of the list it is at the top.
+        func middle() -> CGFloat { scrubber.convert(NSPoint(x: 0, y: scrubber.bounds.midY), to: nil).y }
+        let start = middle()
+        #expect(start > 350)
+        let length = 400 - scrubber.frame.height - 20
+
+        scrubber.mouseDown(with: mouse(.leftMouseDown, start, in: window))
+        scrubber.mouseDragged(with: mouse(.leftMouseDragged, start - length / 2, in: window))
+        let end = controller.collectionView.frame.height - 400
+        #expect(abs(offset(controller) - end / 2) < 2)
+        // Day 20 of 40, and the handle stays under the mouse.
+        #expect(abs(middle() - (start - length / 2)) < 2)
+        scrubber.mouseDragged(with: mouse(.leftMouseDragged, -500, in: window))
+        #expect(abs(offset(controller) - end) < 1)
+        // 39 days before 25 November.
+        #expect(scrubber.text == "2016 / 10")
+        #expect(scrubber.isDragging)
+        scrubber.mouseUp(with: mouse(.leftMouseUp, 0, in: window))
+        #expect(!scrubber.isDragging)
+        scrubber.mouseDragged(with: mouse(.leftMouseDragged, 300, in: window))
+        #expect(abs(offset(controller) - end) < 1, "no drag without a grip")
+    }
+
+    /// A hidden scrubber lies over the photos at the right edge.
+    @Test func aHiddenScrubberLetsClicksThrough() {
+        let scrubber = DateScrubberView(frame: NSRect(x: 10, y: 10, width: 80, height: 24))
+        #expect(scrubber.hitTest(NSPoint(x: 20, y: 20)) === scrubber)
+        #expect(scrubber.hitTest(NSPoint(x: 200, y: 20)) == nil)
+        scrubber.alphaValue = 0
+        #expect(scrubber.hitTest(NSPoint(x: 20, y: 20)) == nil)
+    }
+
     /// Select-all spans every section, and the resolved ids cover all six rows
     /// in grid order across the section boundaries.
     @Test func selectAllSpansEverySection() async {

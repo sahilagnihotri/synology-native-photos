@@ -31,3 +31,15 @@
 * Home (Fn and the left arrow) scrolls to the top, End to the bottom. The selection stays,
   as in Finder. Windows moves the selection with these keys, each follows its system.
 * `controller.perform(.scrollToTop)` can be used for a menu item.
+
+## Date scrubber
+
+* It can be dragged now, and its date follows at once (it asks the layout, the cells come
+  later). It does not fade while it is dragged or under the mouse, and a hidden one lets
+  clicks through to the photo.
+* Fixed on the way: it ran upside down. At the top of the library it stood at the bottom,
+  because AppKit puts floating views in a flipped container. Seen in a test window.
+* Not tested: that the fade waits for the mouse (needs a real pointer).
+* `DetailViewerKeyTests.plusAndMinusZoomThePhotoOnScreen` and
+  `spaceClosesAPhotoButNotWhileItIsStillHeld` fail now and then in my copy, without any
+  change of mine in `Detail/`. They passed in three full runs before. Told mac-viewer.

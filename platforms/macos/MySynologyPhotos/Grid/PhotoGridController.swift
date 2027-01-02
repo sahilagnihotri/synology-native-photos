@@ -75,9 +75,9 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     private static let headerHeight: CGFloat = 34
 
     /// The floating date scrubber shown near the right scroll edge while the
-    /// date-sectioned grid scrolls (Part F). Read-only: it reports the date of
-    /// the topmost visible cell and fades out when scrolling stops.
-    private let scrubber = DateScrubberView()
+    /// date-sectioned grid scrolls (Part F). It reports the date of the topmost
+    /// visible cell, can be dragged, and fades out when scrolling stops.
+    let scrubber = DateScrubberView()
     /// The enclosing scroll view, retained so scroll-notification handling and
     /// scrubber layout do not have to re-cast `view` each time.
     private weak var scrollView: NSScrollView?
@@ -291,6 +291,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         // appears while scrolling. `addFloatingSubview` is the AppKit-blessed
         // way to overlay a non-scrolling control on a scroll view.
         scrubber.alphaValue = 0
+        scrubber.onDrag = { [weak self] in self?.dragScrubber(to: $0) }
+        scrubber.onDragEnd = { [weak self] in self?.showScrubberThenScheduleFade() }
         scroll.addFloatingSubview(scrubber, for: .vertical)
         // Observe every scroll change (user drags, wheel, and programmatic
         // `scrollToItems` from keyboard nav all move the clip view's bounds),
@@ -1117,24 +1119,37 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         return true
     }
 
-    /// The lowest ABSOLUTE index among the currently visible cells, i.e. the
-    /// top-left of the viewport in the grid's newest-first order, or `nil`
-    /// when nothing is laid out yet.
+    /// The lowest ABSOLUTE index in the viewport, i.e. its top-left in the
+    /// grid's newest-first order, or `nil` when nothing is laid out yet. Asks
+    /// the layout, as the cells come only after a jump.
     private func topmostVisibleAbsoluteIndex() -> Int? {
-        collectionView.indexPathsForVisibleItems().map { absoluteIndex(for: $0) }.min()
+        guard let clip = scrollView?.contentView else { return nil }
+        return collectionView.collectionViewLayout?.layoutAttributesForElements(in: clip.bounds)
+            .filter { $0.representedElementCategory == .item && $0.frame.maxY > clip.bounds.minY }
+            .compactMap { $0.indexPath.map(absoluteIndex(for:)) }.min()
+    }
+
+    /// Where the top edge of the scrubber can be. The view that AppKit puts
+    /// floating subviews in is flipped, so 0 is the top of the grid.
+    private func scrubberTrack(in scroll: NSScrollView) -> (first: CGFloat, length: CGFloat) {
+        (Self.scrubberMargin, max(scroll.bounds.height - scrubber.fittingSize.height - 2 * Self.scrubberMargin, 0))
+    }
+
+    private func dragScrubber(to y: CGFloat) {
+        guard let scroll = scrollView else { return }
+        let (first, length) = scrubberTrack(in: scroll)
+        guard length > 0 else { return }
+        self.scroll(toFraction: (y - first) / length)
     }
 
     /// Places the scrubber at the trailing edge, vertically proportional to
-    /// the scroll position so it tracks the scroller thumb. The scroll view is
-    /// not flipped (origin bottom-left), so fraction 0 (content top) sits near
-    /// the top edge and fraction 1 near the bottom.
+    /// the scroll position so it tracks the scroller thumb.
     private func positionScrubber(in scroll: NSScrollView) {
         let size = scrubber.fittingSize
-        let clip = scroll.contentView
-        let maxOffset = max(collectionView.bounds.height - clip.bounds.height, 1)
-        let fraction = min(max(clip.bounds.origin.y / maxOffset, 0), 1)
-        let available = max(scroll.bounds.height - size.height - 2 * Self.scrubberMargin, 0)
-        let y = Self.scrubberMargin + (1 - fraction) * available
+        let (top, bottom) = scrollRange(in: scroll)
+        let fraction = min(max((scroll.contentView.bounds.origin.y - top) / max(bottom - top, 1), 0), 1)
+        let (first, length) = scrubberTrack(in: scroll)
+        let y = first + fraction * length
         let x = scroll.bounds.width - size.width - Self.scrubberMargin - 4
         scrubber.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
     }
@@ -1146,7 +1161,10 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         scrubberHideWorkItem?.cancel()
         scrubber.alphaValue = 1
         let work = DispatchWorkItem { [weak self] in
-            self?.scrubber.animator().alphaValue = 0
+            guard let self, !self.scrubber.isDragging else { return }
+            // It must not go away under a mouse that is about to drag it.
+            if self.scrubber.isUnderMouse { return self.showScrubberThenScheduleFade() }
+            self.scrubber.animator().alphaValue = 0
         }
         scrubberHideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.scrubberIdleFade, execute: work)
