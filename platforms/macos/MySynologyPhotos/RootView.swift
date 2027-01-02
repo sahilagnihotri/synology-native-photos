@@ -587,6 +587,9 @@ struct LibraryView: View {
             // filename, so Cmd-Z can undo it); the shared `.deleteConfirm`
             // modifier closes the viewer and refreshes on a confirmed success.
             onDelete: { asset in
+                // One change at a time, as in the grid.
+                guard collections.status.begin() else { return }
+                collections.status.finish()
                 Task { await deleteController.requestDelete([asset], in: env.dataSource.space) }
             },
             // Edit opens the non-destructive crop/rotate editor for this photo.
@@ -633,6 +636,7 @@ struct LibraryView: View {
         // photo grid, so there is no in-trash special case here anymore.
         controller.onDeleteRequested = { _ in requestDeleteSelected() }
         controller.photoMenuItems = { photoActions.menuItems() }
+        controller.onSelectAllFailed = { collections.status.errorMessage = ActionStatus.selectAllFailedMessage }
         // Cmd-Z undoes the most recent delete, restoring those photos from
         // the recycle bin. A safe no-op when there is nothing to undo.
         controller.onUndoDelete = { Task { await undoLastDelete() } }
@@ -1255,7 +1259,8 @@ struct LibraryView: View {
     /// read again, or the next try would fail for the same reason.
     private func selectedPhotos() async -> [Asset]? {
         if let photos = await controller.resolveSelection() { return photos }
-        if !Task.isCancelled { await refreshCurrentGrid() }
+        // Without a connection a refresh would only empty the grid.
+        if !Task.isCancelled, env.dataSource.loadError == nil { await refreshCurrentGrid() }
         return nil
     }
 
@@ -1287,7 +1292,8 @@ struct LibraryView: View {
             photos = { await selectedPhotos() }
         }
         let can = PhotoActionAvailability.compute(
-            hasPhotos: hasPhotos, space: space, collection: shown,
+            // Not for photos that are being deleted.
+            hasPhotos: hasPhotos && deleteController.progressText == nil, space: space, collection: shown,
             albumCanChange: tilesModel?.tiles.first { $0.collection == shown }?.canChange ?? false)
         var actions = PhotoActions()
         if can.canSaveCopy { actions.saveCopy = { Task { await saveCopy.save(in: space, photos: photos) } } }
@@ -1316,8 +1322,8 @@ struct LibraryView: View {
                 return
             }
         }
-        if change.removesPhotos(from: shownCollection) {
-            detailIndex = nil
+        if change.affects(shownCollection) {
+            if change.photosMayBeGone { detailIndex = nil }
             await refreshCurrentGrid()
         }
     }

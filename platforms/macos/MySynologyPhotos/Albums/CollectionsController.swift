@@ -17,12 +17,19 @@ final class CollectionsController {
         case albums(id: Int64?, photosLeft: Bool)
         case favorites(photosLeft: Bool)
 
-        /// Photos may be gone from this list, so it has to load again.
-        func removesPhotos(from shown: DiscoveryCollection?) -> Bool {
+        /// This list has other photos now, so it has to load again. Also after
+        /// photos were added: the user can have opened it meanwhile.
+        func affects(_ shown: DiscoveryCollection?) -> Bool {
             switch self {
-            case .albums(let id?, photosLeft: true): return shown == .album(id: id)
-            case .favorites(photosLeft: true): return shown == .favorites
-            default: return false
+            case .albums(let id?, _): return shown == .album(id: id)
+            case .albums(nil, _): return false
+            case .favorites: return shown == .favorites
+            }
+        }
+
+        var photosMayBeGone: Bool {
+            switch self {
+            case .albums(_, let left), .favorites(let left): return left
             }
         }
     }

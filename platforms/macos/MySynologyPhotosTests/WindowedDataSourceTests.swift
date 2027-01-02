@@ -851,4 +851,54 @@ struct WindowedDataSourceTests {
         #expect(ds.totalCount == 11)
         #expect(ds.dateSections == nil)
     }
+
+    // MARK: - Reading a live source to its end
+
+    private func album(_ count: Int) async -> (WindowedDataSource, FakePhotosCore) {
+        let fake = FakePhotosCore()
+        fake.assetsForCollection[.tag(id: 1)] = (0..<count).map { asset(Int64($0)) }
+        let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: 10)
+        await ds.setCollection(.tag(id: 1))
+        _ = await ds.loadWindow(offset: 0, limit: 10)
+        return (ds, fake)
+    }
+
+    /// 20 is a multiple of the page size: only an empty page shows the end.
+    @Test(arguments: [0, 7, 20, 35]) func aLiveSourceIsReadToItsEnd(count: Int) async {
+        let (ds, _) = await album(count)
+        #expect(await ds.loadToEnd())
+        #expect(ds.totalCount == count)
+        #expect((0..<count).allSatisfy { ds.residentItem(at: $0) != nil })
+    }
+
+    @Test func aPageThatCannotBeReadIsNotTheEnd() async {
+        let (ds, fake) = await album(35)
+        fake.fetchAssetsForResult = .failure(.Network(message: "offline"))
+        #expect(await ds.loadToEnd() == false)
+        fake.fetchAssetsForResult = nil
+        #expect(await ds.loadToEnd())
+        #expect(ds.totalCount == 35)
+    }
+
+    /// After a reload the list can be longer, so the old end does not count.
+    @Test func aReloadForgetsTheEnd() async {
+        let (ds, fake) = await album(7)
+        fake.assetsForCollection[.tag(id: 1)] = (0..<25).map { asset(Int64($0)) }
+        await ds.reload()
+        #expect(await ds.loadToEnd())
+        #expect(ds.totalCount == 25)
+    }
+
+    @Test func anotherSourceMeanwhileEndsTheReading() async {
+        let fake = FakePhotosCore()
+        fake.assetsForKeyword["dog"] = (0..<35).map { asset(Int64($0)) }
+        let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: 10)
+        await ds.setSearch("dog")
+        _ = await ds.loadWindow(offset: 0, limit: 10)
+        fake.onSearchCall = {
+            fake.onSearchCall = nil
+            await ds.setCollection(.tag(id: 1))
+        }
+        #expect(await ds.loadToEnd() == false)
+    }
 }

@@ -266,6 +266,9 @@ final class WindowedDataSource {
         return found
     }
 
+    /// A live source had its last page.
+    @ObservationIgnored private var isAtEnd = false
+
     /// Whether `reload(keeping:moved:)` works for the current source.
     var canReloadInPlace: Bool { !isLive }
 
@@ -313,6 +316,21 @@ final class WindowedDataSource {
         case .collection, .search, .remoteFilter:
             return []
         }
+    }
+
+    /// Reads a live source to its end, so that its count is the real one. True
+    /// at once for a source with a known count. False when a page cannot be
+    /// read, the task was cancelled or another source took over.
+    func loadToEnd() async -> Bool {
+        let asked = generation
+        while isLive, !isAtEnd {
+            // The spare cell after the last known photo is on the next page.
+            let page = pageIndex(for: max(0, totalCount - 1))
+            await loadPage(page)
+            guard asked == generation, !Task.isCancelled else { return false }
+            guard isAtEnd || loadedPages.contains(page) else { return false }
+        }
+        return true
     }
 
     /// Makes sure these rows are loaded. Rows that are here are not read
@@ -568,6 +586,7 @@ final class WindowedDataSource {
             totalCount = max(totalCount, known + 1)
         } else {
             totalCount = known
+            isAtEnd = true
         }
         loadError = nil
         isReady = true
@@ -583,6 +602,7 @@ final class WindowedDataSource {
 
     private func resetResident() {
         generation += 1
+        isAtEnd = false
         revision += 1
         loadError = nil
         totalIsStale = false

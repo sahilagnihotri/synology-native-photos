@@ -8,7 +8,7 @@ struct ActionStatusView: View {
 
     var body: some View {
         // Not a Group: that has nothing to hang the alert on when it is empty.
-        ZStack {
+        VStack(spacing: 8) {
             if let working = status.working {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -18,7 +18,9 @@ struct ActionStatusView: View {
                     }
                 }
                 .modifier(Bubble())
-            } else if let notice = status.notice {
+            }
+            // Also beside the progress: it says why a second action is refused.
+            if let notice = status.notice {
                 HStack(spacing: 10) {
                     Text(notice).accessibilityIdentifier("action.notice")
                     Button { status.notice = nil } label: { Image(systemName: "xmark") }

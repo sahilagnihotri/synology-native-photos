@@ -320,6 +320,28 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         return perform(action)
     }
 
+    /// The Select All that waits for the rest of its list.
+    private(set) var selectAllTask: Task<Void, Never>?
+    /// Not all photos could be loaded, so nothing was selected.
+    var onSelectAllFailed: (() -> Void)?
+
+    /// An album or a search has no count before its end is loaded, and "all"
+    /// must not mean the part that happens to be here. What the user does
+    /// meanwhile wins.
+    private func selectAllToTheEnd() async {
+        let (before, asked) = (selection.selected, dataSource.generation)
+        let isComplete = await dataSource.loadToEnd()
+        guard !Task.isCancelled, asked == dataSource.generation, selection.selected == before else { return }
+        guard isComplete else {
+            onSelectAllFailed?()
+            return
+        }
+        await applySnapshot()
+        guard !Task.isCancelled, asked == dataSource.generation, selection.selected == before else { return }
+        selection.selectAll(count: snapshotItemCount())
+        syncSelectionHighlight()
+    }
+
     /// Runs a single `GridKeyAction`, the one dispatch path shared by the
     /// keyboard (`handleKey`), the right-click context menu, and the app's
     /// Edit-menu Select All / Delete (via the responder-chain handlers on
@@ -339,11 +361,17 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
 
         switch action {
         case .selectAll:
-            selection.selectAll(count: count)
-            syncSelectionHighlight()
+            if dataSource.canReloadInPlace {
+                selection.selectAll(count: count)
+                syncSelectionHighlight()
+            } else {
+                selectAllTask?.cancel()
+                selectAllTask = Task { await selectAllToTheEnd() }
+            }
             return true
 
         case .clearSelectionOrClose:
+            selectAllTask?.cancel()
             selection.clear()
             syncSelectionHighlight()
             onClearSelection?()

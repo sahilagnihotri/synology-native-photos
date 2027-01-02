@@ -38,8 +38,11 @@ struct ActionStatusTests {
         #expect(!status.begin())
         #expect(status.notice == ActionStatus.busyMessage)
         status.finish()
+        #expect(status.notice == nil, "nothing is running any more")
         #expect(status.begin())
-        #expect(status.notice == nil)
+        status.notice = "done"
+        status.finish()
+        #expect(status.notice == "done")
     }
 
     @Test func aSlowLoadIsShownAndCanBeCancelled() async {

@@ -23,6 +23,7 @@ final class ActionStatus {
 
     static let busyMessage = "Another change is still running. Try again when it is done."
     static let loadingText = "Loading the selected photos..."
+    static let selectAllFailedMessage = "Not all photos could be loaded, so nothing was selected. Try again."
     static let listChangedMessage =
         "The list changed or could not be loaded completely. Nothing was done. Select again."
 
@@ -53,6 +54,7 @@ final class ActionStatus {
     func finish() {
         isBusy = false
         working = nil
+        if notice == Self.busyMessage { notice = nil } // not true any more
     }
 
     func show(_ text: String) { working = text }

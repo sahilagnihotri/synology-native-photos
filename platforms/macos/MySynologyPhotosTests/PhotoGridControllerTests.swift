@@ -932,4 +932,54 @@ struct PhotoGridControllerTests {
         await controller.applySnapshot()
         #expect(controller.collectionView.selectionIndexPaths.count == 20)
     }
+
+    // MARK: - Select All in a list without a known count
+
+    private func searchController(_ count: Int) async -> (PhotoGridController, WindowedDataSource, FakePhotosCore) {
+        let fake = FakePhotosCore()
+        fake.assetsForKeyword["dog"] = (0..<count).map { asset(Int64($0)) }
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: 10)
+        let controller = PhotoGridController(dataSource: ds, cache: ThumbnailCache(client: client), client: client)
+        _ = controller.view
+        await ds.setSearch("dog")
+        await ds.loadWindow(offset: 0, limit: 10)
+        await controller.applySnapshot()
+        return (controller, ds, fake)
+    }
+
+    @Test func selectAllTakesTheWholeSearchNotOnlyTheLoadedPart() async {
+        let (controller, _, _) = await searchController(35)
+        controller.perform(.selectAll)
+        await controller.selectAllTask?.value
+        #expect(controller.selection.selected.count == 35)
+        #expect(controller.collectionView.selectionIndexPaths.count == 35)
+        #expect(await controller.resolveSelection()?.count == 35)
+    }
+
+    @Test func selectAllSelectsNothingWhenAPageCannotBeRead() async {
+        let (controller, _, fake) = await searchController(35)
+        var failures = 0
+        controller.onSelectAllFailed = { failures += 1 }
+        fake.searchAssetsFilteredResult = .failure(.Network(message: "offline"))
+        controller.perform(.selectAll)
+        await controller.selectAllTask?.value
+        #expect(controller.selection.selected.isEmpty)
+        #expect(failures == 1)
+    }
+
+    /// The user goes on while the pages load: that wins, without a message.
+    @Test(arguments: [true, false]) func whatTheUserDoesMeanwhileWinsOverSelectAll(escape: Bool) async {
+        let (controller, _, fake) = await searchController(35)
+        var failures = 0
+        controller.onSelectAllFailed = { failures += 1 }
+        fake.onSearchCall = {
+            fake.onSearchCall = nil
+            if escape { controller.perform(.clearSelectionOrClose) } else { controller.selection.click(3) }
+        }
+        controller.perform(.selectAll)
+        await controller.selectAllTask?.value
+        #expect(controller.selection.selected == (escape ? [] : [3]))
+        #expect(failures == 0)
+    }
 }
