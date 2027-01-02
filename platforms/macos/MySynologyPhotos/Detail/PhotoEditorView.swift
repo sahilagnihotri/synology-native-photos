@@ -52,10 +52,12 @@ struct PhotoEditorView: View {
         .frame(minWidth: 640, minHeight: 520)
         .background(Color(nsColor: .windowBackgroundColor))
         // Load the original READ-ONLY, decode it, and hand it to the model.
-        .task {
-            await model.load()
-            await updatePreview()
-        }
+        .task { await load() }
+        // Escape is the Cancel button's. Nothing else may close the sheet.
+        .interactiveDismissDisabled()
+        .background(EditorQuitAccess())
+        .onAppear { EditorQuitGuard.openEditor = model }
+        .onDisappear { EditorQuitGuard.openEditor = nil }
         // Re-render the preview whenever the rotation changes.
         .onChange(of: model.rotationSteps) { _, _ in
             Task { await updatePreview() }
@@ -122,6 +124,7 @@ struct PhotoEditorView: View {
                                 .position(x: displayRect.midX, y: displayRect.midY)
                                 .accessibilityIdentifier("editor.image")
                             CropOverlay(displayRect: displayRect, crop: $model.normalizedCrop)
+                                .disabled(!model.canEdit)
                         }
                         .frame(width: geo.size.width, height: geo.size.height)
                     }
@@ -158,22 +161,25 @@ struct PhotoEditorView: View {
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(.center)
+                .accessibilityIdentifier("editor.failed")
+            Button("Try Again") { Task { await load() } }
+                .accessibilityIdentifier("editor.retry")
         }
         .padding(32)
-        .accessibilityIdentifier("editor.failed")
     }
 
     // MARK: - Controls
 
     private var controls: some View {
-        HStack(spacing: 12) {
+        @Bindable var model = model
+        return HStack(spacing: 12) {
             Button {
                 model.rotateLeft()
             } label: {
                 Label("Rotate Left", systemImage: "rotate.left")
             }
             .accessibilityIdentifier("editor.rotateLeft")
-            .disabled(model.sourceImage == nil)
+            .disabled(!model.canEdit)
 
             Button {
                 model.rotateRight()
@@ -181,7 +187,7 @@ struct PhotoEditorView: View {
                 Label("Rotate Right", systemImage: "rotate.right")
             }
             .accessibilityIdentifier("editor.rotateRight")
-            .disabled(model.sourceImage == nil)
+            .disabled(!model.canEdit)
 
             Button {
                 model.resetEdits()
@@ -189,23 +195,34 @@ struct PhotoEditorView: View {
                 Label("Reset", systemImage: "arrow.uturn.backward")
             }
             .accessibilityIdentifier("editor.reset")
-            .disabled(!model.hasEdits)
+            .disabled(!model.canEdit || !model.hasEdits)
 
             Spacer()
 
             Button("Cancel", role: .cancel) {
-                model.cancel()
-                onClose()
+                if model.requestClose() { onClose() }
             }
             .keyboardShortcut(.cancelAction)
+            .disabled(model.state == .saving)
             .accessibilityIdentifier("editor.cancel")
+            // Here and not beside the "Could Not Save" alert: one view shows
+            // only one of its alerts.
+            .alert("Discard your changes?", isPresented: $model.isAskingToDiscard) {
+                Button("Discard Changes", role: .destructive) {
+                    model.cancel()
+                    onClose()
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text(PhotoEditorModel.discardText)
+            }
 
             Button("Save as New Photo") {
                 Task { await model.save(onSaved: onSaved) }
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
-            .disabled(model.sourceImage == nil || model.state == .saving || !model.hasEdits)
+            .disabled(!model.canEdit || !model.hasEdits)
             .accessibilityIdentifier("editor.save")
         }
         .padding(.horizontal, 16)
@@ -213,6 +230,12 @@ struct PhotoEditorView: View {
     }
 
     // MARK: - Loading + preview
+
+    /// Opens the photo, first time or again after a failure.
+    private func load() async {
+        await model.load()
+        await updatePreview()
+    }
 
     /// Recomputes `previewImage` from the source rotated by the current steps,
     /// off the main thread.
@@ -222,7 +245,8 @@ struct PhotoEditorView: View {
         let rotated = await Task.detached(priority: .userInitiated) {
             PhotoTransformRenderer.rotate(source, steps: steps)
         }.value
-        if let rotated {
+        // A later turn may have finished first.
+        if let rotated, steps == model.rotationSteps {
             previewImage = NSImage(cgImage: rotated, size: NSSize(width: rotated.width, height: rotated.height))
         }
     }
@@ -241,25 +265,23 @@ struct PhotoEditorView: View {
 }
 
 /// An adjustable crop rectangle drawn over the fitted image: a bright border
-/// with four corner handles (drag to resize) and a draggable interior (drag to
-/// move), plus a dimmed surround outside the selection. The selection is kept
-/// as a NORMALIZED rect (0...1, top-left origin) in the bound `crop`, which is
-/// exactly what `CropRotateMath.pixelCropRect` consumes at render time, so what
-/// the user frames is what gets saved.
-private struct CropOverlay: View {
+/// with four corner handles and an interior that moves the whole frame, by
+/// dragging or with Tab and the arrow keys, plus a dimmed surround. The
+/// selection is kept as a NORMALIZED rect (0...1, top-left origin) in the bound
+/// `crop`, which is exactly what `CropRotateMath.pixelCropRect` consumes at
+/// render time, so what the user frames is what gets saved.
+struct CropOverlay: View {
     /// The displayed image rect (container coordinates) the crop sits within.
     let displayRect: CGRect
     @Binding var crop: CGRect
 
-    /// Crop start captured at the beginning of an interior move drag.
-    @State private var moveStart: CGRect?
+    /// The crop at the start of a drag.
+    @State private var dragStart: CGRect?
+    @Environment(\.isEnabled) private var isEnabled
 
-    /// Minimum crop extent as a fraction of each axis, so the selection can
-    /// never collapse to nothing.
-    private let minFraction: CGFloat = 0.06
     private let handleSize: CGFloat = 22
-
-    private enum Corner { case topLeft, topRight, bottomLeft, bottomRight }
+    /// One arrow key press, as a fraction of the photo's side.
+    static let keyStep: CGFloat = 0.01
 
     /// The crop rectangle in container coordinates.
     private var pixelRect: CGRect {
@@ -281,23 +303,24 @@ private struct CropOverlay: View {
                 .position(x: pr.midX, y: pr.midY)
 
             // Transparent hit area for moving the whole selection.
-            Rectangle()
-                .fill(Color.white.opacity(0.001))
-                .frame(width: pr.width, height: pr.height)
-                .position(x: pr.midX, y: pr.midY)
-                .gesture(moveGesture)
+            movable(
+                Rectangle().fill(Color.white.opacity(0.001)).frame(width: pr.width, height: pr.height),
+                .all, "Crop area")
                 .accessibilityIdentifier("editor.crop")
+                .position(x: pr.midX, y: pr.midY)
 
-            handle(.topLeft, at: CGPoint(x: pr.minX, y: pr.minY))
-            handle(.topRight, at: CGPoint(x: pr.maxX, y: pr.minY))
-            handle(.bottomLeft, at: CGPoint(x: pr.minX, y: pr.maxY))
-            handle(.bottomRight, at: CGPoint(x: pr.maxX, y: pr.maxY))
+            handle([.left, .top], "Upper left corner of the crop", at: CGPoint(x: pr.minX, y: pr.minY))
+            handle([.right, .top], "Upper right corner of the crop", at: CGPoint(x: pr.maxX, y: pr.minY))
+            handle([.left, .bottom], "Lower left corner of the crop", at: CGPoint(x: pr.minX, y: pr.maxY))
+            handle([.right, .bottom], "Lower right corner of the crop", at: CGPoint(x: pr.maxX, y: pr.maxY))
         }
         .frame(width: displayRect.width, height: displayRect.height)
         // The ZStack is sized to the display rect, but its children are placed
         // in container coordinates; offset the whole thing back so those
         // positions land correctly relative to the parent.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // A drag that is cut off never reports its end.
+        .onChange(of: isEnabled) { dragStart = nil }
     }
 
     /// Four dim bands filling the area inside `displayRect` but outside `pr`.
@@ -318,68 +341,48 @@ private struct CropOverlay: View {
             .position(x: rect.midX, y: rect.midY)
     }
 
-    private func handle(_ corner: Corner, at point: CGPoint) -> some View {
-        Circle()
-            .fill(Color.white)
-            .frame(width: 12, height: 12)
-            .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 1))
-            // A larger invisible hit target than the visible dot.
-            .frame(width: handleSize, height: handleSize)
-            .contentShape(Rectangle())
+    private func handle(_ edges: CropRotateMath.Edges, _ name: String, at point: CGPoint) -> some View {
+        movable(
+            Circle()
+                .fill(Color.white)
+                .frame(width: 12, height: 12)
+                .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 1))
+                // A larger invisible hit target than the visible dot.
+                .frame(width: handleSize, height: handleSize),
+            edges, name)
             .position(x: point.x, y: point.y)
-            .gesture(cornerGesture(corner))
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture()
-            .onChanged { value in
-                if moveStart == nil { moveStart = crop }
-                guard let start = moveStart, displayRect.width > 0, displayRect.height > 0 else { return }
-                let dx = value.translation.width / displayRect.width
-                let dy = value.translation.height / displayRect.height
-                let nx = min(max(start.minX + dx, 0), 1 - start.width)
-                let ny = min(max(start.minY + dy, 0), 1 - start.height)
-                crop = CGRect(x: nx, y: ny, width: start.width, height: start.height)
+    /// Makes `part` move `edges` of the crop, by mouse and by arrow keys.
+    private func movable(_ part: some View, _ edges: CropRotateMath.Edges, _ name: String) -> some View {
+        part
+            .contentShape(Rectangle())
+            .focusable(interactions: .edit)
+            .onKeyPress(
+                keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]
+            ) { press in
+                let (x, y): (CGFloat, CGFloat) = switch press.key {
+                case .leftArrow: (-1, 0)
+                case .rightArrow: (1, 0)
+                case .upArrow: (0, -1)
+                default: (0, 1)
+                }
+                crop = CropRotateMath.moved(crop, edges: edges, dx: x * Self.keyStep, dy: y * Self.keyStep)
+                return .handled
             }
-            .onEnded { _ in moveStart = nil }
-    }
-
-    private func cornerGesture(_ corner: Corner) -> some Gesture {
-        DragGesture()
-            .onChanged { value in
-                guard displayRect.width > 0, displayRect.height > 0 else { return }
-                let nx = min(max((value.location.x - displayRect.minX) / displayRect.width, 0), 1)
-                let ny = min(max((value.location.y - displayRect.minY) / displayRect.height, 0), 1)
-                crop = Self.adjust(crop, corner: corner, toX: nx, toY: ny, minFraction: minFraction)
-            }
-    }
-
-    /// Pure corner adjustment: move `corner` to (`x`,`y`) in normalized space
-    /// while keeping the opposite corner fixed, clamped to the unit square and
-    /// never smaller than `minFraction` on either axis.
-    private static func adjust(_ rect: CGRect, corner: Corner, toX x: CGFloat, toY y: CGFloat, minFraction: CGFloat) -> CGRect {
-        var minX = rect.minX
-        var minY = rect.minY
-        var maxX = rect.maxX
-        var maxY = rect.maxY
-        switch corner {
-        case .topLeft:
-            minX = min(x, maxX - minFraction)
-            minY = min(y, maxY - minFraction)
-        case .topRight:
-            maxX = max(x, minX + minFraction)
-            minY = min(y, maxY - minFraction)
-        case .bottomLeft:
-            minX = min(x, maxX - minFraction)
-            maxY = max(y, minY + minFraction)
-        case .bottomRight:
-            maxX = max(x, minX + minFraction)
-            maxY = max(y, minY + minFraction)
-        }
-        minX = max(minX, 0)
-        minY = max(minY, 0)
-        maxX = min(maxX, 1)
-        maxY = min(maxY, 1)
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            // Global, because the part moves under the pointer.
+            .gesture(DragGesture(coordinateSpace: .global)
+                .onChanged { value in
+                    guard displayRect.width > 0, displayRect.height > 0 else { return }
+                    let start = dragStart ?? crop
+                    dragStart = start
+                    crop = CropRotateMath.moved(
+                        start, edges: edges, dx: value.translation.width / displayRect.width,
+                        dy: value.translation.height / displayRect.height)
+                }
+                .onEnded { _ in dragStart = nil })
+            .accessibilityElement()
+            .accessibilityLabel(name)
+            .accessibilityHint("Move it with the arrow keys.")
     }
 }

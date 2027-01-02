@@ -57,6 +57,50 @@ enum CropRotateMath {
         return CGRect(x: px, y: py, width: pw, height: ph)
     }
 
+    /// The part of the crop frame that a drag or an arrow key moves. All four
+    /// edges move the frame as a whole.
+    struct Edges: OptionSet {
+        let rawValue: Int
+        static let left = Edges(rawValue: 1)
+        static let top = Edges(rawValue: 2)
+        static let right = Edges(rawValue: 4)
+        static let bottom = Edges(rawValue: 8)
+        static let all: Edges = [.left, .top, .right, .bottom]
+    }
+
+    /// The smallest crop, as a fraction of each side.
+    static let minimumCrop: CGFloat = 0.06
+
+    /// Moves `edges` of `crop` by (`dx`, `dy`), inside the photo and never
+    /// smaller than `minimumCrop`.
+    static func moved(_ crop: CGRect, edges: Edges, dx: CGFloat, dy: CGFloat) -> CGRect {
+        if edges == .all {
+            return fromEdges(
+                left: min(max(crop.minX + dx, 0), 1 - crop.width), top: min(max(crop.minY + dy, 0), 1 - crop.height),
+                size: crop.size)
+        }
+        var (left, top, right, bottom) = (crop.minX, crop.minY, crop.maxX, crop.maxY)
+        if edges.contains(.left) { left = max(min(left + dx, right - minimumCrop), 0) }
+        if edges.contains(.right) { right = min(max(right + dx, left + minimumCrop), 1) }
+        if edges.contains(.top) { top = max(min(top + dy, bottom - minimumCrop), 0) }
+        if edges.contains(.bottom) { bottom = min(max(bottom + dy, top + minimumCrop), 1) }
+        return fromEdges(left: left, top: top, size: CGSize(width: right - left, height: bottom - top))
+    }
+
+    /// The same part of the photo after one more quarter-turn.
+    static func turned(_ crop: CGRect, clockwise: Bool) -> CGRect {
+        fromEdges(
+            left: clockwise ? 1 - crop.maxY : crop.minY, top: clockwise ? crop.minX : 1 - crop.maxX,
+            size: CGSize(width: crop.height, height: crop.width))
+    }
+
+    /// Rounding errors would make a frame that is back at the edges of the
+    /// photo count as an edit.
+    private static func fromEdges(left: CGFloat, top: CGFloat, size: CGSize) -> CGRect {
+        func tidy(_ value: CGFloat) -> CGFloat { (value * 1e9).rounded() / 1e9 }
+        return CGRect(x: tidy(left), y: tidy(top), width: tidy(size.width), height: tidy(size.height))
+    }
+
     /// The final OUTPUT pixel size of a rotate-then-crop compose: rotate the
     /// input by `steps`, then apply `normalizedCrop` (in the rotated image's
     /// space). Equal to the pixel crop rect's size.

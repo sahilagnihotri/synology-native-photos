@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import PhotosCore
@@ -91,9 +92,14 @@ final class PhotoEditorModel {
     /// original. Only reads. The 8192 cap is the one of the zoomed viewer, so
     /// the two share one decoded image.
     func load() async {
-        let image = try? await originalCache.fullImage(
-            cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download)
-        setSourceImage(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        if sourceImage == nil { state = .loading }
+        do {
+            let image = try await originalCache.fullImage(
+                cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download)
+            setSourceImage(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        } catch {
+            setSourceImage(nil, reason: (error as? CoreError)?.userMessage)
+        }
     }
 
     private var download: () async throws -> String {
@@ -118,38 +124,56 @@ final class PhotoEditorModel {
 
     /// Records the decoded original (or a load failure when `image` is nil) and
     /// moves out of `.loading`.
-    func setSourceImage(_ image: CGImage?) {
+    func setSourceImage(_ image: CGImage?, reason: String? = nil) {
         if let image {
             sourceImage = image
             state = .ready
         } else {
-            state = .failed("This photo could not be opened for editing.")
+            state = .failed(reason ?? "This photo could not be opened for editing.")
         }
     }
 
-    /// Rotate 90 degrees counter-clockwise. Resets the crop to full so the
-    /// crop rect never refers to a stale orientation (matching Photos, whose
-    /// crop is always relative to the current orientation).
-    func rotateLeft() {
-        rotationSteps -= 1
-        normalizedCrop = CropRotateMath.fullCrop
-    }
+    /// False while there is no photo yet and during a save, so what is on
+    /// screen stays what is being saved.
+    var canEdit: Bool { sourceImage != nil && state != .saving && state != .saved }
 
-    /// Rotate 90 degrees clockwise. Resets the crop to full (see `rotateLeft`).
-    func rotateRight() {
-        rotationSteps += 1
-        normalizedCrop = CropRotateMath.fullCrop
+    /// Rotate 90 degrees counter-clockwise. The crop turns with the photo.
+    func rotateLeft() { rotate(clockwise: false) }
+
+    /// Rotate 90 degrees clockwise. The crop turns with the photo.
+    func rotateRight() { rotate(clockwise: true) }
+
+    private func rotate(clockwise: Bool) {
+        guard canEdit else { return }
+        rotationSteps += clockwise ? 1 : -1
+        normalizedCrop = CropRotateMath.turned(normalizedCrop, clockwise: clockwise)
     }
 
     /// Discard all edits back to the loaded original. Local only.
     func resetEdits() {
+        guard canEdit else { return }
         rotationSteps = 0
         normalizedCrop = CropRotateMath.fullCrop
     }
 
-    /// The user dismissed the editor. Purely local: it never uploads, never
-    /// touches the core, and never touches the original. Present so the
-    /// "Cancel does nothing remote" contract is explicit and unit-testable.
+    /// Edits that closing the editor would lose.
+    var hasUnsavedEdits: Bool { hasEdits && state != .saved }
+
+    static let discardText = "Your changes to this photo are not saved. The original is unchanged."
+
+    /// True while the "Discard Changes?" question is on screen.
+    var isAskingToDiscard = false
+
+    /// Cancel or Escape. True when the editor may close now. Unsaved edits
+    /// raise the question instead, and a save in progress is never left.
+    func requestClose() -> Bool {
+        if state == .saving { return false }
+        isAskingToDiscard = hasUnsavedEdits
+        return !isAskingToDiscard
+    }
+
+    /// The user gave the edits up. Purely local: it never uploads, never
+    /// touches the core, and never touches the original.
     func cancel() {
         resetEdits()
     }
@@ -159,7 +183,7 @@ final class PhotoEditorModel {
     /// ONLY on success. The original is never touched. A no-op that makes no
     /// core call when there is no loaded image.
     func save(onSaved: @escaping () async -> Void) async {
-        guard sourceImage != nil else { return }
+        guard canEdit else { return }
         state = .saving
         let filename = Self.editedFilename(originalFilename: asset.filename, date: now())
         do {
@@ -215,5 +239,63 @@ final class PhotoEditorModel {
             .replacingOccurrences(of: "..", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "photo" : cleaned
+    }
+}
+
+/// Asks before Quit drops the edits of an open editor.
+@MainActor
+final class EditorQuitGuard: NSObject, NSApplicationDelegate {
+    /// The editor on screen, if any.
+    static weak var openEditor: PhotoEditorModel?
+
+    /// Whether the app uses this delegate.
+    private(set) static var isInstalled = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.isInstalled = true
+    }
+
+    /// Shows the alert and returns whether its first button was chosen.
+    var ask: (_ title: String, _ text: String, _ buttons: [String]) -> Bool = { title, text, buttons in
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let editor = Self.openEditor else { return .terminateNow }
+        if editor.state == .saving {
+            _ = ask("The edited photo is still being saved.", "Quit again when it is done.", ["OK"])
+            return .terminateCancel
+        }
+        guard editor.hasUnsavedEdits else { return .terminateNow }
+        let keep = ask(
+            "Quit without saving your changes?", PhotoEditorModel.discardText, ["Keep Editing", "Discard and Quit"])
+        return keep ? .terminateCancel : .terminateNow
+    }
+}
+
+/// AppKit refuses to quit while a sheet is open, without asking the delegate.
+/// Placed in the editor, this lets the question through, and changes nothing
+/// when there is no one to ask it.
+struct EditorQuitAccess: NSViewRepresentable {
+    var isGuarded = EditorQuitGuard.isInstalled
+
+    func makeNSView(context: Context) -> NSView { WindowView(isGuarded: isGuarded) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class WindowView: NSView {
+        let isGuarded: Bool
+        init(isGuarded: Bool) {
+            self.isGuarded = isGuarded
+            super.init(frame: .zero)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            if isGuarded { window?.preventsApplicationTerminationWhenModal = false }
+        }
     }
 }

@@ -66,6 +66,69 @@ struct CropRotateTransformTests {
         #expect(out == CGSize(width: 60, height: 50))
     }
 
+    // MARK: - Moving and turning the crop
+
+    private func close(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) + abs(a.minY - b.minY) + abs(a.width - b.width) + abs(a.height - b.height) < 1e-6
+    }
+
+    @Test func theCropTurnsWithThePhoto() {
+        // The upper left corner of the photo goes to the upper right on a
+        // clockwise turn and to the lower left on the other.
+        let corner = CGRect(x: 0, y: 0, width: 0.25, height: 0.5)
+        #expect(close(CropRotateMath.turned(corner, clockwise: true), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.25)))
+        #expect(close(CropRotateMath.turned(corner, clockwise: false), CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25)))
+        #expect(CropRotateMath.turned(CropRotateMath.fullCrop, clockwise: true) == CropRotateMath.fullCrop)
+    }
+
+    /// The same pixels are kept whichever comes first, the crop or the turn.
+    @Test(arguments: [true, false]) func aTurnedCropKeepsTheSamePixels(clockwise: Bool) {
+        let size = CGSize(width: 100, height: 60)
+        let crop = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.5)
+        let before = CropRotateMath.pixelCropRect(normalized: crop, in: size)
+        let after = CropRotateMath.pixelCropRect(
+            normalized: CropRotateMath.turned(crop, clockwise: clockwise), in: CGSize(width: 60, height: 100))
+        let expected = clockwise
+            ? CGRect(x: 60 - before.maxY, y: before.minX, width: before.height, height: before.width)
+            : CGRect(x: before.minY, y: 100 - before.maxX, width: before.height, height: before.width)
+        #expect(after == expected)
+    }
+
+    @Test func movingTheFrameKeepsItsSizeAndStaysInside() {
+        let crop = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.4)
+        #expect(close(CropRotateMath.moved(crop, edges: .all, dx: 0.1, dy: -0.1),
+                      CGRect(x: 0.3, y: 0.1, width: 0.5, height: 0.4)))
+        #expect(close(CropRotateMath.moved(crop, edges: .all, dx: 5, dy: 5),
+                      CGRect(x: 0.5, y: 0.6, width: 0.5, height: 0.4)))
+        #expect(close(CropRotateMath.moved(crop, edges: .all, dx: -5, dy: -5),
+                      CGRect(x: 0, y: 0, width: 0.5, height: 0.4)))
+    }
+
+    @Test func aCornerMovesOnlyItsOwnEdges() {
+        let crop = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        #expect(close(CropRotateMath.moved(crop, edges: [.left, .top], dx: 0.1, dy: 0.2),
+                      CGRect(x: 0.3, y: 0.4, width: 0.4, height: 0.3)))
+        #expect(close(CropRotateMath.moved(crop, edges: [.right, .bottom], dx: 0.1, dy: -0.2),
+                      CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.3)))
+        // Never past the photo, and never past the opposite corner.
+        #expect(close(CropRotateMath.moved(crop, edges: [.right, .bottom], dx: 9, dy: 9),
+                      CGRect(x: 0.2, y: 0.2, width: 0.8, height: 0.8)))
+        let small = CropRotateMath.minimumCrop
+        #expect(close(CropRotateMath.moved(crop, edges: [.left, .top], dx: 9, dy: 9),
+                      CGRect(x: 0.7 - small, y: 0.7 - small, width: small, height: small)))
+        #expect(close(CropRotateMath.moved(crop, edges: [.right, .bottom], dx: -9, dy: -9),
+                      CGRect(x: 0.2, y: 0.2, width: small, height: small)))
+    }
+
+    /// A corner pulled in and, after half a turn, pushed out again leaves no
+    /// edit, whatever the rounding.
+    @Test func aFrameMovedBackToTheEdgesIsFullAgain() {
+        var crop = CropRotateMath.moved(CropRotateMath.fullCrop, edges: [.right, .bottom], dx: -0.01, dy: -0.01)
+        for _ in 0..<2 { crop = CropRotateMath.turned(crop, clockwise: true) }
+        crop = CropRotateMath.moved(crop, edges: [.left, .top], dx: -0.01, dy: -0.01)
+        #expect(crop == CropRotateMath.fullCrop)
+    }
+
     // MARK: - Real-pixel renderer
 
     private func makeImage(width: Int, height: Int) -> CGImage {

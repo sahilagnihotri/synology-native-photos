@@ -1,9 +1,11 @@
 import Testing
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import PhotosCore
+import SwiftUI
 @testable import MySynologyPhotos
 
 /// Exercises the editor view-model's two safety-critical contracts against
@@ -71,6 +73,189 @@ struct PhotoEditorModelTests {
         model.rotateLeft()
         model.cancel()
         #expect(fake.saveEditedPhotoCallCount == 0)
+    }
+
+    // MARK: - Closing and quitting
+
+    @Test func closingAsksOnlyWhenThereAreUnsavedEdits() {
+        let (model, _) = makeModel()
+        #expect(model.requestClose(), "nothing to lose while the photo loads")
+        model.setSourceImage(makeImage())
+        #expect(model.requestClose())
+        #expect(!model.isAskingToDiscard)
+
+        model.rotateRight()
+        #expect(!model.requestClose())
+        #expect(model.isAskingToDiscard)
+        #expect(model.hasEdits, "the question itself drops nothing")
+
+        model.isAskingToDiscard = false
+        model.cancel()
+        #expect(model.requestClose())
+    }
+
+    /// Runs `check` in the middle of a save, before the upload.
+    private func duringASave(_ check: @escaping @MainActor (PhotoEditorModel) -> Void) async -> PhotoEditorModel {
+        let box = ModelBox()
+        let (model, _) = makeModel(render: { _, _ in
+            await MainActor.run { check(box.model!) }
+            return Data([1])
+        })
+        box.model = model
+        model.setSourceImage(makeImage())
+        model.normalizedCrop = CGRect(x: 0, y: 0, width: 0.5, height: 1)
+        model.rotateRight()
+        await model.save { }
+        return model
+    }
+
+    @MainActor private final class ModelBox { var model: PhotoEditorModel? }
+
+    @Test func nothingClosesOrChangesTheEditorDuringASave() async {
+        var checked = false
+        let model = await duringASave { model in
+            checked = true
+            let (steps, crop) = (model.rotationSteps, model.normalizedCrop)
+            #expect(!model.canEdit)
+            #expect(!model.requestClose())
+            #expect(!model.isAskingToDiscard)
+            model.rotateLeft()
+            model.resetEdits()
+            model.cancel()
+            #expect(model.rotationSteps == steps && model.normalizedCrop == crop)
+        }
+        #expect(checked)
+        #expect(model.state == .saved)
+        #expect(model.requestClose(), "the edits are saved, so there is nothing to ask")
+    }
+
+    @Test func aSecondSaveDuringASaveUploadsNothing() async {
+        let box = ModelBox()
+        let (model, fake) = makeModel(render: { steps, _ in
+            if steps == 1, let model = box.model {
+                box.model = nil
+                await model.save { }
+            }
+            return Data([1])
+        })
+        box.model = model
+        model.setSourceImage(makeImage())
+        model.rotateRight()
+        await model.save { }
+        #expect(fake.saveEditedPhotoCallCount == 1)
+    }
+
+    /// The delegate with its alert replaced: records the questions and answers
+    /// each with `firstButton`.
+    private func quit(_ editor: PhotoEditorModel?, firstButton: Bool) -> (reply: NSApplication.TerminateReply, asked: [String]) {
+        let quitGuard = EditorQuitGuard()
+        var asked: [String] = []
+        quitGuard.ask = { _, _, buttons in
+            asked.append(buttons[0])
+            return firstButton
+        }
+        let before = EditorQuitGuard.openEditor
+        EditorQuitGuard.openEditor = editor
+        defer { EditorQuitGuard.openEditor = before }
+        return (quitGuard.applicationShouldTerminate(NSApplication.shared), asked)
+    }
+
+    @Test func quittingAsksOnlyWhenThereAreUnsavedEdits() {
+        #expect(quit(nil, firstButton: true) == (.terminateNow, []))
+        let (model, _) = makeModel()
+        model.setSourceImage(makeImage())
+        #expect(quit(model, firstButton: true) == (.terminateNow, []))
+        model.rotateRight()
+        #expect(quit(model, firstButton: true) == (.terminateCancel, ["Keep Editing"]))
+        #expect(quit(model, firstButton: false) == (.terminateNow, ["Keep Editing"]))
+    }
+
+    @Test func quittingWaitsForASave() async {
+        var result: (reply: NSApplication.TerminateReply, asked: [String])?
+        let model = await duringASave { result = self.quit($0, firstButton: false) }
+        #expect(result?.reply == .terminateCancel)
+        #expect(result?.asked == ["OK"])
+        #expect(quit(model, firstButton: true) == (.terminateNow, []))
+    }
+
+    /// Without this AppKit refuses to quit and the question never comes. With
+    /// no delegate to ask it, the refusal is what protects the edits.
+    @Test(arguments: [true, false]) func theEditorLetsQuitThroughOnlyWhenItIsGuarded(guarded: Bool) {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 50, height: 50), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        #expect(window.preventsApplicationTerminationWhenModal)
+        window.contentView = NSHostingView(rootView: EditorQuitAccess(isGuarded: guarded))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.preventsApplicationTerminationWhenModal == !guarded)
+    }
+
+    // MARK: - Turning
+
+    @Test func aTurnKeepsTheCropAndTurningBackRestoresIt() {
+        let (model, _) = makeModel()
+        model.setSourceImage(makeImage())
+        let crop = CGRect(x: 0, y: 0, width: 0.25, height: 0.5)
+        model.normalizedCrop = crop
+        model.rotateRight()
+        #expect(model.normalizedCrop == CGRect(x: 0.5, y: 0, width: 0.5, height: 0.25))
+        model.rotateLeft()
+        #expect(model.normalizedCrop == crop)
+        model.rotateLeft()
+        #expect(model.normalizedCrop == CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25))
+    }
+
+    // MARK: - Keyboard
+
+    /// Puts the overlay in a window, goes to each part and presses the right
+    /// and the down arrow there. Every part must move its own edges.
+    @Test func everyPartOfTheCropFrameMovesWithTheArrowKeys() async throws {
+        struct Host: View {
+            @Bindable var model: PhotoEditorModel
+            var body: some View {
+                CropOverlay(displayRect: CGRect(x: 0, y: 0, width: 400, height: 400), crop: $model.normalizedCrop)
+            }
+        }
+        let (model, _) = makeModel()
+        let start = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        model.normalizedCrop = start
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Host(model: model))
+        window.orderFront(nil)
+        defer { window.close() }
+
+        func press(_ character: Int, _ code: UInt16) async throws {
+            let text = String(UnicodeScalar(character)!)
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let made = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+                let event = try #require(made)
+                window.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        try await Task.sleep(for: .milliseconds(100))
+        var moved: Set<String> = []
+        for _ in 0..<5 {
+            // What Tab does. SwiftUI ignores a made up Tab event, in text fields too.
+            window.selectNextKeyView(nil)
+            model.normalizedCrop = start
+            try await Task.sleep(for: .milliseconds(50))
+            try await press(NSRightArrowFunctionKey, 124)
+            try await press(NSDownArrowFunctionKey, 125)
+            func side(_ now: CGFloat, _ before: CGFloat) -> Int { Int(((now - before) * 100).rounded()) }
+            moved.insert([
+                side(model.normalizedCrop.minX, start.minX), side(model.normalizedCrop.minY, start.minY),
+                side(model.normalizedCrop.maxX, start.maxX), side(model.normalizedCrop.maxY, start.maxY),
+            ].map(String.init).joined(separator: " "))
+        }
+        #expect(moved == ["1 1 1 1", "1 1 0 0", "0 1 1 0", "1 0 0 1", "0 0 1 1"])
     }
 
     @Test func editingWithoutSavingMakesZeroCoreCalls() {
@@ -252,6 +437,25 @@ struct PhotoEditorSourceLoadTests {
         let cachedURL = try #require(await cache.cachedFileURL(cacheKey: "CK-editor", preferredFilename: "sunset.png"))
         #expect(try Data(contentsOf: cachedURL) == before)
         #expect(try Data(contentsOf: URL(fileURLWithPath: src)) == before)
+    }
+
+    /// A photo that did not open says why, and opens on the next try.
+    @MainActor
+    @Test func aFailedLoadSaysWhyAndCanBeRetried() async throws {
+        let src = try writePNG()
+        let (model, fake, _, dir) = editor(asset(), src: src)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: src)
+        }
+        fake.downloadResult = .failure(.Network(message: "dropped"))
+        await model.load()
+        #expect(model.state == .failed(CoreError.Network(message: "dropped").userMessage))
+        #expect(model.saveFailureMessage == nil)
+        fake.downloadResult = .success(src)
+        await model.load()
+        #expect(model.state == .ready)
+        #expect(model.sourceImage != nil)
     }
 
     /// A 40x20 Display P3 JPEG as a phone writes it: orientation 6, a capture
