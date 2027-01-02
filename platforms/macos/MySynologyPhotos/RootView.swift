@@ -185,7 +185,8 @@ final class AppEnvironment {
         self.originalCache = OriginalImageCache(
             cacheDir: accountCacheDir.appendingPathComponent("originals", isDirectory: true),
             ramLimitBytes: cacheSettings.ramLimitBytes,
-            diskLimitBytes: cacheSettings.diskLimitBytes)
+            diskLimitBytes: cacheSettings.diskLimitBytes,
+            account: { [watch = c.sessionWatch] in watch.epoch })
         self.crawl = CrawlProgressModel(client: c)
         self.spaceSelection = SpaceSelection(current: .personal)
         self.discoveryCoverCache = DiscoveryCoverCache(client: c)
@@ -375,9 +376,7 @@ struct LibraryView: View {
         _saveCopy = State(initialValue: SaveCopyController(
             status: ActionStatus(account: account),
             chooseFolder: { await CopyFolderPanel.choose(count: $0) },
-            download: { space, asset in
-                try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
-            }))
+            originals: env.originalCache, client: client))
     }
 
     var body: some View {

@@ -292,6 +292,36 @@ struct LibraryGridHookupTests {
     }
 }
 
+@MainActor
+struct AppEnvironmentTests {
+    /// Ids mean other photos under another account.
+    @Test func anOriginalThatArrivesAfterAnotherSignInIsNotKept() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("environment-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let env = AppEnvironment(core: FakePhotosCore(), accountCacheDir: dir, host: "https://environment.local:5001")
+        let download = dir.appendingPathComponent("download")
+        let watch = env.client.sessionWatch
+        for signsIn in [true, false] {
+            try Data(count: 10).write(to: download)
+            let original = Task {
+                try await env.originalCache.withOriginal(
+                    cacheKey: "k", preferredFilename: "x.jpg",
+                    download: {
+                        if signsIn { watch.advance() }
+                        return download.path
+                    }, { try Data(contentsOf: $0).count })
+            }
+            if signsIn {
+                await #expect(throws: CancellationError.self) { try await original.value }
+                #expect(await env.originalCache.diskFileCount() == 0)
+            } else {
+                #expect(try await original.value == 10)
+            }
+        }
+    }
+}
+
 /// VF-1: the view wiring behind 9fad604 and fdf4855, driven through the seams
 /// the view now calls (`LibraryStartup.prepare`, `SearchSession.run`,
 /// `SearchSession.dropForSidebarChange`).
