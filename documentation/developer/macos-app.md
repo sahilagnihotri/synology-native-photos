@@ -79,11 +79,11 @@ The main objects:
 
 | File | What it does | Main types |
 |---|---|---|
-| `CoreBridge/PhotosCoreClient.swift` | Calls into the core | `PhotosCoreClient` |
+| `CoreBridge/PhotosCoreClient.swift` | Calls into the core, and notices a session that the NAS refuses | `PhotosCoreClient`, `SessionWatch` |
 | `CoreBridge/CoreError+Swift.swift` | The text the user sees for each core error, and whether a retry makes sense | extension of `CoreError` |
 | `Auth/AuthStateMachine.swift` | Sign in, restore, sign out states | `AuthPhase`, `AuthStateMachine` |
-| `Auth/LoginView.swift` | The sign in form and the certificate question | `LoginFormModel`, `LoginView`, `CertApprovalView` |
-| `Auth/CertApprovalViewModel.swift` | Asks once whether a certificate is trusted, then keeps it | `CertTrustPhase`, `CertApprovalViewModel` |
+| `Auth/LoginView.swift` | The sign in form and the certificate question | `LoginHost`, `LoginFormModel`, `LoginView`, `CertApprovalView` |
+| `Auth/CertApprovalViewModel.swift` | Asks once whether a certificate is trusted, then keeps it. Asks again when the server shows another one (`askIfChanged`) | `CertTrustPhase`, `CertApprovalViewModel` |
 | `Auth/KeychainSID.swift` | Everything stored for the sign in | `StoredSession`, `KeychainService`, `KeychainSID`, `KeychainDeviceToken`, `KeychainCertPin` |
 | `Auth/LoginPreferences.swift` | Fills the form at the next start | `LoginPreferences`, `LoginPreferencesStore` |
 
@@ -167,7 +167,7 @@ The main objects:
 | `Detail/AssetInfoFormatter.swift` | Texts of the info panel | `AssetInfoFields` |
 | `Detail/PhotoEditorModel.swift` | State of the editor, saving, name of the new file. The question before Quit, Sign Out or another sidebar row drops edits | `PhotoEditorModel`, `EditorQuitGuard` |
 | `Detail/PhotoEditorView.swift` | The editor and its crop frame | `PhotoEditorView` |
-| `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop and rotate | `CropRotateMath`, `PhotoTransformRenderer` |
+| `Detail/CropRotateTransform.swift` | Arithmetic and drawing for crop and rotate, and the crop shapes | `CropAspect`, `CropRotateMath`, `PhotoTransformRenderer` |
 | `Thumbnails/ThumbnailCache.swift` | Decoded thumbnails in memory | `ThumbKey`, `ThumbnailCache` |
 | `Thumbnails/OriginalImageCache.swift` | Originals on disk and decoded pictures in memory | `OriginalDiskName`, `OriginalImageCache` |
 | `Thumbnails/ImageDownsample.swift` | Decodes a picture at a smaller size | `ImageDownsample` |
@@ -189,12 +189,13 @@ sequenceDiagram
     participant Form as LoginFormModel
     participant Core as Rust core
     App->>Core: open index and cache folders
-    App->>KC: loadMostRecentAccount
+    App->>KC: loadAccountToRestore, the last one that signed in first
     alt a session is stored
         App->>Auth: restore with the stored certificate
         Auth->>Core: restoreSession
-        Core-->>Auth: valid, expired or invalid
+        Core-->>Auth: valid or expired. When the NAS is away the session stays and the form has Try Again
     else no session
+        Form->>Form: accept an https address only
         Form->>KC: load the certificate of this host
         opt no certificate yet
             Form->>Core: fetchCertificate
@@ -203,7 +204,7 @@ sequenceDiagram
         Form->>Auth: attemptLogin
         Auth->>Core: login
         Core-->>Auth: session, or a code is needed
-        Auth->>KC: save device token, and session when wanted
+        Auth->>KC: save session and device token with Remember me, else remove both
     end
 ```
 
@@ -344,10 +345,12 @@ another one.
 
 ### Editor
 
-`PhotoEditorView` loads the original through `OriginalImageCache` and shows a turned preview. Save calls
+`PhotoEditorView` loads the original through `OriginalImageCache` and shows a turned preview. The crop frame is free
+or keeps one of the shapes in `CropAspect.all`, and the arrow keys move it. Save calls
 `PhotoEditorModel.save`: it draws a new JPEG and calls `saveEditedPhoto` with a name such as
-`IMG_1-edited-20260102-030405.jpg`. The core uploads it as a new file. The original is never written. Save
-stays off while nothing was changed. The library syncs after a save, and the new photo can appear a little
+`IMG_1-edited-20260102-030405.jpg`. The core uploads it as a new file. The original is never written. The
+copy keeps the colour profile, date, place and camera. Save stays off while nothing was changed, and leaving with
+changes asks first. The library syncs after a save, and the new photo can appear a little
 later, when the NAS has indexed it.
 
 ## 4. State, threads and storage
@@ -379,14 +382,14 @@ later, when the NAS has indexed it.
 | What | Where |
 |---|---|
 | Session, when "remember me" is on | Keychain, `KeychainSID`, this Mac only, not synced |
-| Device token, so no code is needed next time | Keychain, `KeychainDeviceToken`. It stays after a sign out |
+| Device token, so no code is needed next time | Keychain, `KeychainDeviceToken`, also only with "remember me". It stays after a sign out. A sign in without "remember me" removes it |
 | Approved certificates | Files in `~/Library/Application Support/SynologyNativePhotos/pins`. They are public data, not secrets |
 | Index | `~/Library/Application Support/SynologyNativePhotos/db` (SQLite, owned by the core) |
 | Thumbnails | `~/Library/Caches/SynologyNativePhotos/cache`, written by the core |
-| Originals | The folder `originals` in there, 4 GB by default, oldest use removed first. The limit also counts what earlier starts left. Clear Cache removes them all |
-| Pictures in memory | 1 GB for originals by default, 128 MB for thumbnails |
+| Originals | The folder `originals` in there, 4 GB by default (256 MB to 64 GB). Least recently used goes first, and for files of earlier starts the oldest download. Each start trims them to the limit. Clear Cache removes them, except one that is being loaded or read |
+| Pictures in memory | 1 GB for originals by default (64 MB to 8 GB), 128 MB for thumbnails |
 | Copies with a proper file name | The temporary folder, `MySynologyPhotosQuickLook`, up to 24 files |
-| Form values and cache limits | `UserDefaults`. Never a password, and never the "skip certificate check" choice |
+| Form values, theme and cache limits | `UserDefaults`. Never a password, and never the "skip certificate check" choice |
 
 `SignOutController` signs out at the NAS, removes the session from the Keychain, empties the cache folder and
 the caches in memory, and returns to the form. The core empties the index. The index folder, the certificates
@@ -403,9 +406,10 @@ An action that the user cancels ends at once in the app, but a request on its wa
 A page of the grid that cannot be read sets `WindowedDataSource.pageError`. A bar above the grid shows it, and
 its Try Again calls `retryFailedPages`.
 
-Two gaps to know. No button removes an approved certificate (`forgetPin` has no caller): delete its file in
-`pins` by hand. And nothing in the app calls `markExpired`, so a session that ends while the app runs shows
-errors until the user signs out.
+A session that the NAS refuses while the app runs leads back to the sign in form: `SessionWatch` tells
+`AuthStateMachine.sessionLost`, which removes the session from the Keychain.
+
+A gap to know: no button removes an approved certificate. Its file in `pins` has to go by hand.
 
 ## 5. Build
 
@@ -463,8 +467,8 @@ again after every build. `ADHOC_SIGN=1` signs without a team, for tests only.
 4. writes `build/macos/dist/MySynologyPhotos-<version>.dmg`. The short commit hash is added to the name when
    the commit has no tag.
 
-The scheme `Installer` in Xcode packs with the same script. The app is not notarized. On another Mac the first
-start needs a right click and Open. For notarization you need a "Developer ID Application" certificate and an
+The scheme `Installer` in Xcode packs with the same script. The app is not notarized, so macOS
+blocks the first start on another Mac, see [Install](../platforms/macos.md#install). For notarization you need a "Developer ID Application" certificate and an
 extra step that does not exist yet.
 
 `make clean` removes `target` and the whole `build` folder, also the results of the other platforms.
@@ -493,8 +497,10 @@ beside the test.
 
 The tests are in `platforms/macos/MySynologyPhotosTests/`. They use `FakePhotosCore`, so they need no NAS.
 Under a test the Keychain entries have a name with the number of the process, and are removed at its end, so
-an entry of a build with another signature cannot stop a run with a question. The certificates go to a temporary folder, so a test
-cannot touch a real sign in.
+an entry of a build with another signature cannot stop a run with a question. The certificates, the
+index, the caches and the settings are temporary too (`AppPaths.forThisRun`, `UserDefaults.app`), so a test cannot
+touch a real sign in. Use `UserDefaults.app` in new code, never `.standard`. To test a whole screen, see
+`HostedLibrary` in `RootRouterTests` and `ViewerHarness` in `DetailKeyActionTests`.
 
 | Files | What they cover |
 |---|---|
@@ -511,6 +517,7 @@ cannot touch a real sign in.
 | `PhotoEditorModelTests`, `CropRotateTransformTests` | editor |
 | `DiscoveryTileTests`, `DiscoveryTilesModelTests`, `DiscoveryCoverCacheTests`, `MapModelTests`, `SidebarItemTests` | tiles, map, sidebar |
 | `SearchFilterModelTests`, `QuickFilterModelTests` | filters |
+| `CollectionsControllerTests`, `SaveCopyTests`, `ActionStatusTests` | albums and favorites, Save a Copy, one change at a time and its messages |
 | `LibraryCommandsTests`, `AboutInfoTests` | menu bar, About window |
 | `CoreBridgeSmokeTests`, `PhotosCoreClientTests`, `FakePhotosCoreTests` | the bridge, and the fake itself |
 
@@ -557,7 +564,7 @@ automatic test clicks through the real app. After a change to a screen, try it b
 | Secrets | Keychain. Certificates in files | Windows Credential Manager, or the keyring of the Linux desktop. Certificates too |
 | Trying it without a NAS | Not possible | A Debug build started with `demo` shows a made up library |
 | Tests of the real window | None | `scripts/windows/test-ui.ps1`, `scripts/linux/test.sh window` |
-| Installer | dmg, not notarized | Setup program with a self signed certificate, or a deb package without a signature |
+| Installer | dmg, not notarized | Setup program with a self signed certificate, or a deb and an rpm package without a signature |
 
 A fix in the Swift logic does not reach the other two apps, and the other way round. Look for the same mistake
 there. A fix in `core/` reaches all three, so it must be right for all three. See
