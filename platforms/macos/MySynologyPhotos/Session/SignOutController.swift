@@ -37,8 +37,9 @@ import PhotosCore
 /// back on the login screen for a clean account switch; a partial failure on
 /// any one of these best-effort steps must never leave the user stuck mid
 /// sign-out. `auth.reset()` always runs last and always succeeds, so
-/// `signOut()` always ends in `.loggedOut` and is safe to call again
-/// (idempotent) if the app is already signed out.
+/// `signOut()` always ends on the login screen and is safe to call again
+/// (idempotent) if the app is already signed out. Only a session that stays in
+/// the Keychain is told there (`.invalid` instead of `.loggedOut`).
 @MainActor
 final class SignOutController {
     private let client: PhotosCoreClient
@@ -48,6 +49,7 @@ final class SignOutController {
     private let accountCacheDir: URL
     private let thumbnailCache: ThumbnailCache
     private let clearTempCache: () async -> Void
+    private let clearSession: (_ host: String, _ username: String) throws -> Void
 
     /// - Parameters:
     ///   - client: bridge to the core; asked to log the session out
@@ -67,6 +69,7 @@ final class SignOutController {
     ///     Defaults to a no-op so this controller has no hard dependency on
     ///     a temp-cache type; callers that have one pass its clear method
     ///     (e.g. `tempCache.clearAll`) here.
+    ///   - clearSession: removes the stored session; replaced in tests only.
     init(
         client: PhotosCoreClient,
         auth: AuthStateMachine,
@@ -74,7 +77,10 @@ final class SignOutController {
         keychainUsername: String,
         accountCacheDir: URL,
         thumbnailCache: ThumbnailCache,
-        clearTempCache: @escaping () async -> Void = {}
+        clearTempCache: @escaping () async -> Void = {},
+        clearSession: @escaping (_ host: String, _ username: String) throws -> Void = {
+            try KeychainSID.clear(host: $0, username: $1)
+        }
     ) {
         self.client = client
         self.auth = auth
@@ -83,6 +89,7 @@ final class SignOutController {
         self.accountCacheDir = accountCacheDir
         self.thumbnailCache = thumbnailCache
         self.clearTempCache = clearTempCache
+        self.clearSession = clearSession
     }
 
     /// Runs the full teardown sequence and lands on `.loggedOut`.
@@ -94,12 +101,16 @@ final class SignOutController {
     func signOut() async {
         // 1. Server-side logout. Best-effort: an already-expired session or
         // a dropped connection must not block the rest of the teardown.
-        try? await client.signOut()
+        let isEndedOnNas: Bool
+        do { try await client.signOut(); isEndedOnNas = true } catch { isEndedOnNas = false }
 
         // 2. Drop the stored SID so a later restore has nothing to pick up.
         // Prefer the host the live session logged in with: the launch-time
         // host handed to the initialiser is empty after a first login.
-        try? KeychainSID.clear(host: auth.sessionHost ?? keychainHost, username: keychainUsername)
+        var problem: String?
+        do { try clearSession(auth.sessionHost ?? keychainHost, keychainUsername) } catch {
+            problem = Self.keptSessionMessage(isEndedOnNas: isEndedOnNas)
+        }
 
         // 3. Wipe this account's on-disk cache directory contents. Missing
         // directory (nothing to clear) or a per-item removal failure both
@@ -118,6 +129,13 @@ final class SignOutController {
 
         // 5. Always land back on the login screen, even if every step above
         // failed. This must never leave the user stuck mid sign-out.
-        auth.reset()
+        auth.reset(problem: problem)
+    }
+
+    static func keptSessionMessage(isEndedOnNas: Bool) -> String {
+        "You are signed out, but the saved session could not be removed from the Keychain. "
+            + (isEndedOnNas ? "Your NAS has ended it, so it no longer works."
+                : "Your NAS did not confirm the sign out, so the app may open signed in next time. "
+                    + "Then sign out again.")
     }
 }

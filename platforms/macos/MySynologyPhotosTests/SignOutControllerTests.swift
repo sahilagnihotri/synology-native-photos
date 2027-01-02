@@ -120,6 +120,24 @@ struct SignOutControllerTests {
         #expect(fake.signOutCallCount == 1)
     }
 
+    @Test(arguments: [true, false])
+    func aSessionThatStaysInTheKeychainIsTold(isEndedOnNas: Bool) async {
+        struct Refused: Error {}
+        let fake = FakePhotosCore()
+        if !isEndedOnNas { fake.signOutResult = .failure(.Network(message: "offline")) }
+        let client = PhotosCoreClient(core: fake)
+        let auth = AuthStateMachine(client: fake)
+        auth.phase = .valid(Session(sid: "S", synoToken: nil, username: "u", deviceDid: nil))
+        let cacheDir = makeCacheDir()
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+        let controller = SignOutController(
+            client: client, auth: auth, keychainHost: "h", keychainUsername: "u", accountCacheDir: cacheDir,
+            thumbnailCache: ThumbnailCache(client: client), clearSession: { _, _ in throw Refused() })
+        await controller.signOut()
+        #expect(auth.phase == .invalid(message: SignOutController.keptSessionMessage(isEndedOnNas: isEndedOnNas)))
+        #expect(RootRouter.route(for: auth.phase) == .login)
+    }
+
     @Test func signOutEndsLoggedOutEvenWhenServerLogoutFails() async {
         let fake = FakePhotosCore()
         fake.signOutResult = .failure(.Network(message: "connection dropped"))

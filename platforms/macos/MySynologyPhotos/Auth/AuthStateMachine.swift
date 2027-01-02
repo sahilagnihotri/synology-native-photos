@@ -202,10 +202,11 @@ final class AuthStateMachine {
     /// Returns to `.loggedOut`, the state a signed-out or freshly launched
     /// app should present. Does not touch the Keychain; callers that mean
     /// "sign out" should clear the stored session themselves first.
-    func reset() {
+    /// `problem` is told on the sign in screen.
+    func reset(problem: String? = nil) {
         watch?.advance()
         sessionHost = nil
-        phase = .loggedOut
+        phase = problem.map { .invalid(message: $0) } ?? .loggedOut
     }
 }
 
