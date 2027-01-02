@@ -19,13 +19,17 @@ public class DeleteTests
     private async Task<DeleteCheck.Ask> Ask(params Asset[] assets) =>
         Assert.IsType<DeleteCheck.Ask>(await _model.CheckAsync(Space.Personal, assets));
 
+    private static RecycleBinContents Bin(params RecycleItem[] items) => new(items, true);
+    private static Asset[] Photos(int count) => [.. Enumerable.Range(1, count).Select(i => Make.Asset(i, $"{i}.jpg"))];
+    private long[][] Parts => [.. _fake.Calls.Where(c => c.Name == "DeleteAssets").Select(c => (long[])c.Args[1]!)];
+
     [Fact]
     public async Task Asking_deletes_nothing_and_confirming_deletes_exactly_those()
     {
         var ask = await Ask(Make.Asset(1), Make.Asset(2));
         Assert.Contains("can be restored", ask.Message);
         Assert.Equal(0, _fake.Count("DeleteAssets"));
-        Assert.Null(await _model.ConfirmAsync(ask.Request));
+        Assert.Null((await _model.ConfirmAsync(ask.Request)).Problem);
         await _model.ConfirmAsync(ask.Request); // a second click
         Assert.Equal(new long[] { 1, 2 }, _fake.Calls.Single(c => c.Name == "DeleteAssets").Args[1]);
     }
@@ -59,6 +63,9 @@ public class DeleteTests
     {
         var ask = Assert.IsType<DeleteCheck.Ask>(await _model.CheckAsync(Space.Shared, [Make.Asset(1)]));
         Assert.Contains("permanent and cannot be undone", ask.Message);
+        // An Undo after this one must not bring back the delete before it.
+        await _model.ConfirmAsync((await Ask(Make.Asset(2))).Request);
+        Assert.True(_model.CanUndo);
         await _model.ConfirmAsync(ask.Request);
         Assert.False(_model.CanUndo);
     }
@@ -67,7 +74,7 @@ public class DeleteTests
     public async Task Undo_restores_the_exact_file()
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
-        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 6, "old"), Make.Recycled("A.jpg", 5, "new") });
+        _fake.On("RecycleBinContents", _ => Bin(Make.Recycled("A.jpg", 6, "old"), Make.Recycled("A.jpg", 5, "new")));
         Assert.Null((await _model.UndoAsync()).Problem);
         Assert.Equal(new[] { "/home/#recycle/Photos/new/A.jpg" }, _fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]);
         Assert.False(_model.CanUndo);
@@ -77,15 +84,15 @@ public class DeleteTests
     public async Task Undo_runs_once_and_leaves_a_newer_delete_alone()
     {
         var (first, second) = (Make.Asset(1, "a.jpg"), Make.Asset(2, "b.jpg"));
-        var bin = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _fake.On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null).On("FetchRecentlyDeleted", _ => bin.Task);
-        async Task Delete(Asset asset) => Assert.Null(await _model.ConfirmAsync(((DeleteCheck.Ask)(await _model.CheckAsync(Space.Personal, [asset]))!).Request));
+        var bin = new TaskCompletionSource<RecycleBinContents>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null).On("RecycleBinContents", _ => bin.Task);
+        async Task Delete(Asset asset) => Assert.Null((await _model.ConfirmAsync(((DeleteCheck.Ask)(await _model.CheckAsync(Space.Personal, [asset]))!).Request)).Problem);
         await Delete(first);
         var undo = _model.UndoAsync();
         Assert.False(_model.CanUndo);
         Assert.Null((await _model.UndoAsync()).Problem); // a second click does nothing
         await Delete(second);
-        bin.SetResult([Make.Recycled("a.jpg"), Make.Recycled("b.jpg")]);
+        bin.SetResult(Bin(Make.Recycled("a.jpg"), Make.Recycled("b.jpg")));
         Assert.Null((await undo).Problem);
         Assert.Equal(["/home/#recycle/Photos/a/a.jpg"], (string[])_fake.Calls.Single(c => c.Name == "RestoreRecentlyDeleted").Args[0]!);
         Assert.True(_model.CanUndo); // the second delete
@@ -95,7 +102,7 @@ public class DeleteTests
     public async Task Undo_never_guesses_between_equal_files()
     {
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "A.jpg", 5))).Request);
-        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("A.jpg", 5, "x"), Make.Recycled("A.jpg", 5, "y") });
+        _fake.On("RecycleBinContents", _ => Bin(Make.Recycled("A.jpg", 5, "x"), Make.Recycled("A.jpg", 5, "y")));
         Assert.Contains("Recently Deleted", (await _model.UndoAsync()).Problem);
         Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
     }
@@ -111,7 +118,7 @@ public class DeleteTests
     public async Task A_failed_delete_leaves_nothing_to_undo()
     {
         _fake.On("DeleteAssets", _ => throw new CoreException.Network("down"));
-        Assert.NotNull(await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request));
+        Assert.NotNull((await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request)).Problem);
         Assert.False(_model.CanUndo);
     }
 
@@ -121,7 +128,7 @@ public class DeleteTests
         await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request);
         Assert.True(_model.CanUndo);
         _fake.On("DeleteAssets", _ => throw new CoreException.Network("timeout"));
-        Assert.NotNull(await _model.ConfirmAsync((await Ask(Make.Asset(2))).Request));
+        Assert.NotNull((await _model.ConfirmAsync((await Ask(Make.Asset(2))).Request)).Problem);
         Assert.False(_model.CanUndo);
     }
 
@@ -132,6 +139,7 @@ public class DeleteTests
         var request = (await Ask(Make.Asset(1))).Request;
         _fake.On("DeleteAssets", _ => answer.Task);
         var deleting = _model.ConfirmAsync(request);
+        while (_fake.Count("DeleteAssets") == 0) await Task.Delay(1); // the NAS is at it
         _model.Forget();
         answer.SetResult(null);
         await deleting;
@@ -148,19 +156,23 @@ public class DeleteTests
         _model.Forget();
         status.SetResult(RecycleBinStatus.Enabled);
         Assert.Null(await asking);
-        Assert.NotNull(await _model.ConfirmAsync(old));
-        Assert.Equal(0, _fake.Count("DeleteAssets"));
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Enabled);
+        // The next user has an undo of their own, which the old yes must not take.
+        await _model.ConfirmAsync((await Ask(Make.Asset(3))).Request);
+        Assert.NotNull((await _model.ConfirmAsync(old)).Problem);
+        Assert.True(_model.CanUndo);
+        Assert.Equal(new long[] { 3 }, Assert.Single(Parts));
     }
 
     [Fact]
     public async Task An_undo_stops_at_a_sign_out_before_it_restores()
     {
-        var bin = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bin = new TaskCompletionSource<RecycleBinContents>(TaskCreationOptions.RunContinuationsAsynchronously);
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"))).Request);
-        _fake.On("FetchRecentlyDeleted", _ => bin.Task);
+        _fake.On("RecycleBinContents", _ => bin.Task);
         var undo = _model.UndoAsync();
         _model.Forget();
-        bin.SetResult([Make.Recycled("a.jpg")]);
+        bin.SetResult(Bin(Make.Recycled("a.jpg")));
         await undo;
         Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
     }
@@ -220,16 +232,16 @@ public class DeleteTests
     [Fact]
     public async Task An_undo_that_hangs_does_not_take_the_undo_of_the_next_user()
     {
-        var bin = new TaskCompletionSource<RecycleItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bin = new TaskCompletionSource<RecycleBinContents>(TaskCreationOptions.RunContinuationsAsynchronously);
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"))).Request);
-        _fake.On("FetchRecentlyDeleted", _ => bin.Task);
+        _fake.On("RecycleBinContents", _ => bin.Task);
         var hanging = _model.UndoAsync();
         _model.Forget();
         await _model.ConfirmAsync((await Ask(Make.Asset(2, "b.jpg"))).Request);
         Assert.True(_model.CanUndo);
-        _fake.On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("b.jpg") });
+        _fake.On("RecycleBinContents", _ => Bin(Make.Recycled("b.jpg")));
         Assert.Equal([2L], (await _model.UndoAsync()).Restored);
-        bin.SetResult([Make.Recycled("a.jpg")]);
+        bin.SetResult(Bin(Make.Recycled("a.jpg")));
         await hanging;
         Assert.Equal(1, _fake.Count("RestoreRecentlyDeleted")); // nothing of the first user
     }
@@ -238,7 +250,7 @@ public class DeleteTests
     public async Task Undo_tells_which_photos_are_back()
     {
         _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Enabled).On("DeleteAssets", _ => null).On("RestoreRecentlyDeleted", _ => null)
-            .On("FetchRecentlyDeleted", _ => new[] { Make.Recycled("IMG_1.jpg") });
+            .On("RecycleBinContents", _ => Bin(Make.Recycled("IMG_1.jpg")));
         async Task Delete(params Asset[] assets) => await _model.ConfirmAsync(((DeleteCheck.Ask)(await _model.CheckAsync(Space.Personal, assets))!).Request);
         await Delete(Make.Asset(1), Make.Asset(2));
         var (problem, restored) = await _model.UndoAsync();
@@ -314,5 +326,123 @@ public class DeleteTests
         Assert.Contains("cut", trash.Error);
         Assert.Single(trash.Items);
         Assert.Equal(1, restored);
+    }
+
+    /// <summary>The right file can be the one that is missing, so the only match proves nothing.</summary>
+    [Fact]
+    public async Task Undo_restores_nothing_from_a_list_with_gaps()
+    {
+        await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"))).Request);
+        _fake.On("RecycleBinContents", _ => new RecycleBinContents([Make.Recycled("a.jpg")], false));
+        var (problem, restored) = await _model.UndoAsync();
+        Assert.Contains("Recently Deleted", problem);
+        Assert.Empty(restored);
+        Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
+    }
+
+    [Theory, InlineData(100, new[] { 100 }), InlineData(101, new[] { 100, 1 }), InlineData(250, new[] { 100, 100, 50 })]
+    public async Task Many_photos_go_in_parts_and_come_back_together(int count, int[] parts)
+    {
+        var photos = Photos(count);
+        var (problem, deleted) = await _model.ConfirmAsync((await Ask(photos)).Request);
+        Assert.Null(problem);
+        Assert.Equal(photos, deleted);
+        Assert.Equal(parts, Parts.Select(p => p.Length));
+        Assert.Equal(photos.Select(a => a.id), Parts.SelectMany(p => p));
+        _fake.On("RecycleBinContents", _ => Bin([.. photos.Select(a => Make.Recycled(a.filename))]));
+        Assert.Equal(count, (await _model.UndoAsync()).Restored.Count);
+    }
+
+    [Fact]
+    public async Task A_refused_part_stops_the_delete_and_the_parts_before_it_can_come_back()
+    {
+        _fake.On("DeleteAssets", a => ((long[])a[1]!)[0] == 101 ? throw new CoreException.UnexpectedResponse("unhandled synology error code 105") : null);
+        var (problem, deleted) = await _model.ConfirmAsync((await Ask(Photos(250))).Request);
+        Assert.StartsWith("100 of 250 items were deleted.", problem);
+        Assert.DoesNotContain("may have been deleted", problem);
+        Assert.Equal(100, deleted.Count);
+        Assert.Equal(2, Parts.Length);
+        Assert.True(_model.CanUndo);
+    }
+
+    [Fact]
+    public async Task Without_an_answer_the_photos_may_be_gone_and_the_text_says_so()
+    {
+        foreach (var (error, unclear) in new (Exception, bool)[]
+                 {
+                     (new CoreException.Network("timeout"), true), (new CoreException.Decode("cut"), true),
+                     (new CoreException.UnexpectedResponse("some items failed"), true),
+                     (new CoreException.UnexpectedResponse("unhandled synology error code 105"), false), (new CoreException.WriteRefused(), false),
+                 })
+        {
+            _fake.On("DeleteAssets", _ => throw error);
+            var result = await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request);
+            var (problem, deleted) = result;
+            Assert.Equal(unclear, result.IsUnclear);
+            Assert.Equal(unclear, problem!.Contains("may have been deleted"));
+            Assert.Empty(deleted);
+            Assert.False(_model.CanUndo);
+        }
+    }
+
+    [Fact]
+    public async Task A_bin_switched_off_while_the_question_is_open_stops_the_delete()
+    {
+        foreach (var later in new Func<object?>[]
+                 { () => RecycleBinStatus.Disabled, () => RecycleBinStatus.Unknown, () => throw new CoreException.Network("down") })
+        {
+            _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Enabled);
+            var request = (await Ask(Make.Asset(1))).Request;
+            _fake.On("RecycleBinStatus", _ => later());
+            var (problem, deleted) = await _model.ConfirmAsync(request);
+            Assert.NotNull(problem);
+            Assert.Empty(deleted);
+        }
+        Assert.Equal(0, _fake.Count("DeleteAssets"));
+    }
+
+    /// <summary>When the bin turns out to be off, an older file must not come back in place of the deleted one.</summary>
+    [Fact]
+    public async Task With_an_unknown_bin_undo_leaves_the_files_alone_that_were_there_before()
+    {
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Unknown).On("RecycleBinContents", _ => Bin(Make.Recycled("a.jpg", folder: "old")));
+        await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"), Make.Asset(2, "b.jpg"))).Request);
+        _fake.On("RecycleBinContents", _ => Bin(Make.Recycled("a.jpg", folder: "old"), Make.Recycled("b.jpg")));
+        var (problem, restored) = await _model.UndoAsync();
+        Assert.NotNull(problem);
+        Assert.Equal([2L], restored);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task With_an_unknown_bin_that_cannot_be_read_there_is_no_undo(bool gaps)
+    {
+        _fake.On("RecycleBinStatus", _ => RecycleBinStatus.Unknown)
+            .On("RecycleBinContents", _ => gaps ? new RecycleBinContents([], false) : throw new CoreException.Network("down"));
+        var (problem, deleted) = await _model.ConfirmAsync((await Ask(Make.Asset(1))).Request);
+        Assert.Null(problem);
+        Assert.Single(deleted);
+        Assert.False(_model.CanUndo);
+    }
+
+    [Fact]
+    public async Task A_sign_out_between_two_parts_stops_the_delete()
+    {
+        var request = (await Ask(Photos(150))).Request;
+        _fake.On("DeleteAssets", _ => { _model.Forget(); return null; });
+        Assert.NotNull((await _model.ConfirmAsync(request)).Problem);
+        Assert.Single(Parts);
+        Assert.False(_model.CanUndo);
+    }
+
+    /// <summary>The core lists 5000 at most. A page that says nothing about it would look like the whole bin.</summary>
+    [Theory, InlineData(4999, false), InlineData(5000, true)]
+    public async Task A_full_list_is_shown_as_cut_off(int files, bool cut)
+    {
+        var all = Enumerable.Range(0, files).Select(i => Make.Recycled($"{i}.jpg")).ToArray();
+        _fake.On("FetchRecentlyDeleted", a => all.Skip((int)(uint)a[0]!).Take((int)(uint)a[1]!).ToArray());
+        var trash = new RecentlyDeletedModel(_client);
+        await trash.LoadAsync();
+        Assert.Equal(files, trash.Items.Count);
+        Assert.Equal(cut, trash.IsTruncated);
     }
 }

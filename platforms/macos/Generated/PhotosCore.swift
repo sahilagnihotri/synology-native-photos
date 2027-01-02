@@ -909,6 +909,13 @@ public protocol PhotosCoreProtocol: AnyObject, Sendable {
     func reconcileDelta(space: Space) async throws  -> CrawlProgress
     
     /**
+     * Everything `fetch_recently_deleted` lists, read fresh from the NAS in
+     * one piece, and whether that is the whole recycle bin. For the undo of a
+     * delete, which must not pick a file from a list with gaps.
+     */
+    func recycleBinContents() async throws  -> RecycleBinContents
+    
+    /**
      * Whether the DSM recycle bin for user home folders is on, read live
      * from the NAS every call (the user can flip it in DSM at any time). The
      * everyday delete is only recoverable while this is `Enabled`; the UI
@@ -1896,6 +1903,28 @@ open func reconcileDelta(space: Space)async throws  -> CrawlProgress  {
             completeFunc: ffi_photoscore_rust_future_complete_rust_buffer,
             freeFunc: ffi_photoscore_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeCrawlProgress_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Everything `fetch_recently_deleted` lists, read fresh from the NAS in
+     * one piece, and whether that is the whole recycle bin. For the undo of a
+     * delete, which must not pick a file from a list with gaps.
+     */
+open func recycleBinContents()async throws  -> RecycleBinContents  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_photoscore_fn_method_photoscore_recycle_bin_contents(
+                    self.uniffiClonePointer()
+                    
+                )
+            },
+            pollFunc: ffi_photoscore_rust_future_poll_rust_buffer,
+            completeFunc: ffi_photoscore_rust_future_complete_rust_buffer,
+            freeFunc: ffi_photoscore_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeRecycleBinContents_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2983,6 +3012,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_reconcile_delta() != 18507) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_photoscore_checksum_method_photoscore_recycle_bin_contents() != 56703) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_photoscore_checksum_method_photoscore_recycle_bin_status() != 56504) {

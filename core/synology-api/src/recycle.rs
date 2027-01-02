@@ -46,7 +46,9 @@ use crate::envelope::{
     map_file_station_error_code, map_fs_binary_or_error,
 };
 use crate::transport::Transport;
-use models::{media_kind_from_filename, CoreError, RecycleBinStatus, RecycleItem};
+use models::{
+    media_kind_from_filename, CoreError, RecycleBinContents, RecycleBinStatus, RecycleItem,
+};
 use serde::Deserialize;
 
 /// The Photos subtree inside the DSM home recycle bin. Files deleted from the
@@ -121,13 +123,19 @@ struct FsEntry {
     name: String,
     path: String,
     size: u64,
+    /// Whether the listing gave a size. Without one it is 0 here, and no
+    /// photo is found by it.
+    size_reported: bool,
     mtime: i64,
 }
 
 #[derive(Debug, Deserialize)]
 struct FsListData {
     #[serde(default)]
-    files: Vec<serde_json::Value>,
+    files: Option<Vec<serde_json::Value>>,
+    /// How many entries the folder has, on every page of it.
+    #[serde(default)]
+    total: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,6 +187,7 @@ fn decode_fs_entry(value: &serde_json::Value) -> Option<FsEntry> {
         name,
         path,
         size,
+        size_reported: raw.additional.size.is_some(),
         mtime,
     })
 }
@@ -249,14 +258,31 @@ fn dsm_error_code(body: &str) -> Option<i64> {
 /// Lists a SINGLE folder (not recursive) via `SYNO.FileStation.List`, paging
 /// to exhaustion. Returns every decoded entry (files and subfolders); the
 /// caller decides how to recurse. A per-element decode failure is skipped, not
-/// propagated.
+/// propagated. See `list_folder_counting` for whether that happened.
 async fn list_folder(
     transport: &Transport,
     sid: &str,
     syno_token: Option<&str>,
     folder_path: &str,
 ) -> Result<Vec<FsEntry>, ListError> {
+    let (entries, _) = list_folder_counting(transport, sid, syno_token, folder_path).await?;
+    Ok(entries)
+}
+
+/// `list_folder`, plus whether that is the whole folder as far as the NAS
+/// tells: everything could be read, and every page counted as many entries as
+/// were listed. An entry that leaves the folder between two pages moves the
+/// next one to a place that was read already, and only the count shows it.
+async fn list_folder_counting(
+    transport: &Transport,
+    sid: &str,
+    syno_token: Option<&str>,
+    folder_path: &str,
+) -> Result<(Vec<FsEntry>, bool), ListError> {
     let mut out: Vec<FsEntry> = Vec::new();
+    let mut whole = true;
+    let mut listed = 0u64;
+    let mut totals: Vec<u64> = Vec::new();
     let mut offset = 0u32;
     let mut guard = PageGuard::new();
     loop {
@@ -277,21 +303,30 @@ async fn list_folder(
             return Err(ListError::Dsm(code));
         }
         let data: FsListData = decode_fs_envelope(&body).map_err(ListError::Core)?;
-        let n = data.files.len() as u32;
-        for value in &data.files {
-            if let Some(entry) = decode_fs_entry(value) {
-                out.push(entry);
+        whole &= data.files.is_some();
+        totals.extend(data.total);
+        let files = data.files.unwrap_or_default();
+        let n = files.len() as u32;
+        listed += u64::from(n);
+        for value in &files {
+            match decode_fs_entry(value) {
+                Some(entry) => {
+                    whole &= entry.isdir_reported && (entry.is_dir || entry.size_reported);
+                    out.push(entry);
+                }
+                None => whole = false,
             }
         }
         if n < LIST_PAGE_LIMIT {
             break;
         }
         guard
-            .advance(folder_path, &data.files)
+            .advance(folder_path, &files)
             .map_err(ListError::Core)?;
         offset += LIST_PAGE_LIMIT;
     }
-    Ok(out)
+    whole &= totals.iter().all(|total| *total == listed);
+    Ok((out, whole))
 }
 
 /// One page of the recycle bin: `walk_recycle_photos`, then `recycle_page`.
@@ -303,8 +338,8 @@ pub async fn list_recycle_photos(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<RecycleItem>, CoreError> {
-    let items = walk_recycle_photos(transport, sid, syno_token).await?;
-    Ok(recycle_page(&items, offset, limit))
+    let bin = walk_recycle_photos(transport, sid, syno_token).await?;
+    Ok(recycle_page(&bin.items, offset, limit))
 }
 
 /// The part of a finished walk that `offset` and `limit` name. Past the end
@@ -326,24 +361,36 @@ pub fn recycle_page(items: &[RecycleItem], offset: u32, limit: u32) -> Vec<Recyc
 /// vanished (408) or is not readable (407) is skipped so one bad directory never
 /// fails the whole listing, but transport, decode and auth errors there still
 /// propagate.
+///
+/// Whatever is left out (a skipped folder, one deeper than `MAX_DEPTH`, an entry
+/// that cannot be read, files past `MAX_FILES`, a folder that changed while it
+/// was read) makes the result not `complete`.
 pub async fn walk_recycle_photos(
     transport: &Transport,
     sid: &str,
     syno_token: Option<&str>,
-) -> Result<Vec<RecycleItem>, CoreError> {
+) -> Result<RecycleBinContents, CoreError> {
     let mut items: Vec<RecycleItem> = Vec::new();
+    let mut complete = true;
     // DFS stack of (folder_path, depth); the root is depth 0.
     let mut stack: Vec<(String, usize)> = vec![(RECYCLE_PHOTOS_ROOT.to_string(), 0)];
 
     while let Some((folder, depth)) = stack.pop() {
-        let entries = match list_folder(transport, sid, syno_token, &folder).await {
-            Ok(entries) => entries,
+        let entries = match list_folder_counting(transport, sid, syno_token, &folder).await {
+            Ok((entries, whole)) => {
+                complete &= whole;
+                entries
+            }
             Err(ListError::Dsm(FS_NO_SUCH_FILE)) if depth == 0 => {
                 // The recycle root is absent: an empty bin, not a failure.
-                return Ok(Vec::new());
+                return Ok(RecycleBinContents {
+                    items,
+                    complete: true,
+                });
             }
             Err(ListError::Dsm(FS_NO_SUCH_FILE | FS_NO_PERMISSION)) if depth > 0 => {
                 // Tolerate a vanished or unreadable subfolder: skip its subtree.
+                complete = false;
                 continue;
             }
             Err(ListError::Dsm(code)) => return Err(map_file_station_error_code(code)),
@@ -353,9 +400,11 @@ pub async fn walk_recycle_photos(
             if entry.is_dir {
                 if depth < MAX_DEPTH {
                     stack.push((entry.path, depth + 1));
+                } else {
+                    complete = false;
                 }
             } else {
-                push_bounded(
+                complete &= !push_bounded(
                     &mut items,
                     RecycleItem {
                         media_kind: media_kind_from_filename(&entry.name),
@@ -369,26 +418,26 @@ pub async fn walk_recycle_photos(
         }
     }
 
-    keep_newest(&mut items);
-    Ok(items)
+    complete &= !keep_newest(&mut items);
+    Ok(RecycleBinContents { items, complete })
 }
 
 /// Push one walked file, keeping the NEWEST `MAX_FILES` seen so far rather
 /// than the first ones walked: the cap must never hide a fresh deletion behind
 /// a folder of old ones. Trimming at twice the cap keeps memory bounded
-/// without sorting on every push.
-fn push_bounded(items: &mut Vec<RecycleItem>, item: RecycleItem) {
+/// without sorting on every push. Returns whether files were dropped.
+fn push_bounded(items: &mut Vec<RecycleItem>, item: RecycleItem) -> bool {
     items.push(item);
-    if items.len() >= 2 * MAX_FILES {
-        keep_newest(items);
-    }
+    items.len() >= 2 * MAX_FILES && keep_newest(items)
 }
 
 /// Sort newest deletion first (mtime DESC, stable so equal mtimes keep walk
-/// order) and drop everything past `MAX_FILES`.
-fn keep_newest(items: &mut Vec<RecycleItem>) {
+/// order) and drop everything past `MAX_FILES`. Returns whether that was any.
+fn keep_newest(items: &mut Vec<RecycleItem>) -> bool {
+    let dropped = items.len() > MAX_FILES;
     items.sort_by_key(|item| std::cmp::Reverse(item.deleted_at));
     items.truncate(MAX_FILES);
+    dropped
 }
 
 /// Derive the ORIGINAL parent folder a recycled file should be restored into,
@@ -653,9 +702,9 @@ async fn folder_contains(
             None => {}
         }
         let data: FsListData = decode_fs_envelope(&body).map_err(ListError::Core)?;
-        let n = data.files.len() as u32;
-        if data
-            .files
+        let files = data.files.unwrap_or_default();
+        let n = files.len() as u32;
+        if files
             .iter()
             .filter_map(decode_fs_entry)
             .any(|e| e.name == name)
@@ -665,9 +714,7 @@ async fn folder_contains(
         if n < LIST_PAGE_LIMIT {
             return Ok(Some(false));
         }
-        guard
-            .advance(folder, &data.files)
-            .map_err(ListError::Core)?;
+        guard.advance(folder, &files).map_err(ListError::Core)?;
         offset += LIST_PAGE_LIMIT;
     }
 }

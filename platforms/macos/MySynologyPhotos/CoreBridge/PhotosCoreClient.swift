@@ -94,6 +94,11 @@ actor PhotosCoreClient {
     func recycleBinStatus() async throws -> RecycleBinStatus {
         try await remote { try await core.recycleBinStatus() }
     }
+    /// The whole recycle bin in one piece, and whether files are missing in
+    /// that list. For the undo of a delete.
+    func recycleBinContents() async throws -> RecycleBinContents {
+        try await remote { try await core.recycleBinContents() }
+    }
     /// Reads the DSM recycle bin, newest first, windowed by `offset`/`limit`.
     /// A live File Station read (there is no local mirror of the recycle
     /// bin), so it needs a session and makes network calls.

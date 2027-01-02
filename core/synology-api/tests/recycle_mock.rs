@@ -3,7 +3,7 @@ use models::{CoreError, RecycleBinStatus};
 use synology_api::recycle::{
     delete_recycle_item, delete_recycle_item_with_polling, list_recycle_photos, recycle_bin_status,
     recycle_thumbnail, restore_recycle_item, restore_recycle_item_with_polling, trigger_reindex,
-    TaskPolling,
+    walk_recycle_photos, TaskPolling,
 };
 use synology_api::transport::Transport;
 
@@ -1058,6 +1058,180 @@ async fn list_recycle_photos_keeps_the_newest_deletion_past_the_file_cap() {
         items[0]
     );
     assert!(items[1].deleted_at >= items[2].deleted_at);
+}
+
+// --- walk_recycle_photos: is it the whole bin? --------------------------
+
+/// Mocks one folder per entry of `folders` and walks the bin.
+async fn walk(folders: &[(&str, &str)]) -> models::RecycleBinContents {
+    let mut server = mockito::Server::new_async().await;
+    let _mocks: Vec<_> = folders
+        .iter()
+        .map(|(path, body)| mock_list_folder(&mut server, path, body))
+        .collect();
+    walk_recycle_photos(&transport_for(&server), "SID", None)
+        .await
+        .expect("walk ok")
+}
+
+fn fs_list(entries: &str) -> String {
+    format!(r#"{{"success":true,"data":{{"files":[{entries}]}}}}"#)
+}
+
+fn fs_file(folder: &str, name: &str) -> String {
+    format!(
+        r#"{{"isdir":false,"name":"{name}","path":"{folder}/{name}","additional":{{"size":1,"time":{{"mtime":1}}}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn a_bin_that_could_be_read_to_the_end_is_complete() {
+    let root = "/home/#recycle/Photos";
+    let sub = "/home/#recycle/Photos/sub";
+    let bin = walk(&[
+        (root, ROOT_WITH_SUBFOLDER),
+        (sub, &fs_list(&fs_file(sub, "a.jpg"))),
+    ])
+    .await;
+    assert!(bin.complete);
+    assert_eq!(bin.items.len(), 1);
+
+    let bin = walk(&[(root, r#"{"success":false,"error":{"code":408}}"#)]).await;
+    assert!(
+        bin.complete,
+        "a bin that was never used is known to be empty"
+    );
+    assert!(bin.items.is_empty());
+}
+
+#[tokio::test]
+async fn a_bin_with_a_skipped_folder_is_not_complete() {
+    for code in [407, 408] {
+        let bin = walk(&[
+            ("/home/#recycle/Photos", ROOT_WITH_SUBFOLDER),
+            (
+                "/home/#recycle/Photos/sub",
+                &format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#),
+            ),
+        ])
+        .await;
+        assert!(!bin.complete, "code {code}");
+    }
+}
+
+#[tokio::test]
+async fn a_bin_with_an_entry_that_cannot_be_read_is_not_complete() {
+    let root = "/home/#recycle/Photos";
+    for (odd, items) in [
+        (r#"{"isdir":false,"name":"b.jpg"}"#, 1),
+        // Could be a folder with files in it.
+        (r#"{"name":"b","path":"/b","additional":{"size":1}}"#, 2),
+        // Cannot be found by its size.
+        (r#"{"isdir":false,"name":"b.jpg","path":"/b.jpg"}"#, 2),
+    ] {
+        let entries = format!("{},{odd}", fs_file(root, "a.jpg"));
+        let bin = walk(&[(root, &fs_list(&entries))]).await;
+        assert!(!bin.complete, "{odd}");
+        assert_eq!(bin.items.len(), items, "the others are still listed: {odd}");
+    }
+    let bin = walk(&[(root, r#"{"success":true,"data":{}}"#)]).await;
+    assert!(!bin.complete, "no list at all");
+}
+
+/// An entry that goes away between two pages moves another one to a place that
+/// was read already. Also a NAS that gives fewer than asked for.
+#[tokio::test]
+async fn a_bin_that_lists_fewer_entries_than_it_counts_is_not_complete() {
+    let root = "/home/#recycle/Photos";
+    // (entries on both pages, what both pages count)
+    for (entries, totals, complete) in [
+        ([1000, 500], [1500, 1500], true),
+        ([1000, 499], [1500, 1499], false),
+        ([700, 0], [1500, 1500], false),
+    ] {
+        let mut server = mockito::Server::new_async().await;
+        let mut mocks = Vec::new();
+        for page in 0..2usize {
+            let names: Vec<_> = (0..entries[page])
+                .map(|i| fs_file(root, &format!("{page}-{i}.jpg")))
+                .collect();
+            mocks.push(
+                server
+                    .mock("GET", "/webapi/entry.cgi")
+                    .match_query(Matcher::UrlEncoded(
+                        "offset".into(),
+                        (page * 1000).to_string(),
+                    ))
+                    .with_body(format!(
+                        r#"{{"success":true,"data":{{"total":{},"files":[{}]}}}}"#,
+                        totals[page],
+                        names.join(",")
+                    ))
+                    .create_async()
+                    .await,
+            );
+        }
+        let bin = walk_recycle_photos(&transport_for(&server), "SID", None)
+            .await
+            .expect("walk ok");
+        assert_eq!(bin.complete, complete, "{entries:?} of {totals:?}");
+    }
+}
+
+/// Six folders deep is read, the seventh is not.
+#[tokio::test]
+async fn a_bin_with_a_folder_that_is_too_deep_is_not_complete() {
+    for (levels, complete) in [(6, true), (7, false)] {
+        let mut path = "/home/#recycle/Photos".to_string();
+        let mut folders = Vec::new();
+        for level in 1..=levels {
+            let next = format!("{path}/{level}");
+            let entry = format!(r#"{{"isdir":true,"name":"{level}","path":"{next}"}}"#);
+            folders.push((path, fs_list(&entry)));
+            path = next;
+        }
+        let file = fs_list(&fs_file(&path, "deep.jpg"));
+        folders.push((path, file));
+        let folders: Vec<_> = folders
+            .iter()
+            .map(|(path, body)| (path.as_str(), body.as_str()))
+            .collect();
+        let bin = walk(&folders).await;
+        assert_eq!(bin.complete, complete, "{levels} levels");
+        assert_eq!(bin.items.len(), usize::from(complete), "{levels} levels");
+    }
+}
+
+/// Exactly as many files as are kept is still the whole bin, one more is not.
+/// With 10 000 the last ones are dropped during the walk and not at its end.
+#[tokio::test]
+async fn a_bin_with_more_files_than_are_kept_is_not_complete() {
+    let root = "/home/#recycle/Photos";
+    for (files, complete) in [(5000usize, true), (5001, false), (10_000, false)] {
+        let mut server = mockito::Server::new_async().await;
+        let mut mocks = Vec::new();
+        for page in 0..=files / 1000 {
+            let names: Vec<_> = (page * 1000..files.min((page + 1) * 1000))
+                .map(|i| fs_file(root, &format!("{i}.jpg")))
+                .collect();
+            mocks.push(
+                server
+                    .mock("GET", "/webapi/entry.cgi")
+                    .match_query(Matcher::UrlEncoded(
+                        "offset".into(),
+                        (page * 1000).to_string(),
+                    ))
+                    .with_body(fs_list(&names.join(",")))
+                    .create_async()
+                    .await,
+            );
+        }
+        let bin = walk_recycle_photos(&transport_for(&server), "SID", None)
+            .await
+            .expect("walk ok");
+        assert_eq!(bin.complete, complete, "{files} files");
+        assert_eq!(bin.items.len(), 5000, "{files} files");
+    }
 }
 
 // --- R1-11: a timeout names the real cause --------------------------------

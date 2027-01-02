@@ -1831,6 +1831,83 @@ public func FfiConverterTypePlace_lower(_ value: Place) -> RustBuffer {
 
 
 /**
+ * The Photos part of the recycle bin in one piece. `complete` is false when a
+ * file can be in the bin and not in `items`: there are more files than the
+ * core lists, or a folder or an entry could not be read or lies too deep.
+ * An undo that looks for a file by name and size needs a complete list: with
+ * the right file missing, another one can look like the only match.
+ */
+public struct RecycleBinContents {
+    public var items: [RecycleItem]
+    public var complete: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(items: [RecycleItem], complete: Bool) {
+        self.items = items
+        self.complete = complete
+    }
+}
+
+#if compiler(>=6)
+extension RecycleBinContents: Sendable {}
+#endif
+
+
+extension RecycleBinContents: Equatable, Hashable {
+    public static func ==(lhs: RecycleBinContents, rhs: RecycleBinContents) -> Bool {
+        if lhs.items != rhs.items {
+            return false
+        }
+        if lhs.complete != rhs.complete {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(items)
+        hasher.combine(complete)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRecycleBinContents: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RecycleBinContents {
+        return
+            try RecycleBinContents(
+                items: FfiConverterSequenceTypeRecycleItem.read(from: &buf), 
+                complete: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RecycleBinContents, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeRecycleItem.write(value.items, into: &buf)
+        FfiConverterBool.write(value.complete, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRecycleBinContents_lift(_ buf: RustBuffer) throws -> RecycleBinContents {
+    return try FfiConverterTypeRecycleBinContents.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRecycleBinContents_lower(_ value: RecycleBinContents) -> RustBuffer {
+    return FfiConverterTypeRecycleBinContents.lower(value)
+}
+
+
+/**
  * One file recovered from the DSM home recycle bin under
  * `/home/#recycle/Photos/...`, as surfaced by the "real delete" flow.
  *
@@ -3374,6 +3451,31 @@ fileprivate struct FfiConverterSequenceTypeFacet: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFacet.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRecycleItem: FfiConverterRustBuffer {
+    typealias SwiftType = [RecycleItem]
+
+    public static func write(_ value: [RecycleItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRecycleItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RecycleItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RecycleItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRecycleItem.read(from: &buf))
         }
         return seq
     }

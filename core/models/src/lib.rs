@@ -266,6 +266,17 @@ pub struct RecycleItem {
     pub media_kind: MediaKind,
 }
 
+/// The Photos part of the recycle bin in one piece. `complete` is false when a
+/// file can be in the bin and not in `items`: there are more files than the
+/// core lists, or a folder or an entry could not be read or lies too deep.
+/// An undo that looks for a file by name and size needs a complete list: with
+/// the right file missing, another one can look like the only match.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct RecycleBinContents {
+    pub items: Vec<RecycleItem>,
+    pub complete: bool,
+}
+
 /// Whether the DSM recycle bin for user home folders is switched on, as read
 /// from `SYNO.Core.User.Home` `get` (`enable_recycle_bin`). The everyday
 /// delete is only soft while this is on: with it off, a deleted original is

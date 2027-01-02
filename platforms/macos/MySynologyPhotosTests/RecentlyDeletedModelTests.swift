@@ -344,4 +344,17 @@ struct RecentlyDeletedModelTests {
         await model.confirmEmpty()
         #expect(fake.lastEmptyRecentlyDeletedPaths == ["#recycle/b"])
     }
+
+    /// The core stops at 5000 files. Without this the page looks like the whole bin.
+    @Test(arguments: [(4999, false), (5000, true)])
+    func aFullListIsShownAsCutOff(files: Int, cut: Bool) async {
+        let fake = FakePhotosCore()
+        fake.recentlyDeleted = (0..<files).map {
+            RecycleItem(recyclePath: "#recycle/\($0)", filename: "\($0).jpg", deletedAt: 1, fileSize: 1, mediaKind: .photo)
+        }
+        let model = RecentlyDeletedModel(client: PhotosCoreClient(core: fake))
+        await model.load()
+        #expect(model.items.count == files)
+        #expect(model.isTruncated == cut)
+    }
 }

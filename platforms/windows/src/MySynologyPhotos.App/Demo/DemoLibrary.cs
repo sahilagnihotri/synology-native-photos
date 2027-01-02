@@ -259,6 +259,7 @@ internal sealed class DemoCore : IPhotosCore
         lock (_lock) if (favorite) _favorites.UnionWith(assetIds); else _favorites.ExceptWith(assetIds);
     }
     public Task<RecycleItem[]> FetchRecentlyDeleted(uint offset, uint limit) => Task.FromResult(Locked(() => _bin.Skip((int)offset).Take((int)limit).Select(b => b.Item).ToArray()));
+    public Task<RecycleBinContents> RecycleBinContents() => Task.FromResult(new RecycleBinContents(Locked(() => _bin.Select(b => b.Item).ToArray()), true));
     public Task RestoreRecentlyDeleted(string[] recyclePaths)
     {
         lock (_lock)

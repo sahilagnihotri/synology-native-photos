@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use models::{
     Album, ApiCapability, Asset, CertInfo, Connection, CoreError, CrawlProgress, DayCount,
-    DiscoveryCollection, MediaKind, Person, Place, RecycleBinStatus, RecycleItem, SearchFacets,
-    SearchFilters, Session, SessionState, Space, Subject, Tag, ThumbnailData, ThumbnailSize,
-    VideoPlaybackSource,
+    DiscoveryCollection, MediaKind, Person, Place, RecycleBinContents, RecycleBinStatus,
+    RecycleItem, SearchFacets, SearchFilters, Session, SessionState, Space, Subject, Tag,
+    ThumbnailData, ThumbnailSize, VideoPlaybackSource,
 };
 use persistence::Store;
 use sync_engine::crawl::{Crawler, ProgressSink};
@@ -1220,6 +1220,7 @@ impl PhotosCore {
         if asset_ids.is_empty() {
             return Ok(());
         }
+        let asked_by = self.live_account();
         let _lock = self.trash_lock.lock().await;
         let _change = self.recycle_listing.change();
         let mut ids = asset_ids;
@@ -1227,7 +1228,8 @@ impl PhotosCore {
         ids.dedup();
         let (transport, sid, version, syno_token) =
             self.write_call_context(browse_item_api(space), 7)?;
-        let account = self.live_account();
+        self.ensure_account_is_still(&asked_by)?;
+        let account = asked_by;
         // VC-3: ids still queued for a local removal were already deleted on
         // the NAS. Never send them again; apply the queue while the store is
         // here, and stop with no network call when nothing else is left.
@@ -1347,14 +1349,23 @@ impl PhotosCore {
                 return Ok(page);
             }
         }
-        let items =
-            synology_api::walk_recycle_photos(&transport, &sid, syno_token.as_deref()).await?;
+        let items = synology_api::walk_recycle_photos(&transport, &sid, syno_token.as_deref())
+            .await?
+            .items;
         let page = synology_api::recycle_page(&items, offset, limit);
         // A short page is the whole bin, there is nothing left to page.
         if let Some(ticket) = ticket.filter(|_| page.len() == limit as usize) {
             self.recycle_listing.keep(ticket, &sid, items);
         }
         Ok(page)
+    }
+
+    /// Everything `fetch_recently_deleted` lists, read fresh from the NAS in
+    /// one piece, and whether that is the whole recycle bin. For the undo of a
+    /// delete, which must not pick a file from a list with gaps.
+    pub async fn recycle_bin_contents(&self) -> Result<RecycleBinContents, CoreError> {
+        let (transport, sid, syno_token) = self.recycle_call_context()?;
+        synology_api::walk_recycle_photos(&transport, &sid, syno_token.as_deref()).await
     }
 
     /// Whether the DSM recycle bin for user home folders is on, read live
@@ -1389,9 +1400,11 @@ impl PhotosCore {
         for path in &recycle_paths {
             synology_api::ensure_recycle_photos_path(path)?;
         }
+        let asked_by = self.live_account();
         let _lock = self.trash_lock.lock().await;
         let _change = self.recycle_listing.change();
         let (transport, sid, syno_token) = self.recycle_call_context()?;
+        self.ensure_account_is_still(&asked_by)?;
         self.drop_pending_local_deletes();
         let total = recycle_paths.len();
         for (restored, path) in recycle_paths.iter().enumerate() {
@@ -1423,9 +1436,11 @@ impl PhotosCore {
         for path in &recycle_paths {
             synology_api::ensure_recycle_photos_path(path)?;
         }
+        let asked_by = self.live_account();
         let _lock = self.trash_lock.lock().await;
         let _change = self.recycle_listing.change();
         let (transport, sid, syno_token) = self.recycle_call_context()?;
+        self.ensure_account_is_still(&asked_by)?;
         let total = recycle_paths.len();
         for (deleted, path) in recycle_paths.iter().enumerate() {
             synology_api::delete_recycle_item(&transport, &sid, syno_token.as_deref(), path)
@@ -2002,6 +2017,18 @@ impl PhotosCore {
             .expect("live mutex poisoned")
             .as_ref()
             .map(|live| live.account.clone())
+    }
+
+    /// For a call that waited for `trash_lock`: its ids and paths belong to the
+    /// account that was signed in when it was made. Another one has other
+    /// photos under them. Call it once the session to use has been read.
+    fn ensure_account_is_still(&self, asked_by: &Option<String>) -> Result<(), CoreError> {
+        if self.live_account() == *asked_by {
+            return Ok(());
+        }
+        Err(CoreError::Auth {
+            message: "the account changed before this could start, so nothing was done".into(),
+        })
     }
 
     /// Before a restore: apply the queued local removals if the store is
@@ -4800,6 +4827,69 @@ mod core_tests {
         delete.assert_async().await;
     }
 
+    /// A call that waits for its turn must not run as the user who signed in
+    /// meanwhile: the same ids and paths name other photos there.
+    #[tokio::test]
+    async fn a_waiting_delete_or_restore_never_runs_for_the_next_account() {
+        for (action, next, runs) in [
+            ("everyday delete", "bob", false),
+            ("restore", "bob", false),
+            ("permanent delete", "bob", false),
+            ("everyday delete", "alice", true),
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let (_mocks, _) = mock_recycle_bin(&mut server).await;
+            let changes = server
+                .mock("POST", "/webapi/entry.cgi")
+                .match_body(mockito::Matcher::Regex(
+                    "method=delete|CopyMove|FileStation.Delete".into(),
+                ))
+                .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
+                .expect(usize::from(runs))
+                .create_async()
+                .await;
+            let conn = || Connection {
+                host: server.url(),
+                verify_tls: true,
+                pinned_cert_der: None,
+                allow_untrusted_tls: false,
+            };
+            let name = format!("waiting-{}-{next}", action.replace(' ', "-"));
+            let core = core_at(&name);
+            core.login(conn(), "alice".into(), "p".into(), None, None)
+                .await
+                .expect("login alice");
+
+            let held = core.trash_lock.lock().await;
+            let waiting = core.clone();
+            let call = tokio::spawn(async move {
+                let path = vec!["/home/#recycle/Photos/other/x.jpg".to_string()];
+                match action {
+                    "restore" => waiting.restore_recently_deleted(path).await,
+                    "permanent delete" => waiting.empty_recently_deleted(path).await,
+                    _ => waiting.delete_assets(Space::Personal, vec![1]).await,
+                }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            core.sign_out().await.expect("sign out");
+            core.login(conn(), next.into(), "p".into(), None, None)
+                .await
+                .expect("login next");
+            drop(held);
+
+            let result = call.await.unwrap();
+            if runs {
+                result.expect("the same user again");
+            } else {
+                assert!(
+                    matches!(result, Err(CoreError::Auth { .. })),
+                    "{action}: {result:?}"
+                );
+            }
+            changes.assert_async().await;
+        }
+    }
+
     // --- Phase 2b: real delete + recycle-bin facade ---------------------
 
     #[tokio::test]
@@ -5855,6 +5945,29 @@ mod core_tests {
         // The last listing is over, so a stray page is walked for.
         assert_eq!(recycled_names(&core, 2, 2).await, ["2.jpg", "3.jpg"]);
         assert_eq!(walks(), 3);
+    }
+
+    /// MAC-5: the undo of a delete reads the whole bin, never a kept walk, and
+    /// does not disturb a listing that is being paged through.
+    #[tokio::test]
+    async fn recycle_bin_contents_is_read_fresh_and_in_one_piece() {
+        let mut server = mockito::Server::new_async().await;
+        let (_mocks, walks) = mock_recycle_bin(&mut server).await;
+        let walks = || walks.load(std::sync::atomic::Ordering::SeqCst);
+        let core = core_at("recycle-contents");
+        assert!(matches!(
+            core.recycle_bin_contents().await,
+            Err(CoreError::Auth { .. })
+        ));
+        let core = logged_in_core("recycle-contents-in", &server).await;
+        assert_eq!(recycled_names(&core, 0, 2).await, ["0.jpg", "1.jpg"]);
+        let bin = core.recycle_bin_contents().await.expect("contents ok");
+        assert_eq!(walks(), 2);
+        assert_eq!(bin.items.len(), 5);
+        // The folder `other` of this bin is not in the root, so nothing is missing.
+        assert!(bin.complete);
+        assert_eq!(recycled_names(&core, 2, 2).await, ["2.jpg", "3.jpg"]);
+        assert_eq!(walks(), 2, "the listing goes on with its own walk");
     }
 
     /// VF-2: whatever changes the bin or the account drops the kept walk, so

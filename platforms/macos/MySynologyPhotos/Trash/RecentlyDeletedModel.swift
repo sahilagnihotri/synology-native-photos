@@ -27,6 +27,7 @@ final class RecentlyDeletedModel {
     /// Safety cap on how many recycle-bin entries a single load will pull, so
     /// a NAS that somehow keeps returning full pages can never spin this into
     /// an unbounded fetch loop.
+    /// The core lists no more files than the default (`MAX_FILES` in `recycle.rs`).
     private let maxItems: Int
 
     /// The recycle-bin entries, newest first (the order the core returns).
@@ -64,7 +65,7 @@ final class RecentlyDeletedModel {
     /// next account.
     @ObservationIgnored private var pendingEpoch = 0
 
-    init(client: PhotosCoreClient, pageSize: UInt32 = 200, maxItems: Int = 10_000) {
+    init(client: PhotosCoreClient, pageSize: UInt32 = 200, maxItems: Int = 5000) {
         self.client = client
         self.pageSize = pageSize
         self.maxItems = maxItems

@@ -318,23 +318,12 @@ final class DeleteController {
         }
     }
 
-    static let recyclePageSize: UInt32 = 1000
-    /// The core lists no more files than this (`MAX_FILES` in `recycle.rs`).
-    static let recycleMaximum = 5000
-
-    /// The whole bin: it is ordered by the age of the files and not by when
-    /// they were deleted, so a file deleted just now can be on any page. Nil
-    /// when it has more files than are listed: then the right one can be
-    /// missing, and another one with its name would look like the only match.
+    /// Every file in the recycle bin, or nil when the core says that some are
+    /// missing in its list: then the right one can be among those, and another
+    /// one with its name would look like the only match.
     private func recycleBinContents() async throws -> [RecycleItem]? {
-        var all: [RecycleItem] = []
-        while true {
-            let page = try await client.fetchRecentlyDeleted(offset: UInt32(all.count), limit: Self.recyclePageSize)
-            all += page
-            if all.count >= Self.recycleMaximum { return nil }
-            if page.count < Int(Self.recyclePageSize) { break }
-        }
-        return all
+        let bin = try await client.recycleBinContents()
+        return bin.complete ? bin.items : nil
     }
 
     private struct FileKey: Hashable {

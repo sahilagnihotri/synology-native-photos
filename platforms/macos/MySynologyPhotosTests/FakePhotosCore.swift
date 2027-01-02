@@ -63,7 +63,9 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     /// Overrides `fetchRecentlyDeleted` entirely when set (e.g. to simulate a
     /// load failure), taking precedence over `recentlyDeleted`.
     var fetchRecentlyDeletedResult: Result<[RecycleItem], CoreError>?
-    /// Runs inside `fetchRecentlyDeleted`, before it answers.
+    /// What `recycleBinContents` says about its list.
+    var recycleBinIsComplete = true
+    /// Runs inside `fetchRecentlyDeleted` and `recycleBinContents`, before they answer.
     var onFetchRecentlyDeleted: (@MainActor () async -> Void)?
 
     /// When set, `login` only succeeds (skipping the `OtpRequired` path)
@@ -561,6 +563,14 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
             return try window(try fetchRecentlyDeletedResult.get(), offset: offset, limit: limit)
         }
         return try window(recentlyDeleted, offset: offset, limit: limit)
+    }
+
+    /// The same bin in one piece, counted as one more read of it.
+    func recycleBinContents() async throws -> RecycleBinContents {
+        fetchRecentlyDeletedCallCount += 1
+        await onFetchRecentlyDeleted?()
+        return RecycleBinContents(
+            items: try fetchRecentlyDeletedResult?.get() ?? recentlyDeleted, complete: recycleBinIsComplete)
     }
 
     func restoreRecentlyDeleted(recyclePaths: [String]) async throws {

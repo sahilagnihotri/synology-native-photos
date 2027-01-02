@@ -417,16 +417,26 @@ struct DeleteControllerTests {
         #expect(!controller.canUndoDelete)
     }
 
-    /// The core lists the 5000 newest files. The right one can be missing then.
-    @Test func undoRestoresNothingWhenTheBinIsTooBigToListCompletely() async {
+    /// The right file can be the one that is missing, so the only match proves nothing.
+    @Test func undoRestoresNothingFromAListWithGaps() async {
         let (controller, fake) = makeController()
         await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
         await controller.confirmDelete {}
-        fake.recentlyDeleted = (1..<5000).map { recycle("#recycle/\($0)", "\($0).jpg", 1000) }
-            + [recycle("#recycle/a", "a.jpg", 1)]
+        fake.recentlyDeleted = [recycle("#recycle/a", "a.jpg", 1)]
+        fake.recycleBinIsComplete = false
         await controller.undoLastDelete {}
         #expect(fake.restoreRecentlyDeletedCallCount == 0)
         #expect(controller.errorMessage?.contains("Recently Deleted") == true)
+    }
+
+    @Test func noUndoWhenTheListBeforeTheDeleteHadGaps() async {
+        let (controller, fake) = makeController()
+        fake.recycleBinStatusResult = .success(.unknown)
+        fake.recycleBinIsComplete = false
+        await controller.requestDelete(ids: [1])
+        await controller.confirmDelete {}
+        #expect(fake.deletedIds == [1])
+        #expect(!controller.canUndoDelete)
     }
 
     @Test func recyclePathsNeedOneEntryAndOnePhotoPerNameAndSize() {

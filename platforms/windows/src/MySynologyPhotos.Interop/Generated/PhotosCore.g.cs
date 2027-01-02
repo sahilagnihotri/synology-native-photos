@@ -845,6 +845,8 @@ static class _UniFFILib {
 
 
 
+
+
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
         _UniFFILib.uniffiCheckApiChecksums();
@@ -978,6 +980,10 @@ static class _UniFFILib {
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr uniffi_photoscore_fn_method_photoscore_reconcile_delta(IntPtr @ptr,RustBuffer @space
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr uniffi_photoscore_fn_method_photoscore_recycle_bin_contents(IntPtr @ptr
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
@@ -1381,6 +1387,10 @@ static class _UniFFILib {
     );
 
     [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort uniffi_photoscore_checksum_method_photoscore_recycle_bin_contents(
+    );
+
+    [DllImport("photoscore", CallingConvention = CallingConvention.Cdecl)]
     public static extern ushort uniffi_photoscore_checksum_method_photoscore_recycle_bin_status(
     );
 
@@ -1628,6 +1638,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_reconcile_delta();
             if (checksum != 18507) {
                 throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_reconcile_delta` checksum `18507`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_photoscore_checksum_method_photoscore_recycle_bin_contents();
+            if (checksum != 56703) {
+                throw new UniffiContractChecksumException($"MySynologyPhotos.Interop: uniffi bindings expected function `uniffi_photoscore_checksum_method_photoscore_recycle_bin_contents` checksum `56703`, library returned `{checksum}`");
             }
         }
         {
@@ -2276,6 +2292,13 @@ public interface IPhotosCore {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<CrawlProgress> ReconcileDelta(Space @space);
+    /// <summary>
+    /// Everything `fetch_recently_deleted` lists, read fresh from the NAS in
+    /// one piece, and whether that is the whole recycle bin. For the undo of a
+    /// delete, which must not pick a file from a list with gaps.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<RecycleBinContents> RecycleBinContents();
     /// <summary>
     /// Whether the DSM recycle bin for user home folders is on, read live
     /// from the NAS every call (the user can flip it in DSM at any time). The
@@ -3377,6 +3400,33 @@ public class PhotosCore : IPhotosCore, IDisposable {
         (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_rust_buffer(future),
         // Lift
         (result) => FfiConverterTypeCrawlProgress.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+
+    /// <summary>
+    /// Everything `fetch_recently_deleted` lists, read fresh from the NAS in
+    /// one piece, and whether that is the whole recycle bin. For the undo of a
+    /// delete, which must not pick a file from a list with gaps.
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<RecycleBinContents> RecycleBinContents() {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_photoscore_fn_method_photoscore_recycle_bin_contents(thisPtr);
+        }),
+        // Poll
+        (IntPtr future, IntPtr continuation, IntPtr data) => _UniFFILib.ffi_photoscore_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (IntPtr future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_photoscore_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (IntPtr future) => _UniFFILib.ffi_photoscore_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypeRecycleBinContents.INSTANCE.Lift(result),
         // Error
         FfiConverterTypeCoreError.INSTANCE
     );
@@ -5446,6 +5496,43 @@ class FfiConverterTypePlace: FfiConverterRustBuffer<Place> {
             FfiConverterString.INSTANCE.Write(value.@firstLevel, stream);
             FfiConverterString.INSTANCE.Write(value.@secondLevel, stream);
             FfiConverterUInt32.INSTANCE.Write(value.@itemCount, stream);
+    }
+}
+
+
+
+/// <summary>
+/// The Photos part of the recycle bin in one piece. `complete` is false when a
+/// file can be in the bin and not in `items`: there are more files than the
+/// core lists, or a folder or an entry could not be read or lies too deep.
+/// An undo that looks for a file by name and size needs a complete list: with
+/// the right file missing, another one can look like the only match.
+/// </summary>
+public record RecycleBinContents (
+    RecycleItem[] @items,
+    bool @complete
+) {
+}
+
+class FfiConverterTypeRecycleBinContents: FfiConverterRustBuffer<RecycleBinContents> {
+    public static FfiConverterTypeRecycleBinContents INSTANCE = new FfiConverterTypeRecycleBinContents();
+
+    public override RecycleBinContents Read(BigEndianStream stream) {
+        return new RecycleBinContents(
+            @items: FfiConverterSequenceTypeRecycleItem.INSTANCE.Read(stream),
+            @complete: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RecycleBinContents value) {
+        return 0
+            + FfiConverterSequenceTypeRecycleItem.INSTANCE.AllocationSize(value.@items)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.@complete);
+    }
+
+    public override void Write(RecycleBinContents value, BigEndianStream stream) {
+            FfiConverterSequenceTypeRecycleItem.INSTANCE.Write(value.@items, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.@complete, stream);
     }
 }
 

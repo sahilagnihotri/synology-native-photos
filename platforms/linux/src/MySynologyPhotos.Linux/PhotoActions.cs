@@ -70,7 +70,7 @@ public sealed class PhotoActions(MainWindow window, Services services)
     {
         if (Start() is not { } turn) return false;
         var account = services.Delete.Account;
-        IReadOnlyList<Asset> assets = [];
+        DeleteResult result;
         try
         {
             switch (await BeforeAskingAsync(account, CheckAsync, "Preparing to delete..."))
@@ -81,27 +81,23 @@ public sealed class PhotoActions(MainWindow window, Services services)
                 case DeleteCheck.Ask ask:
                     if (!await AskAsync(ask.Title, ask.Message, "Delete")) return false;
                     ShowRunning(account, "Deleting...");
-                    var error = await services.Delete.ConfirmAsync(ask.Request);
+                    result = await services.Delete.ConfirmAsync(ask.Request);
                     if (account != services.Delete.Account) return false; // signed out meanwhile: nobody is there to tell
-                    if (error is not null)
-                    {
-                        window.ShowToast(error, Severity.Error);
-                        LibraryChanged?.Invoke(space, new HashSet<long>()); // a part may be gone
-                        return false;
-                    }
                     break;
                 default: return false;
             }
         }
         finally { End(turn, account); }
-        window.ShowToast(assets.Count == 1 ? "1 item deleted" : $"{assets.Count:N0} items deleted", Severity.Success, CanUndo ? "Undo" : null, Undo);
-        LibraryChanged?.Invoke(space, Ids(assets));
-        return true;
+        var (problem, gone) = result;
+        window.ShowToast(problem ?? (gone.Count == 1 ? "1 item deleted" : $"{gone.Count:N0} items deleted"),
+            problem is null ? Severity.Success : Severity.Error, CanUndo ? "Undo" : null, Undo);
+        LibraryChanged?.Invoke(space, Ids(gone)); // also after a problem: a part may be gone
+        if (result.IsUnclear) _ = services.SyncOf(space).SyncAsync();
+        return problem is null;
 
         async Task<DeleteCheck?> CheckAsync(CancellationToken cancel)
         {
             if (await photos(cancel) is not { Count: > 0 } found || cancel.IsCancellationRequested || account != services.Delete.Account) return null;
-            assets = found;
             return await services.Delete.CheckAsync(space, found);
         }
     }
