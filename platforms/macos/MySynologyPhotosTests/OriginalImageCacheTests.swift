@@ -364,7 +364,59 @@ struct OriginalImageCacheTests {
         #expect(left.isEmpty)
     }
 
-    /// The same for a decode that is still going.
+    /// MAC-20: the Clear Cache button, pressed while a photo downloads, neither
+    /// ends that load nor starts a second download.
+    @MainActor
+    @Test func clearCacheLetsADownloadFinish() async throws {
+        let dir = freshCacheDir()
+        let path = writePNG(width: 80, height: 60), shown = writeBytes(1000)
+        let suite = "clear-cache-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [path, shown] { try? FileManager.default.removeItem(atPath: p) }
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000)
+        try await cache.ingest(cacheKey: "before", preferredFilename: "b.jpg", sourcePath: shown)
+        let counter = CallCounter(), gate = Gate(), begun = Gate()
+        let load = Task {
+            try await cache.fullImage(
+                cacheKey: "k", preferredFilename: "x.png",
+                download: { counter.count += 1; await begun.open(); await gate.pass(); return path })
+        }
+        await begun.pass()
+        let settings = CacheSettingsModel(store: CacheSettingsStore(defaults: defaults), cache: cache)
+        await settings.clearCache()
+        #expect(settings.diskFileCount == 0, "what was there before is gone")
+        await gate.open()
+        #expect(try await load.value?.size.width == 80)
+        #expect(counter.count == 1)
+    }
+
+    /// The same for a file that is being read, such as a video that opens.
+    @Test func clearCacheLeavesAFileInUse() async throws {
+        let dir = freshCacheDir()
+        let path = writeBytes(1000), other = writeBytes(500)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [path, other] { try? FileManager.default.removeItem(atPath: p) }
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_000_000)
+        try await cache.ingest(cacheKey: "o", preferredFilename: "o.mov", sourcePath: other)
+        let size = try await cache.withOriginal(cacheKey: "k", preferredFilename: "x.mov", download: { path }) { url in
+            await cache.clear(keepingWhatLoads: true)
+            #expect(await cache.diskFileCount() == 1)
+            return try Data(contentsOf: url).count
+        }
+        #expect(size == 1000)
+        #expect(await cache.currentDiskUsage() == 1000)
+        await cache.clear(keepingWhatLoads: true)
+        #expect(await cache.diskFileCount() == 0, "nobody reads it any more")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    }
+
+    /// A decode that is still going at sign out keeps nothing either.
     @Test func aReaderThatEndsAfterClearPutsNothingInMemory() async throws {
         let dir = freshCacheDir()
         let path = writePNG(width: 3000, height: 3000)

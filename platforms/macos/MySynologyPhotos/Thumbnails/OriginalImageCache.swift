@@ -103,7 +103,7 @@ actor OriginalImageCache {
     private var downloads: [String: Task<URL, Error>] = [:]
     /// How many tasks read each disk file now. Eviction leaves those alone.
     private var readers: [String: Int] = [:]
-    /// Counts the calls of `clear()`. Work that began before one belongs to the
+    /// Counts the sign outs. Work that began before one belongs to the
     /// previous user and must leave nothing behind.
     private var generation = 0
 
@@ -285,21 +285,24 @@ actor OriginalImageCache {
         return diskOrder.count
     }
 
-    /// Drops every cached original from RAM and disk (sign-out, or the
-    /// Settings "Clear cache" button). Leaves the cache directory in place so
-    /// the next fetch does not have to recreate it. A download or a decode
-    /// that is still going ends with `CancellationError` and stores nothing.
-    func clear() {
-        generation += 1
-        downloads.removeAll()
+    /// Drops every cached original from RAM and disk. Leaves the cache
+    /// directory in place so the next fetch does not have to recreate it.
+    ///
+    /// At sign out nothing may stay: a download or a decode that is still going
+    /// ends with `CancellationError` and stores nothing. With
+    /// `keepingWhatLoads`, for the Clear Cache button, those go on and finish,
+    /// and a file that is being read stays.
+    func clear(keepingWhatLoads: Bool = false) {
+        if !keepingWhatLoads {
+            generation += 1
+            downloads.removeAll()
+        }
         ram.removeAllObjects()
         ensureScanned()
-        for name in diskOrder {
+        for name in diskOrder where !(keepingWhatLoads && readers[name] != nil) {
+            forget(name)
             try? fileManager.removeItem(at: cacheDir.appendingPathComponent(name))
         }
-        diskOrder.removeAll()
-        diskSizes.removeAll()
-        diskTotal = 0
     }
 
     // MARK: - Internals

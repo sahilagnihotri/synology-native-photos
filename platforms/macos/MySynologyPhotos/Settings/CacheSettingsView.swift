@@ -57,7 +57,7 @@ final class CacheSettingsModel {
 
     func clearCache() async {
         guard let cache else { return }
-        await cache.clear()
+        await cache.clear(keepingWhatLoads: true)
         await refreshUsage()
     }
 }
