@@ -105,6 +105,17 @@ struct PhotoSelectionModelTests {
         #expect(model.anchor == 4)
     }
 
+    /// Photo 500 of the library is no start for a range in an album.
+    @Test func aShiftClickInAnotherListStartsThere() {
+        let model = PhotoSelectionModel()
+        model.click(500)
+        model.reset()
+        #expect(model.isEmpty)
+        model.shiftClick(3)
+        #expect(model.selected == [3])
+        #expect(model.anchor == 3)
+    }
+
     @Test func isSelectedReflectsCurrentSet() {
         let model = PhotoSelectionModel()
         model.click(1)

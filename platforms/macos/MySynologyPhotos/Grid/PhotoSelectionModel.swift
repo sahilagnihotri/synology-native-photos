@@ -117,6 +117,13 @@ final class PhotoSelectionModel {
         set([])
     }
 
+    /// The grid shows another list now. The anchor was a place in the old one,
+    /// and a Shift click would select from there to a photo of the new one.
+    func reset() {
+        clear()
+        setAnchor(nil)
+    }
+
     /// True when it is known which photo each selected place stands for. Select
     /// All also takes the ones that are not loaded, and those cannot be followed
     /// to a new place before `identifyRest()`.
