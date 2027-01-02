@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 import PhotosCore
 @testable import MySynologyPhotos
@@ -247,5 +248,26 @@ struct CollectionsControllerTests {
         #expect(offered(true, .personal, .album(id: 5)).canRemoveFromAlbum)
         #expect(!offered(true, .personal, .album(id: 5), ordinary: false).canRemoveFromAlbum)
         #expect(!offered(true, .personal, .person(id: 5)).canRemoveFromAlbum)
+    }
+
+    @Test func theRightClickMenuHasWhatAppliesAndRunsIt() {
+        var ran: [String] = []
+        let actions = PhotoActions(saveCopy: { ran.append("save") }, removeFromFavorites: { ran.append("unfavorite") })
+        let items = actions.menuItems()
+        #expect(items.map(\.title) == ["Save a Copy...", "Remove from Favorites"])
+        for item in items {
+            if let action = item.action { NSApplication.shared.sendAction(action, to: item.target, from: item) }
+        }
+        #expect(ran == ["save", "unfavorite"])
+        #expect(PhotoActions().menuItems().isEmpty)
+    }
+
+    @Test func theGridPutsThemBetweenOpenAndDelete() {
+        let client = PhotosCoreClient(core: FakePhotosCore())
+        let grid = PhotoGridController(
+            dataSource: WindowedDataSource(client: client, space: .personal), cache: ThumbnailCache(client: client), client: client)
+        #expect(grid.makeContextMenu().items.map(\.title) == ["Open", "", "Delete", "Undo Delete"])
+        grid.photoMenuItems = { PhotoActions(saveCopy: {}).menuItems() }
+        #expect(grid.makeContextMenu().items.map(\.title) == ["Open", "", "Save a Copy...", "", "Delete", "Undo Delete"])
     }
 }

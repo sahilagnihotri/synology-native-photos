@@ -632,6 +632,7 @@ struct LibraryView: View {
         // recycle bin has its own view with its own actions and is never this
         // photo grid, so there is no in-trash special case here anymore.
         controller.onDeleteRequested = { _ in requestDeleteSelected() }
+        controller.photoMenuItems = { photoActions.menuItems() }
         // Cmd-Z undoes the most recent delete, restoring those photos from
         // the recycle bin. A safe no-op when there is nothing to undo.
         controller.onUndoDelete = { Task { await undoLastDelete() } }

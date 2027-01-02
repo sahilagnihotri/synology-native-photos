@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PhotosCore
 
@@ -9,6 +10,34 @@ struct PhotoActions {
     var removeFromFavorites: (() -> Void)?
     var addToAlbum: (() -> Void)?
     var removeFromAlbum: (() -> Void)?
+
+    /// What applies now, for the right click menu of the grid.
+    @MainActor
+    func menuItems() -> [NSMenuItem] {
+        let all: [(String, (() -> Void)?)] = [
+            ("Save a Copy...", saveCopy),
+            ("Add to Favorites", addToFavorites),
+            ("Remove from Favorites", removeFromFavorites),
+            ("Add to Album...", addToAlbum),
+            ("Remove from Album", removeFromAlbum),
+        ]
+        return all.compactMap { title, run in run.map { ActionMenuItem(title: title, run: $0) } }
+    }
+}
+
+/// A menu item that runs a closure. It is its own target, which the menu keeps alive.
+private final class ActionMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(chosen(_:)), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used from a nib") }
+
+    @objc private func chosen(_ sender: Any?) { run() }
 }
 
 /// Which of them apply, apart from the view so it can be tested.

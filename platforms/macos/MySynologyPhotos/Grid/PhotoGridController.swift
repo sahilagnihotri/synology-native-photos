@@ -156,6 +156,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// `DeleteController` that remembers the last delete) decides whether
     /// there is anything to undo and performs the restore.
     var onUndoDelete: (() -> Void)?
+    /// More of the right click menu, asked for after the click changed the selection.
+    var photoMenuItems: (() -> [NSMenuItem])?
 
     /// Invoked on Escape when there is nothing to clear at the grid level
     /// beyond the selection itself (detail already handles its own Escape
@@ -957,6 +959,10 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
                 onSelectionChanged?(currentIndex())
             }
         }
+        return makeContextMenu()
+    }
+
+    func makeContextMenu() -> NSMenu {
         let specs = Self.contextMenuItems(selectionCount: selection.count)
         let selectors: [Selector] = [
             #selector(contextOpen(_:)), #selector(contextDelete(_:)), #selector(contextUndoDelete(_:))]
@@ -965,7 +971,13 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         for (i, spec) in specs.enumerated() {
             // A separator sets the everyday Open apart from the destructive
             // Delete / recoverable Undo pair below it.
-            if i == 1 { menu.addItem(.separator()) }
+            if i == 1 {
+                if let more = photoMenuItems?(), !more.isEmpty {
+                    menu.addItem(.separator())
+                    more.forEach(menu.addItem)
+                }
+                menu.addItem(.separator())
+            }
             let item = NSMenuItem(title: spec.title, action: selectors[i], keyEquivalent: i == 0 ? "\r" : "")
             item.target = self
             item.isEnabled = spec.isEnabled
