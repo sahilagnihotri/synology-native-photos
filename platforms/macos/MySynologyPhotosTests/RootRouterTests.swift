@@ -292,6 +292,41 @@ struct LibraryGridHookupTests {
     }
 }
 
+/// The unit tests run inside the real app, which must not open what belongs to
+/// the user.
+@MainActor
+struct TestHostFenceTests {
+    private struct NoRoom: Error {}
+
+    @Test func aTestRunGetsTemporaryFoldersAndANormalLaunchTheUsual() throws {
+        let folder = URL(fileURLWithPath: "/nowhere/temporary")
+        let test = try AppPaths.forThisRun(isUnitTest: true) { folder }
+        #expect(test.dbDir.path == "/nowhere/temporary/db")
+        #expect(test.cacheDir.path == "/nowhere/temporary/cache")
+
+        let normal = try AppPaths.forThisRun(isUnitTest: false) { throw NoRoom() }
+        #expect(normal.dbDir.path.hasSuffix("/Library/Application Support/SynologyNativePhotos/db"))
+        #expect(normal.cacheDir.path.hasSuffix("/Library/Caches/SynologyNativePhotos/cache"))
+    }
+
+    @Test func aTestRunWithoutATemporaryFolderStops() {
+        #expect(throws: NoRoom.self) { try AppPaths.forThisRun(isUnitTest: true) { throw NoRoom() } }
+    }
+
+    @Test func theRunningHostIsInATemporaryFolderAndSignedOut() throws {
+        let env = try #require(AppEnvironment.launched)
+        let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        #expect(env.accountCacheDir.standardizedFileURL.path.hasPrefix(temporary + "/SynologyNativePhotos.testhost."))
+        #expect(env.host.isEmpty)
+        #expect(env.auth.phase == .loggedOut)
+        #expect(env.defaults !== UserDefaults.standard)
+        #expect(UserDefaults.app !== UserDefaults.standard)
+        // The index is beside the cache.
+        let index = env.accountCacheDir.deletingLastPathComponent().appendingPathComponent("db")
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: index.path).isEmpty)
+    }
+}
+
 @MainActor
 struct AppEnvironmentTests {
     /// Ids mean other photos under another account.

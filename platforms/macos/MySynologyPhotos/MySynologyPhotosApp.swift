@@ -5,9 +5,30 @@ import PhotosCore
 /// cache live. Both are per-machine, never synced anywhere: Application
 /// Support for the durable local index, Caches for data the OS is free to
 /// purge under disk pressure and this app can always regenerate from the NAS.
-private struct AppPaths {
+struct AppPaths {
     let dbDir: URL
     let cacheDir: URL
+
+    /// The folders of the user, or for a unit test run new ones in a temporary
+    /// folder. When that cannot be made it throws: a test run must never open
+    /// the index and the cache of the user.
+    static func forThisRun(
+        isUnitTest: Bool = KeychainService.isUnitTestHost,
+        makeTemporaryFolder: () throws -> URL = makeTestFolder
+    ) throws -> AppPaths {
+        guard isUnitTest else { return standard() }
+        let folder = try makeTemporaryFolder()
+        return AppPaths(
+            dbDir: folder.appendingPathComponent("db", isDirectory: true),
+            cacheDir: folder.appendingPathComponent("cache", isDirectory: true))
+    }
+
+    private static func makeTestFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SynologyNativePhotos.testhost.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
+    }
 
     static func standard() -> AppPaths {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -39,6 +60,11 @@ private enum LaunchOutcome {
     case storeFailed(String)
 }
 
+extension AppEnvironment {
+    /// The one the running app opened.
+    fileprivate(set) static var launched: AppEnvironment?
+}
+
 /// Builds the real `AppEnvironment`, guarding `PhotosCore`'s constructor
 /// (Task 32) with `CoreError` rather than trusting it to succeed. Failure
 /// here means the local index/cache directories could not be opened at
@@ -60,11 +86,12 @@ private func makeLaunchOutcome() -> LaunchOutcome {
     let storedHost = KeychainService.isUnitTestHost
         ? ""
         : KeychainSID.loadAccountToRestore(lastSignIn: LoginPreferencesStore.load())?.host ?? ""
-    let paths = AppPaths.standard()
     do {
+        let paths = try AppPaths.forThisRun()
         try paths.ensureDirectoriesExist()
         let core = try PhotosCore(dbDir: paths.dbDir.path, cacheDir: paths.cacheDir.path)
         let env = AppEnvironment(core: core, accountCacheDir: paths.cacheDir, host: storedHost)
+        AppEnvironment.launched = env
         return .ready(env)
     } catch let error as CoreError {
         return .storeFailed(error.userMessage)
@@ -167,7 +194,7 @@ struct MySynologyPhotosApp: App {
         // cache; on a store-open failure there is no live cache and the panel
         // just persists the chosen sizes for next launch.
         Settings {
-            CacheSettingsView(model: CacheSettingsModel(cache: settingsCache))
+            CacheSettingsView(model: CacheSettingsModel(store: CacheSettingsStore(defaults: .app), cache: settingsCache))
         }
     }
 

@@ -22,7 +22,7 @@ final class LoginFormModel {
     let cert: CertApprovalViewModel
 
     // Where prefill gets saved on every submit. The app leaves this at
-    // `.standard`; tests inject an isolated suite so they never touch the
+    // `.app`; tests inject an isolated suite so they never touch the
     // real app's saved login prefill.
     private let defaults: UserDefaults
     /// The account of the sign in before this one, whose session is replaced.
@@ -41,7 +41,7 @@ final class LoginFormModel {
     init(
         auth: AuthStateMachine,
         client: PhotosCoreProtocol,
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = .app,
         prefs: LoginPreferences? = nil
     ) {
         self.auth = auth

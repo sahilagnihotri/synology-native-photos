@@ -34,7 +34,7 @@ enum LoginPreferencesStore {
     /// The insecure TLS toggle is never persisted: it always loads as off,
     /// and any value an older build stored under its key is removed here so
     /// existing installs return to certificate validation.
-    static func load(defaults: UserDefaults = .standard) -> LoginPreferences {
+    static func load(defaults: UserDefaults = .app) -> LoginPreferences {
         defaults.removeObject(forKey: allowUntrustedTlsKey)
         guard defaults.object(forKey: hostKey) != nil else {
             return .empty
@@ -50,7 +50,7 @@ enum LoginPreferencesStore {
     /// Saves `prefs` for the next launch's prefill. `allowUntrustedTls` is
     /// deliberately not written, so the insecure choice cannot outlive the
     /// current login attempt.
-    static func save(_ prefs: LoginPreferences, defaults: UserDefaults = .standard) {
+    static func save(_ prefs: LoginPreferences, defaults: UserDefaults = .app) {
         defaults.set(prefs.host, forKey: hostKey)
         defaults.set(prefs.username, forKey: usernameKey)
         defaults.set(prefs.rememberMe, forKey: rememberMeKey)
@@ -59,7 +59,7 @@ enum LoginPreferencesStore {
     /// Clears every saved prefill value. Used when the user explicitly
     /// wants a clean slate (not currently wired to any UI action, kept for
     /// symmetry with the other stores' `clear`).
-    static func clear(defaults: UserDefaults = .standard) {
+    static func clear(defaults: UserDefaults = .app) {
         defaults.removeObject(forKey: hostKey)
         defaults.removeObject(forKey: usernameKey)
         defaults.removeObject(forKey: rememberMeKey)

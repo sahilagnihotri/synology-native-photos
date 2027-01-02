@@ -54,6 +54,19 @@ enum KeychainService {
     }()
 }
 
+extension UserDefaults {
+    /// What the app remembers. A unit test run has a store of its own, so it
+    /// neither reads nor changes what the user set.
+    static let app: UserDefaults = {
+        guard KeychainService.isUnitTestHost else { return .standard }
+        atexit { UserDefaults.app.removePersistentDomain(forName: UserDefaults.testSuite) }
+        // Without a store of its own the test run must not go on.
+        return UserDefaults(suiteName: testSuite)!
+    }()
+
+    static let testSuite = "se.agnihotri.mysynologyphotos" + KeychainService.testSuffix
+}
+
 enum KeychainError: Error {
     case unexpectedStatus(OSStatus)
     case encodeFailed

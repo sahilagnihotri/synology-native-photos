@@ -172,7 +172,7 @@ final class AppEnvironment {
     /// Where the library keeps how it looks between launches.
     let defaults: UserDefaults
 
-    init(core: PhotosCoreProtocol, accountCacheDir: URL, host: String, defaults: UserDefaults = .standard) {
+    init(core: PhotosCoreProtocol, accountCacheDir: URL, host: String, defaults: UserDefaults = .app) {
         self.defaults = defaults
         let c = PhotosCoreClient(core: core)
         self.client = c
@@ -181,7 +181,7 @@ final class AppEnvironment {
         self.dataSource = WindowedDataSource(client: c, space: .personal, pageSize: 200)
         self.thumbnailCache = ThumbnailCache(client: c)
         self.tempCache = TempFileCache(limit: 24)
-        let cacheSettings = CacheSettingsStore()
+        let cacheSettings = CacheSettingsStore(defaults: defaults)
         self.originalCache = OriginalImageCache(
             cacheDir: accountCacheDir.appendingPathComponent("originals", isDirectory: true),
             ramLimitBytes: cacheSettings.ramLimitBytes,
