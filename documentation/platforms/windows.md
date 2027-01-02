@@ -2,9 +2,10 @@
 
 A WinUI 3 app in C# with the features of the Mac app: library and Shared Space,
 viewer, video, delete with undo and Recently Deleted, albums, people, places,
-subjects, tags, favorites, search, filters, map and the editor. Unlike the Mac app
-it can also make and delete albums, and change what is in them and in Favorites
-(not in shared or smart albums). Design and decisions:
+subjects, tags, favorites, search, filters, map and the editor. Albums
+and favorites can be changed in the personal space, not in shared or smart
+albums. The [table of the README](../../README.md#what-it-can-do) compares the
+three apps. Design and decisions:
 `documentation/plans/done/2026-12-31-windows-app.md`.
 
 Different from the Mac app on purpose:
@@ -22,10 +23,25 @@ Different from the Mac app on purpose:
 | Ctrl+Z | undo the last delete |
 | Ctrl+B | show or hide the sidebar |
 | Delete | delete the selected photos or the open one, after a question |
+| Arrows, Page Up, Page Down, Home, End in the grid | move the selection |
+| Enter or Space in the grid | open the photo |
 | Ctrl+A, Esc in the grid | select all, select none |
 | I in the viewer | show or hide the details |
-| Arrows in the viewer | previous and next photo |
-| Esc or Space in the viewer | back to the grid |
+| Left and right in the viewer | previous and next photo |
+| Plus and minus in the viewer | zoom |
+| Esc in the viewer | back to the grid |
+| Space in the viewer | back to the grid. For a video: play or pause |
+| Arrows, plus and minus on the map | move and zoom |
+| N, then Enter on the map | next marker, open it |
+| Arrows in the editor | move the crop frame or corner that has the focus |
+
+## Saved copies
+
+"Save a copy" asks for a file name for one photo, and for a folder for several.
+In a folder nothing is replaced: a second file becomes "name (2)". A copy gets
+its name only when it is complete. When the app is killed meanwhile, a hidden
+`.part` file or an empty file can stay behind. Up to 100 items can be dragged
+out at a time.
 
 ## Install
 
@@ -55,7 +71,8 @@ with this one key and nothing else. In PowerShell as administrator, with the
   Manager, entries `MySynologyPhotos/...`
 - Index, thumbnails and opened originals: `%LOCALAPPDATA%\MySynologyPhotos`
 
-Signing out removes the session and the copies. Device trust stays: the password
+Signing out removes the session, the index, the thumbnails and the originals. The
+approved certificate and the device trust stay: the password
 alone, without a two-factor code, is then enough to sign in on this PC. Signing
 in once without "Keep me signed in on this PC" removes it. The uninstaller asks whether to
 remove all of it, and it wants the app closed first. The photos on the NAS are

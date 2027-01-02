@@ -6,8 +6,9 @@ everything that touches the system are its own. Design and decisions:
 `documentation/plans/done/2026-12-31-linux-app.md`.
 
 Like the Windows app it draws its own map without streets, and shows a
-certificate it does not know with its fingerprint. The keys are the same too,
-see `windows.md`, and Ctrl+F goes to the search box.
+certificate it does not know with its fingerprint. The keys and the
+rules for saved copies are the same too, see [windows.md](windows.md#keys).
+Ctrl+F goes to the search box.
 
 ## Install
 
@@ -46,6 +47,11 @@ asks for both when it is installed, but `dnf` does not always bring them.
   written to a file.
 - Index, thumbnails and opened originals: `~/.local/share/MySynologyPhotos`,
   readable for the user only.
+
+Signing out removes the session, the index, the thumbnails and the originals. The
+approved certificate and the device trust stay: the password alone is then enough
+to sign in on this PC. Signing in once without "Keep me signed in on this PC"
+removes the device trust.
 
 Removing the package leaves both, because they belong to the user. To remove
 them too, run this before `sudo apt remove mysynologyphotos`, or on Fedora
