@@ -479,6 +479,15 @@ struct LibraryGridHookupTests {
         #expect(library.status.notice == PhotoGridController.selectionLostMessage)
     }
 
+    @Test func aRefusedDragIsSaidOnScreen() async throws {
+        let library = try await HostedLibrary(photos: 12); defer { library.close() }
+        let controller = try await library.controller()
+        #expect(await HostedLibrary.becomes { controller.onDragRefused != nil })
+        #expect(library.status.notice == nil)
+        controller.onDragRefused?()
+        #expect(library.status.notice == PhotoGridController.dragRefusedMessage)
+    }
+
     @Test func theGridTakesTheKeysBackAfterTheViewerButNotFromTheSearchField() async throws {
         let library = try await HostedLibrary(photos: 12); defer { library.close() }
         let controller = try await library.controller()
