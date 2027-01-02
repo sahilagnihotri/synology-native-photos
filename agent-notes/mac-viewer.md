@@ -28,3 +28,13 @@
   bug (SwiftUI updates again then), so it was replaced by one on the view itself.
 - `AVPlayer.rate` is 1 before the file is found good or bad. A video test has to wait
   for `readyToPlay`.
+
+## Crop shapes (UX review 17, presets)
+
+- Free, Original, Square, 4:3, 3:2, 16:9, 3:4, 2:3, 9:16 in the editor's header. The
+  shape turns with the photo: 3:2 becomes 2:3, around the same pixels.
+- Sizes are right to half a pixel a side. Over 8192 pixels on the long side the shape is
+  computed on the smaller picture on screen, so a square can be off by one pixel there.
+- No automated test clicks the menu itself: SwiftUI draws it without an `NSPopUpButton`.
+  The model behind it and the frame on screen are tested.
+- No straighten dial: not in this queue, still open from the review.

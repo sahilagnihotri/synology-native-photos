@@ -226,6 +226,58 @@ struct PhotoEditorModelTests {
         #expect(model.normalizedCrop == CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25))
     }
 
+    // MARK: - Crop shape
+
+    private func pixels(_ model: PhotoEditorModel) -> CGSize {
+        CropRotateMath.pixelCropRect(normalized: model.normalizedCrop, in: model.rotatedImageSize!).size
+    }
+
+    @Test func aShapeFramesAsMuchAsFitsAndFreeKeepsTheFrame() {
+        let (model, _) = makeModel()
+        model.setAspect(.ratio(1, 1))
+        #expect(model.aspect == .free, "there is no photo yet")
+        model.setSourceImage(makeImage(width: 120, height: 80))
+        #expect(model.cropAspect == nil)
+        model.setAspect(.original)
+        #expect(!model.hasEdits)
+        model.setAspect(.ratio(1, 1))
+        #expect(pixels(model) == CGSize(width: 80, height: 80))
+        #expect(model.hasEdits)
+        model.setAspect(.ratio(16, 9))
+        #expect(pixels(model) == CGSize(width: 120, height: 68))
+        model.setAspect(.ratio(9, 16))
+        #expect(pixels(model) == CGSize(width: 45, height: 80))
+        let crop = model.normalizedCrop
+        model.setAspect(.free)
+        #expect(model.normalizedCrop == crop)
+        #expect(model.cropAspect == nil)
+        model.setAspect(.ratio(4, 3))
+        model.resetEdits()
+        #expect(model.aspect == .free && !model.hasEdits)
+    }
+
+    /// A 3:2 frame on a photo that is turned is a 2:3 frame around the same
+    /// pixels, and a corner keeps it. Chosen after the turn, 3:2 is 3:2 on screen.
+    @Test func aShapeIsRightOnATurnedPhoto() throws {
+        let (model, _) = makeModel()
+        model.setSourceImage(makeImage(width: 400, height: 300))
+        model.setAspect(.ratio(3, 2))
+        #expect(pixels(model) == CGSize(width: 400, height: 267))
+        model.rotateRight()
+        #expect(model.aspect == .ratio(2, 3))
+        #expect(pixels(model) == CGSize(width: 267, height: 400))
+        model.normalizedCrop = CropRotateMath.moved(
+            model.normalizedCrop, edges: [.right, .bottom], dx: -0.25, dy: -0.25, aspect: model.cropAspect)
+        let size = pixels(model)
+        #expect(size.height < 400 && abs(size.width * 3 - size.height * 2) <= 2.5, "\(size)")
+        model.setAspect(.ratio(3, 2))
+        #expect(pixels(model) == CGSize(width: 300, height: 200))
+        model.rotateLeft()
+        #expect(pixels(model) == CGSize(width: 200, height: 300))
+        model.setAspect(.original)
+        #expect(model.normalizedCrop == CropRotateMath.fullCrop)
+    }
+
     // MARK: - Keyboard
 
     /// Puts the overlay in a window, goes to each part and presses the right
@@ -436,6 +488,56 @@ struct PhotoEditorSourceLoadTests {
         let data = try #require(jpeg)
         let out = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         return try #require(CGImageSourceCopyPropertiesAtIndex(out, 0, nil) as? [CFString: Any])
+    }
+
+    @Test func theShapesHaveTheirUsualNames() {
+        #expect(CropAspect.all.map(\.title)
+            == ["Free", "Original", "Square", "4:3", "3:2", "16:9", "3:4", "2:3", "9:16"])
+    }
+
+    /// The real editor in a window: an arrow key on a corner keeps the shape.
+    @MainActor
+    @Test func theFrameOnScreenKeepsItsShape() async throws {
+        let src = try writePNG()
+        let (model, _, _, dir) = editor(asset(), src: src)
+        let before = EditorQuitGuard.openEditor
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+            EditorQuitGuard.openEditor = before
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(atPath: src)
+        }
+        window.contentView = NSHostingView(rootView: PhotoEditorView(model: model, onClose: {}, onSaved: {}))
+        window.orderFront(nil)
+        for _ in 0..<500 where !model.canEdit { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.canEdit)
+        model.setAspect(.ratio(1, 1))
+        try await Task.sleep(for: .milliseconds(300))
+        let square = model.normalizedCrop
+
+        // Every part of the frame in turn; only the corners change its size.
+        var sizes: Set<CGFloat> = []
+        for _ in 0..<12 {
+            window.selectNextKeyView(nil)
+            model.normalizedCrop = square
+            try await Task.sleep(for: .milliseconds(50))
+            let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(try #require(NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: left,
+                    charactersIgnoringModifiers: left, isARepeat: false, keyCode: 123)))
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            let crop = model.normalizedCrop
+            #expect(abs(crop.width * 16 - crop.height * 12) < 1e-6, "still square: \(crop)")
+            sizes.insert(crop.width)
+        }
+        #expect(sizes.count > 1, "a corner was among them")
     }
 
     @MainActor

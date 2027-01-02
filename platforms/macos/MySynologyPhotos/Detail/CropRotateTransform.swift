@@ -47,8 +47,10 @@ enum CropRotateMath {
 
         var px = (nMinX * w).rounded(.down)
         var py = (nMinY * h).rounded(.down)
-        var pw = ((nMaxX - nMinX) * w).rounded(.toNearestOrAwayFromZero)
-        var ph = ((nMaxY - nMinY) * h).rounded(.toNearestOrAwayFromZero)
+        // The fractions have tiny errors. Without the nudge a square of exactly
+        // half a pixel could round up on one side and down on the other.
+        var pw = ((nMaxX - nMinX) * w + 1e-4).rounded()
+        var ph = ((nMaxY - nMinY) * h + 1e-4).rounded()
         pw = max(pw, 1)
         ph = max(ph, 1)
         // Keep the rect inside the image after rounding.
@@ -72,19 +74,50 @@ enum CropRotateMath {
     static let minimumCrop: CGFloat = 0.06
 
     /// Moves `edges` of `crop` by (`dx`, `dy`), inside the photo and never
-    /// smaller than `minimumCrop`.
-    static func moved(_ crop: CGRect, edges: Edges, dx: CGFloat, dy: CGFloat) -> CGRect {
+    /// smaller than `minimumCrop`. With an `aspect` (see `CropAspect.fraction`)
+    /// a corner keeps the shape of the frame.
+    static func moved(
+        _ crop: CGRect, edges: Edges, dx: CGFloat, dy: CGFloat, aspect: CGFloat? = nil
+    ) -> CGRect {
         if edges == .all {
             return fromEdges(
                 left: min(max(crop.minX + dx, 0), 1 - crop.width), top: min(max(crop.minY + dy, 0), 1 - crop.height),
                 size: crop.size)
         }
+        if let aspect { return resized(crop, corner: edges, dx: dx, dy: dy, aspect: aspect) }
         var (left, top, right, bottom) = (crop.minX, crop.minY, crop.maxX, crop.maxY)
         if edges.contains(.left) { left = max(min(left + dx, right - minimumCrop), 0) }
         if edges.contains(.right) { right = min(max(right + dx, left + minimumCrop), 1) }
         if edges.contains(.top) { top = max(min(top + dy, bottom - minimumCrop), 0) }
         if edges.contains(.bottom) { bottom = min(max(bottom + dy, top + minimumCrop), 1) }
         return fromEdges(left: left, top: top, size: CGSize(width: right - left, height: bottom - top))
+    }
+
+    /// Moves one corner and keeps both the opposite one and the shape.
+    private static func resized(
+        _ crop: CGRect, corner: Edges, dx: CGFloat, dy: CGFloat, aspect: CGFloat
+    ) -> CGRect {
+        let (isLeft, isTop) = (corner.contains(.left), corner.contains(.top))
+        let most = min(isLeft ? crop.maxX : 1 - crop.minX, (isTop ? crop.maxY : 1 - crop.minY) * aspect)
+        let least = max(minimumCrop, minimumCrop * aspect)
+        // Halfway between what each direction asks for, so that the corner
+        // follows the pointer without a jump.
+        let wanted = (crop.width + (isLeft ? -dx : dx) + (crop.height + (isTop ? -dy : dy)) * aspect) / 2
+        // `most` last: a very long frame has no room for the minimum on both sides.
+        let width = min(max(wanted, least), most)
+        let size = CGSize(width: width, height: width / aspect)
+        return fromEdges(
+            left: isLeft ? crop.maxX - size.width : crop.minX, top: isTop ? crop.maxY - size.height : crop.minY,
+            size: size)
+    }
+
+    /// The largest frame of the shape `aspect`, as near as it can be to where
+    /// `crop` is.
+    static func largest(aspect: CGFloat, near crop: CGRect) -> CGRect {
+        let size = CGSize(width: min(aspect, 1), height: min(1 / aspect, 1))
+        return fromEdges(
+            left: min(max(crop.midX - size.width / 2, 0), 1 - size.width),
+            top: min(max(crop.midY - size.height / 2, 0), 1 - size.height), size: size)
     }
 
     /// The same part of the photo after one more quarter-turn.
@@ -107,6 +140,45 @@ enum CropRotateMath {
     static func outputPixelSize(inputSize: CGSize, steps: Int, normalizedCrop: CGRect) -> CGSize {
         let rotated = rotatedPixelSize(inputSize, steps: steps)
         return pixelCropRect(normalized: normalizedCrop, in: rotated).size
+    }
+}
+
+/// The shape the crop frame is held to.
+enum CropAspect: Hashable {
+    case free, original
+    /// Width to height, in pixels.
+    case ratio(Int, Int)
+
+    static let all: [CropAspect] = [
+        .free, .original, .ratio(1, 1), .ratio(4, 3), .ratio(3, 2), .ratio(16, 9),
+        .ratio(3, 4), .ratio(2, 3), .ratio(9, 16),
+    ]
+
+    var title: String {
+        switch self {
+        case .free: return "Free"
+        case .original: return "Original"
+        case .ratio(1, 1): return "Square"
+        case .ratio(let width, let height): return "\(width):\(height)"
+        }
+    }
+
+    /// The same shape on a photo that made a quarter-turn.
+    var turned: CropAspect {
+        if case .ratio(let width, let height) = self { return .ratio(height, width) }
+        return self
+    }
+
+    /// Width to height of the frame as fractions of a photo of `size`, which
+    /// is how the crop is kept. Nil when any shape goes.
+    func fraction(of size: CGSize) -> CGFloat? {
+        switch self {
+        case .free: return nil
+        case .original: return 1
+        case .ratio(let width, let height):
+            guard size.width > 0, size.height > 0 else { return nil }
+            return CGFloat(width) * size.height / (CGFloat(height) * size.width)
+        }
     }
 }
 

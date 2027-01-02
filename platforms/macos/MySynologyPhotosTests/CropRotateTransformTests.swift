@@ -129,6 +129,89 @@ struct CropRotateTransformTests {
         #expect(crop == CropRotateMath.fullCrop)
     }
 
+    // MARK: - Crop shapes
+
+    private static let sizes = [
+        CGSize(width: 4032, height: 3024), CGSize(width: 3024, height: 4032), CGSize(width: 3001, height: 1999),
+        CGSize(width: 1000, height: 1000), CGSize(width: 8192, height: 611), CGSize(width: 611, height: 8192),
+    ]
+
+    private func expectShape(
+        _ pixels: CGRect, _ aspect: CropAspect, _ size: CGSize, _ comment: Comment
+    ) {
+        guard case .ratio(let w, let h) = aspect else { return }
+        // Each side is a whole number of pixels, at most half a pixel off.
+        let error = abs(pixels.width * CGFloat(h) - pixels.height * CGFloat(w))
+        #expect(error <= CGFloat(w + h) / 2 + 0.01, comment)
+        if w == h { #expect(pixels.width == pixels.height, comment) }
+        #expect(CGRect(origin: .zero, size: size).contains(pixels), comment)
+    }
+
+    @Test func everyShapeIsRightInPixelsForEverySizeAndTouchesTwoSides() throws {
+        for size in Self.sizes {
+            for aspect in CropAspect.all where aspect != .free {
+                let fraction = try #require(aspect.fraction(of: size))
+                let crop = CropRotateMath.largest(aspect: fraction, near: CropRotateMath.fullCrop)
+                let pixels = CropRotateMath.pixelCropRect(normalized: crop, in: size)
+                expectShape(pixels, aspect, size, "\(aspect) of \(size): \(pixels)")
+                #expect(pixels.width == size.width || pixels.height == size.height)
+                #expect(abs(crop.midX - 0.5) < 1e-6 && abs(crop.midY - 0.5) < 1e-6)
+            }
+            #expect(CropRotateMath.largest(
+                aspect: try #require(CropAspect.original.fraction(of: size)), near: CropRotateMath.fullCrop)
+                == CropRotateMath.fullCrop, "the shape of the original is no edit")
+        }
+        #expect(CropAspect.free.fraction(of: Self.sizes[0]) == nil)
+    }
+
+    @Test func aNewShapeStaysNearTheOldFrameAndInside() {
+        let corner = CGRect(x: 0.8, y: 0.1, width: 0.2, height: 0.2)
+        #expect(close(CropRotateMath.largest(aspect: 0.5, near: corner), CGRect(x: 0.5, y: 0, width: 0.5, height: 1)))
+        let middle = CGRect(x: 0.3, y: 0.5, width: 0.2, height: 0.2)
+        #expect(close(CropRotateMath.largest(aspect: 2, near: middle), CGRect(x: 0, y: 0.35, width: 1, height: 0.5)))
+    }
+
+    /// Any drag of any corner, also far outside and across the other corner.
+    @Test func aCornerKeepsTheShapeAndTheOppositeCorner() throws {
+        let corners: [CropRotateMath.Edges] = [[.left, .top], [.right, .top], [.left, .bottom], [.right, .bottom]]
+        for size in Self.sizes {
+            for aspect in CropAspect.all where aspect != .free {
+                let fraction = try #require(aspect.fraction(of: size))
+                let whole = CropRotateMath.largest(aspect: fraction, near: CropRotateMath.fullCrop)
+                let start = CropRotateMath.moved(whole, edges: [.right, .bottom], dx: -0.3, dy: -0.3, aspect: fraction)
+                for corner in corners {
+                    for (dx, dy) in [(0.07, 0.02), (-0.05, 0.03), (0.013, 0), (0, -0.017), (9, 9), (-9, -9), (9, -9)] {
+                        let crop = CropRotateMath.moved(start, edges: corner, dx: dx, dy: dy, aspect: fraction)
+                        let pixels = CropRotateMath.pixelCropRect(normalized: crop, in: size)
+                        expectShape(pixels, aspect, size, "\(aspect) of \(size), \(corner) by \(dx) \(dy): \(pixels)")
+                        #expect(crop.width > 0 && crop.height > 0)
+                        #expect(abs((corner.contains(.left) ? crop.maxX - start.maxX : crop.minX - start.minX)) < 1e-6)
+                        #expect(abs((corner.contains(.top) ? crop.maxY - start.maxY : crop.minY - start.minY)) < 1e-6)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func aCornerWithAShapeFollowsThePointerAndStopsAtTheMinimum() {
+        let crop = CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.2)
+        #expect(close(CropRotateMath.moved(crop, edges: [.right, .bottom], dx: 0.2, dy: 0.1, aspect: 2),
+                      CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.3)))
+        let small = CropRotateMath.minimumCrop
+        #expect(close(CropRotateMath.moved(crop, edges: [.left, .top], dx: 9, dy: 9, aspect: 2),
+                      CGRect(x: 0.6 - 2 * small, y: 0.4 - small, width: 2 * small, height: small)))
+        #expect(close(CropRotateMath.moved(crop, edges: .all, dx: 9, dy: 0, aspect: 2),
+                      CGRect(x: 0.6, y: 0.2, width: 0.4, height: 0.2)))
+    }
+
+    /// 2344.5 pixels on both sides, with the error that fractions have.
+    @Test func aSquareOfHalfAPixelIsStillSquare() {
+        let size = CGSize(width: 3000, height: 4000)
+        let pixels = CropRotateMath.pixelCropRect(
+            normalized: CGRect(x: 0, y: 0, width: 2344.5 / 3000 - 1e-9, height: 2344.5 / 4000 + 1e-9), in: size)
+        #expect(pixels.size == CGSize(width: 2345, height: 2345))
+    }
+
     // MARK: - Real-pixel renderer
 
     private func makeImage(width: Int, height: Int) -> CGImage {

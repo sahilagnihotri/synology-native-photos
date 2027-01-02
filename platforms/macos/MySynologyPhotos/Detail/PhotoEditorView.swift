@@ -33,10 +33,15 @@ struct PhotoEditorView: View {
         onClose: @escaping () -> Void,
         onSaved: @escaping () async -> Void
     ) {
+        self.init(
+            model: PhotoEditorModel(asset: asset, space: space, client: client, originalCache: originalCache),
+            onClose: onClose, onSaved: onSaved)
+    }
+
+    init(model: PhotoEditorModel, onClose: @escaping () -> Void, onSaved: @escaping () async -> Void) {
         self.onClose = onClose
         self.onSaved = onSaved
-        _model = State(initialValue: PhotoEditorModel(
-            asset: asset, space: space, client: client, originalCache: originalCache))
+        _model = State(initialValue: model)
     }
 
     var body: some View {
@@ -91,6 +96,12 @@ struct PhotoEditorView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Picker("Crop Shape", selection: Binding(get: { model.aspect }, set: { model.setAspect($0) })) {
+                ForEach(CropAspect.all, id: \.self) { Text($0.title).tag($0) }
+            }
+            .fixedSize()
+            .disabled(!model.canEdit)
+            .accessibilityIdentifier("editor.aspect")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -122,7 +133,7 @@ struct PhotoEditorView: View {
                                 .frame(width: displayRect.width, height: displayRect.height)
                                 .position(x: displayRect.midX, y: displayRect.midY)
                                 .accessibilityIdentifier("editor.image")
-                            CropOverlay(displayRect: displayRect, crop: $model.normalizedCrop)
+                            CropOverlay(displayRect: displayRect, crop: $model.normalizedCrop, aspect: model.cropAspect)
                                 .disabled(!model.canEdit)
                         }
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -273,6 +284,8 @@ struct CropOverlay: View {
     /// The displayed image rect (container coordinates) the crop sits within.
     let displayRect: CGRect
     @Binding var crop: CGRect
+    /// The shape a corner keeps, see `CropAspect.fraction`.
+    var aspect: CGFloat?
 
     /// The crop at the start of a drag.
     @State private var dragStart: CGRect?
@@ -366,7 +379,8 @@ struct CropOverlay: View {
                 case .upArrow: (0, -1)
                 default: (0, 1)
                 }
-                crop = CropRotateMath.moved(crop, edges: edges, dx: x * Self.keyStep, dy: y * Self.keyStep)
+                crop = CropRotateMath.moved(
+                    crop, edges: edges, dx: x * Self.keyStep, dy: y * Self.keyStep, aspect: aspect)
                 return .handled
             }
             // Global, because the part moves under the pointer.
@@ -377,7 +391,7 @@ struct CropOverlay: View {
                     dragStart = start
                     crop = CropRotateMath.moved(
                         start, edges: edges, dx: value.translation.width / displayRect.width,
-                        dy: value.translation.height / displayRect.height)
+                        dy: value.translation.height / displayRect.height, aspect: aspect)
                 }
                 .onEnded { _ in dragStart = nil })
             .accessibilityElement()

@@ -43,6 +43,9 @@ final class PhotoEditorModel {
     /// top-left origin). The full unit square means "no crop".
     var normalizedCrop: CGRect = CropRotateMath.fullCrop
 
+    /// The shape that the crop frame keeps. Not an edit by itself.
+    private(set) var aspect: CropAspect = .free
+
     /// The decoded original for the screen, at most 8192 pixels on its long
     /// side. Save renders from the file instead. Editing controls are only
     /// meaningful once this is present.
@@ -86,6 +89,17 @@ final class PhotoEditorModel {
         guard let sourceImage else { return nil }
         let size = CGSize(width: sourceImage.width, height: sourceImage.height)
         return CropRotateMath.rotatedPixelSize(size, steps: rotationSteps)
+    }
+
+    /// `aspect` in the terms of `normalizedCrop`. Nil for a free crop.
+    var cropAspect: CGFloat? { rotatedImageSize.flatMap(aspect.fraction(of:)) }
+
+    /// Holds the crop to `newAspect` and frames as much as fits. Free leaves
+    /// the frame as it is.
+    func setAspect(_ newAspect: CropAspect) {
+        guard canEdit else { return }
+        aspect = newAspect
+        if let cropAspect { normalizedCrop = CropRotateMath.largest(aspect: cropAspect, near: normalizedCrop) }
     }
 
     /// Downloads (at most once, see `OriginalImageCache`) and decodes the
@@ -146,6 +160,7 @@ final class PhotoEditorModel {
     private func rotate(clockwise: Bool) {
         guard canEdit else { return }
         rotationSteps += clockwise ? 1 : -1
+        aspect = aspect.turned
         normalizedCrop = CropRotateMath.turned(normalizedCrop, clockwise: clockwise)
     }
 
@@ -154,6 +169,7 @@ final class PhotoEditorModel {
         guard canEdit else { return }
         rotationSteps = 0
         normalizedCrop = CropRotateMath.fullCrop
+        aspect = .free
     }
 
     /// Edits that closing the editor would lose.
