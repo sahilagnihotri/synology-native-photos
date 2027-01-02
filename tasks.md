@@ -9,7 +9,7 @@ Status: queued, in-progress, awaiting-verification, verified, abandoned.
 without asking the main session, because the Xcode project would change under everybody.
 Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or this file.
 
-**Paused on 2027-01-02 at 12:05, usage limit, goes on at 15:44.** Uncommitted Mac files in the
+**Goes on since 15:41 on 2027-01-02.** All clear planned for about 18:30. Uncommitted Mac files in the
 tree belong to the workers below, leave them. REL-1 is tried: the `Makefile` of
 `w/final/repo` in the scratch folder gives an app without paths of the build machine, and no
 change of `rust-toolchain.toml` is needed. A trial Release build of `64c5186` is 1.1.0 (2)
@@ -24,8 +24,9 @@ without `get-task-allow`.
 | mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | awaiting-verification |
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | verified on `29847d4` with the current core: shared 208 and pieces 72 (Debug and Release), screens 128, window 54 checks, 0 skipped. The WinUI app is not compiled (MAC-22) |
 | mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
-| final-review-accounts, final-review-mac | last review of accounts and of the Mac actions | nothing, read only | in-progress |
-| windows-compile | type check of the WinUI app without Windows | nothing in the repo | done: compiles, becomes `scripts/windows/check-app.sh` |
+| final-review-accounts | last review of accounts | nothing, read only | done: ACC-1 to ACC-5 |
+| final-review-mac | last review of the Mac actions, then FR-3, FR-4, FR-6 | `OriginalImageCache.swift`, `GridKeyAction.swift`, `PhotoSelectionModel.swift` and their tests | in-progress |
+| windows-compile | `scripts/windows/check-app.sh` (done, `46319bd`), then ACC-2 in C# | `Auth/SignInModel.cs` and its tests | in-progress |
 | release-prep | what a Mac release needs, draft notes, list to try by hand | nothing in the repo | done, REL-1 and the build are left |
 | docs | all guides in line with the code, second pass after the last fixes | `README.md`, `TLDR.md`, `documentation/` without plans, reviews, research and design, `platforms/windows/README.md`, `scripts/README.md` | in-progress |
 | round-review | read the risky commits of this round | nothing, read only | done, findings below |
@@ -47,6 +48,8 @@ Findings of `round-review`, each a fix before this round counts as done:
 | FR-4 | Space held down closes a photo and opens it again | final-review-mac | in-progress |
 | FR-5 | A drag takes a damaged cached file (older) | nobody | moved to MAC-29 |
 | FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | in-progress |
+| ACC-1 | The Mac forgets the session only after the NAS answered the sign out, so a quit meanwhile signs in again (older) | mac-files | queued |
+| ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | queued |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.

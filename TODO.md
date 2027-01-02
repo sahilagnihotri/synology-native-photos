@@ -83,6 +83,14 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   asks for 2, 4 and 7.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
+- [ ] ACC-3 (low, Mac, found by reading): Undo does not check the account again after it
+  read the recycle bin (`DeleteController.swift`). Somebody would have to sign out and in
+  during that read. At worst a file that the next person deleted comes back.
+- [ ] ACC-4 (low, core, run): a sign out during a sign in leaves a local index without an
+  owner, and each sync then fails until the next sign in or start. No way to do that from
+  the windows is known.
+- [ ] ACC-5 (hardening, core, run): writing `index-clear-due` follows a symbolic link of
+  that name and empties its target. Somebody must first plant it in the folder of the app.
 - [ ] NET-1 (low, Windows and Linux, found by reading): after an undo that fails half
   way, a photo that did come back stays hidden in an open map marker until the map is
   opened again.
