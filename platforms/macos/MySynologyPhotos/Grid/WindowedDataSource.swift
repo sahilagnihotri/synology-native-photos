@@ -321,11 +321,15 @@ final class WindowedDataSource {
     /// Reads a live source to its end, so that its count is the real one. True
     /// at once for a source with a known count. False when a page cannot be
     /// read, the task was cancelled or another source took over.
-    func loadToEnd() async -> Bool {
+    ///
+    /// - Parameter place: stop already when this place has its photo. Without
+    ///   that, a place behind the first page does not exist after a reload.
+    func loadToEnd(orTo place: Int = .max) async -> Bool {
         let asked = generation
-        while isLive, !isAtEnd {
+        while isLive, !isAtEnd, resident[place] == nil {
             // The spare cell after the last known photo is on the next page.
-            let page = pageIndex(for: max(0, totalCount - 1))
+            // After a reload the count is still the old one.
+            let page = totalIsStale ? 0 : pageIndex(for: max(0, totalCount - 1))
             await loadPage(page)
             guard asked == generation, !Task.isCancelled else { return false }
             guard isAtEnd || loadedPages.contains(page) else { return false }

@@ -772,8 +772,19 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
 
     /// Shows the library again after a sync. The selection stays on its
     /// photos, and `moved` lets an open viewer stay on its own. When the new
-    /// state cannot be read, everything stays as it is.
-    func reloadInPlace(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async {
+    /// state cannot be read, everything stays as it is and the answer is false.
+    /// A list that changes while it is read is read again, a few times.
+    func reloadInPlace(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async -> Bool {
+        for _ in 0..<3 {
+            let asked = dataSource.generation
+            if await reloadOnce(viewing: viewing, moved: moved) { return true }
+            // Another source took over and loads by itself.
+            if asked != dataSource.generation { return true }
+        }
+        return false
+    }
+
+    private func reloadOnce(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async -> Bool {
         let isNew = await dataSource.reload(keeping: {
             // A Select All is not followed, see below.
             var photos = selection.isAllShown ? selection.sortedIndices : []
@@ -786,10 +797,11 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             if selection.isAllShown { selection.follow(moves.place(ofPhoto:)) } else { selection.clear() }
             moved(moves)
         })
-        guard isNew else { return }
+        guard isNew else { return false }
         await applySnapshot()
         refreshVisibleCells()
         if diffable != nil { syncSelectionHighlight() }
+        return true
     }
 
     /// Configures the visible cells again from the rows that are loaded now.

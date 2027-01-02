@@ -529,13 +529,16 @@ struct LibraryView: View {
             }
         }
         // The everyday delete confirm, shared verbatim by the grid and the
-        // full-photo detail viewer. On a confirmed
-        // success it closes the detail viewer if it happens to be open (a
-        // no-op for a grid delete, where `detailIndex` is already nil) and
-        // refreshes the current grid so the deleted rows disappear.
+        // full-photo detail viewer. A large delete takes a while and the user
+        // can open or select other photos meanwhile, so only a photo that was
+        // deleted closes the viewer, and the others stay selected.
         .deleteConfirm(deleteController) {
-            detailIndex = nil
+            if let index = detailIndex, let open = env.dataSource.residentItem(at: index)?.id,
+               deleteController.lastDeletedIds.contains(open) { detailIndex = nil }
             if mapClusterAssets != nil {
+                detailIndex = nil
+                // Nobody knows what is gone, so the library has to ask.
+                if deleteController.isOutcomeUnknown { await env.crawl.reconcile(space: env.spaceSelection.current) }
                 // A map cluster is a fixed in-memory snapshot, so a plain grid
                 // refresh would re-serve the just-deleted rows. Prune them from
                 // the cluster set (and the fixed source) instead.
@@ -543,7 +546,7 @@ struct LibraryView: View {
             } else if deleteController.isOutcomeUnknown {
                 await reconcileAndReloadGrid()
             } else {
-                await refreshCurrentGrid()
+                await reloadGrid()
             }
         }
         // The non-destructive crop/rotate editor. Saving there uploads a NEW
@@ -590,7 +593,13 @@ struct LibraryView: View {
                 // One change at a time, as in the grid.
                 guard collections.status.begin() else { return }
                 collections.status.finish()
-                Task { await deleteController.requestDelete([asset], in: env.dataSource.space) }
+                let index = detailIndex
+                Task {
+                    // The arrow keys work while the bin is checked. The
+                    // question must not stand over another photo.
+                    await deleteController.requestDelete(
+                        in: env.dataSource.space, isCurrent: { detailIndex == index }, resolving: { [asset] })
+                }
             },
             // Edit opens the non-destructive crop/rotate editor for this photo.
             // Saving there uploads a NEW photo and leaves the original
@@ -1000,6 +1009,7 @@ struct LibraryView: View {
         await env.dataSource.loadWindow(offset: 0, limit: env.dataSource.pageSize)
         // An open photo stays only when it is still at its place.
         if let index = detailIndex {
+            _ = await env.dataSource.loadToEnd(orTo: index)
             await env.dataSource.ensureLoaded([index])
             if detailIndex == index, env.dataSource.residentItem(at: index)?.id != open { detailIndex = nil }
         }
@@ -1022,15 +1032,17 @@ struct LibraryView: View {
     private func reconcileAndReloadGrid() async {
         lastAutoSyncAt = Date()
         await env.crawl.reconcile(space: env.spaceSelection.current)
-        guard env.dataSource.canReloadInPlace else {
-            await refreshCurrentGrid()
-            return
-        }
-        // When this fails the list changed meanwhile, and the next sync does it.
-        await controller.reloadInPlace(viewing: { detailIndex }, moved: { moves in
+        await reloadGrid()
+    }
+
+    /// Shows the list on screen again, in place where that is possible, so the
+    /// selection and an open photo stay.
+    private func reloadGrid() async {
+        if env.dataSource.canReloadInPlace, await controller.reloadInPlace(viewing: { detailIndex }, moved: { moves in
             // A photo that is gone closes the viewer.
             if let open = detailIndex { detailIndex = moves.place(ofOldPlace: open) }
-        })
+        }) { return }
+        await refreshCurrentGrid()
     }
 
     /// The visible Refresh action for the library, guarded against overlapping
@@ -1056,6 +1068,9 @@ struct LibraryView: View {
     private func autoSyncTick() async {
         guard isLibraryGridRoute else { return }
         guard env.crawl.isComplete else { return }
+        // A list from the NAS cannot be read again in place: every few minutes
+        // it would jump to the top and lose its selection.
+        guard env.dataSource.canReloadInPlace else { return }
         // It would shrink a Select All to the photos that are loaded.
         guard controller.selection.isAllShown else { return }
         guard AutoSyncGate.shouldSync(lastSyncAt: lastAutoSyncAt, now: Date()) else { return }

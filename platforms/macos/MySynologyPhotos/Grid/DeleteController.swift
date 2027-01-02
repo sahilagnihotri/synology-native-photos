@@ -215,7 +215,7 @@ final class DeleteController {
             }
         } catch {
             let reason = (error as? CoreError)?.userMessage ?? "Could not delete the selected items."
-            if case CoreError.Network = error { isOutcomeUnknown = true }
+            isOutcomeUnknown = Self.mayHaveHappened(error)
             if isOutcomeUnknown {
                 errorMessage = reason + " Some of the items may have been deleted. Check Recently Deleted."
             } else if deleted.isEmpty {
@@ -236,6 +236,18 @@ final class DeleteController {
     }
 
     static let partSize = 100
+
+    /// No answer, one that cannot be read, or "some items failed": all or some
+    /// of the photos can be gone. Only a refusal of the NAS is certain, and the
+    /// core words that one with "error code". Should that text change, the
+    /// result is a warning too many.
+    private static func mayHaveHappened(_ error: Error) -> Bool {
+        switch error {
+        case CoreError.Network, CoreError.Decode: return true
+        case CoreError.UnexpectedResponse(let message): return !message.contains("error code")
+        default: return false
+        }
+    }
 
     /// Confirm dialog wording, kept here (not inline in the view) so a test can
     /// pin that the everyday delete says the items are recoverable only when
@@ -283,14 +295,15 @@ final class DeleteController {
     /// caller's library refresh) only after a restore. A thrown error keeps
     /// the undo, so the user can try again.
     func undoLastDelete(onDone: () async -> Void) async {
-        let wanted = lastDeleted
+        // Another delete can finish while the bin is read and replace both.
+        let (wanted, ignored) = (lastDeleted, undoIgnores)
         guard !wanted.isEmpty, !isUndoing else { return }
         isUndoing = true
         defer { isUndoing = false }
         do {
             let bin = try await recycleBinContents() ?? []
             let paths = Self.recyclePathsToRestore(
-                for: wanted, in: bin.filter { !undoIgnores.contains($0.recyclePath) })
+                for: wanted, in: bin.filter { !ignored.contains($0.recyclePath) })
             if !paths.isEmpty { try await client.restoreRecentlyDeleted(recyclePaths: paths) }
             // Not a delete that was made meanwhile.
             if lastDeleted == wanted { lastDeleted = [] }

@@ -895,10 +895,28 @@ struct WindowedDataSourceTests {
         let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: 10)
         await ds.setSearch("dog")
         _ = await ds.loadWindow(offset: 0, limit: 10)
+        // The other one has the same page loaded, so only the change tells.
+        fake.assetsForCollection[.tag(id: 1)] = (0..<35).map { asset(Int64($0)) }
         fake.onSearchCall = {
             fake.onSearchCall = nil
             await ds.setCollection(.tag(id: 1))
+            await ds.loadWindow(offset: 0, limit: 20)
         }
         #expect(await ds.loadToEnd() == false)
+    }
+
+    /// An open photo behind the first page is still there after a reload.
+    @Test func aLiveSourceIsReadOnlyUpToTheOpenPhoto() async {
+        let (ds, fake) = await album(95)
+        await ds.reload()
+        #expect(await ds.loadToEnd(orTo: 25))
+        #expect(ds.residentItem(at: 25)?.id == 25)
+        #expect(ds.residentItem(at: 30) == nil, "no more than needed")
+        // The photo is gone: the whole list is read, and that is the answer.
+        fake.assetsForCollection[.tag(id: 1)] = (0..<12).map { asset(Int64($0)) }
+        await ds.reload()
+        #expect(await ds.loadToEnd(orTo: 25))
+        #expect(ds.residentItem(at: 25) == nil)
+        #expect(ds.totalCount == 12)
     }
 }

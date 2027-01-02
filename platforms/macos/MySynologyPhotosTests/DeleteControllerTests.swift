@@ -63,7 +63,7 @@ struct DeleteControllerTests {
 
     @Test func confirmDeleteFailureSurfacesErrorAndSkipsRefresh() async {
         let (controller, fake) = makeController()
-        fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "no"))
+        fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "unhandled synology error code 105"))
         await controller.requestDelete(ids: [1])
 
         var didRefresh = false
@@ -316,7 +316,11 @@ struct DeleteControllerTests {
 
     @Test func aDeleteThatFailsHalfwayKeepsTheUndoOfWhatIsGone() async {
         let (controller, fake) = makeController()
-        fake.onDeleteAssets = { if $0 == 2 { fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "no")) } }
+        fake.onDeleteAssets = { 
+            if $0 == 2 {
+                fake.deleteAssetsResult = .failure(.UnexpectedResponse(message: "unhandled synology error code 105"))
+            }
+        }
         await controller.requestDelete(ids: (1...250).map(Int64.init))
         var didRefresh = false
         await controller.confirmDelete { didRefresh = true }
@@ -329,9 +333,14 @@ struct DeleteControllerTests {
     }
 
     /// The NAS can go on with a delete whose answer never came.
-    @Test func aDeleteWithoutAnAnswerIsNotCalledFailed() async {
+    @Test(arguments: [
+        CoreError.Network(message: "timed out"),
+        .Decode(message: "write envelope parse failed"),
+        .UnexpectedResponse(message: "write reported 1 per-item error(s) in error_list"),
+    ])
+    func aDeleteWithoutAClearAnswerIsNotCalledFailed(error: CoreError) async {
         let (controller, fake) = makeController()
-        fake.deleteAssetsResult = .failure(.Network(message: "timed out"))
+        fake.deleteAssetsResult = .failure(error)
         await controller.requestDelete(ids: [1])
         var didRefresh = false
         await controller.confirmDelete { didRefresh = true }
@@ -378,6 +387,24 @@ struct DeleteControllerTests {
         await controller.undoLastDelete {}
         #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/b"])
         #expect(controller.errorMessage?.contains("1 item could not be matched") == true)
+    }
+
+    /// The second delete knows the file of the first as one that was in the
+    /// bin before. That must not hide it from the undo that is running.
+    @Test func aDeleteThatFinishesMeanwhileDoesNotSpoilTheUndo() async {
+        let (controller, fake) = makeController()
+        fake.recycleBinStatusResult = .success(.unknown)
+        await controller.requestDelete(ids: [1], filenames: ["a.jpg"])
+        await controller.confirmDelete {}
+        fake.recentlyDeleted = [recycle("#recycle/a", "a.jpg", 1)]
+        fake.onFetchRecentlyDeleted = {
+            fake.onFetchRecentlyDeleted = nil
+            await controller.requestDelete(ids: [2], filenames: ["b.jpg"])
+            await controller.confirmDelete {}
+        }
+        await controller.undoLastDelete {}
+        #expect(fake.lastRestoreRecentlyDeletedPaths == ["#recycle/a"])
+        #expect(controller.lastDeleted.map(\.id) == [2], "the newer delete keeps its undo")
     }
 
     @Test func noUndoWhenItIsNotKnownWhatTheBinHad() async {

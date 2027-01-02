@@ -886,7 +886,7 @@ struct PhotoGridControllerTests {
         fake.assets[.personal]?.insert(asset(500), at: 0)
 
         var open: Int?
-        await controller.reloadInPlace(viewing: { 7 }) { open = $0.place(ofOldPlace: 7) }
+        #expect(await controller.reloadInPlace(viewing: { 7 }) { open = $0.place(ofOldPlace: 7) })
         #expect(open.flatMap { ds.residentItem(at: $0)?.id } == ids[2])
         #expect(await controller.resolveSelection()?.map(\.id) == [ids[0], ids[2]])
         #expect(controller.collectionView.selectionIndexPaths.count == 2)
@@ -900,11 +900,26 @@ struct PhotoGridControllerTests {
         #expect(!controller.selection.isAllShown)
     }
 
+    /// A sync writes to the index while the list is read again. Without a
+    /// second try, photos that an undo brought back stay invisible.
+    @Test(arguments: [1, 99]) func aListThatChangesWhileItIsReadIsReadAgain(changes: Int) async {
+        let (controller, ds, fake) = await pagedController(10, pageSize: 10)
+        var left = changes
+        fake.onFetchAssets = { _ in
+            guard left > 0 else { return }
+            left -= 1
+            fake.assets[.personal]?.append(asset(Int64(500 + left)))
+        }
+        #expect(await controller.reloadInPlace(viewing: { nil }) { _ in } == (changes == 1))
+        #expect(ds.totalCount == (changes == 1 ? 11 : 10))
+        #expect((left > 0) == (changes == 99), "it gives up after a few tries")
+    }
+
     /// Following only the loaded ones would turn "all" into a few.
     @Test func aSyncDropsASelectAllThatIsNotLoaded() async {
         let (controller, _, _) = await pagedController(25, pageSize: 10)
         controller.perform(.selectAll)
-        await controller.reloadInPlace(viewing: { nil }) { _ in }
+        #expect(await controller.reloadInPlace(viewing: { nil }) { _ in })
         #expect(controller.selection.isEmpty)
         #expect(controller.collectionView.selectionIndexPaths.isEmpty)
     }
