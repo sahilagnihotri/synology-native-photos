@@ -17,6 +17,10 @@ Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or th
 | mac-viewer | crop presets and flip, viewer keys, Retry for a video, swipe paging | `Detail/` and its tests | in-progress |
 | mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | awaiting-verification |
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | awaiting-verification |
+| mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
+| final-review-accounts, final-review-mac | last review of accounts and of the Mac actions | nothing, read only | in-progress |
+| windows-compile | type check of the WinUI app without Windows | nothing in the repo | in-progress |
+| release-prep | what a Mac release needs, draft notes, list to try by hand | nothing in the repo | in-progress |
 | round-review | read the risky commits of this round | nothing, read only | done, findings below |
 
 Findings of `round-review`, each a fix before this round counts as done:
@@ -26,9 +30,9 @@ Findings of `round-review`, each a fix before this round counts as done:
 | RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | awaiting-verification (`8f413e3`) |
 | RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, then mac-session | in-progress |
 | RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | awaiting-verification (`c8f1333`, `a30296a`) |
-| RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | queued |
+| RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | in-progress |
 | RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | queued |
-| RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-session | queued |
+| RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
 | RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | in-progress |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
