@@ -66,8 +66,33 @@
 Debug build, fake core, load of the Mac about 32:
 
 * One pinch step 21 to 36 ms, one slider step 18 to 19 ms: over one frame at 60 Hz. The
-  layout object of AppKit places every tile again. A layout of our own could avoid that.
+  cause is the number of days, not of photos, see MAC-25 below.
 * One step of the scrubber 3 to 6 ms, following the top photo 15 ms.
 * Select All 141 ms and its highlight 290 ms, on the main thread, once per Select All.
 * The ids of all photos are known after 2.4 s, in the background. A reload that keeps such
   a selection takes 2.76 s in all. The time with the real core was not measured.
+
+## MAC-25: a faster layout for the zoom, measured and not done. DEFER(MAC-25)
+
+Measured in a small program of its own with empty tiles, 100,000 photos, 1400 by 900 points,
+optimized build. One zoom step with its scroll, median:
+
+| Days with photos | Flow layout (now) | Layout of our own | Compositional layout |
+|---|---|---|---|
+| 1 | 3 ms | 4 ms | 2 ms |
+| 2,500 | 13 to 15 ms | 3 ms | 178 ms |
+| 5,000 | 40 ms | not measured | not measured |
+| 8,000 | 92 to 101 ms | 2 ms | 1,202 ms |
+
+* The time grows faster than the number of days and hardly with the number of photos. A debug
+  build is as slow, as the time is spent inside AppKit. A fixed header size, headers that are
+  not pinned and an invalidation that keeps the header sizes do not help.
+* A layout of our own had the same tile frames (about 184,000 compared, none different), but
+  did not behave the same. AppKit keeps the pinned headers of its own layouts in a floating
+  container, and gives VoiceOver one list per day. With our own layout the headers lie in the
+  scrolled view and those lists come out different. Both would have to be built again, and
+  checked with a real trackpad and with VoiceOver, which was not possible here.
+* The compositional layout has both, but is far slower and slows down scrolling as well
+  (89 ms for 40 points at 2,500 days). It also rounds the frames of tiles.
+* Only a zoom is slow, scrolling is under 1 ms. Worth another look when a real library has
+  more than about 3,000 days with photos.
