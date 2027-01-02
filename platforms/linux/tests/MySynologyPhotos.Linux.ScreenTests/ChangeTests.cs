@@ -692,6 +692,33 @@ public partial class AlbumScreens
         finally { Directory.Delete(folder, recursive: true); }
     });
 
+    /// <summary>Two saves can have the same name while neither file is there yet, and then nobody was asked about replacing.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Only_a_file_that_the_save_window_asked_about_is_replaced(bool asked) => RunHeld(async (s, gates) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mysynologyphotos-saved-").FullName;
+        try
+        {
+            var (picker, target) = (Picker.For(s), Path.Combine(folder, "copy.jpg"));
+            if (asked) File.WriteAllText(target, "other");
+            gates.Hold("DownloadOriginal");
+            s.Click(s.Photos[1]);
+            await s.Click("SaveCopy");
+            picker.File.SetResult(Folder.FileAt(target));
+            await s.Until(() => gates.IsWaiting("DownloadOriginal"), "the original on its way");
+            if (!asked) File.WriteAllText(target, "other");
+            gates.Release("DownloadOriginal");
+            var saved = asked ? target : Path.Combine(folder, "copy (2).jpg");
+            await Toast(s, $"Saved to {saved}");
+            Assert.True(new FileInfo(saved).Length > 100);
+            if (!asked) Assert.Equal("other", File.ReadAllText(target));
+            Assert.Equal(asked ? 1 : 2, Directory.GetFiles(folder).Length);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
+
     /// <summary>The answer to the question for a folder or a file.</summary>
     public class Folder : DispatchProxy
     {

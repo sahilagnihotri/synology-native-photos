@@ -226,13 +226,14 @@ public sealed class PhotoActions(MainWindow window, Services services)
             else folder = (await new FolderPicker(window.AppWindow.Id).PickSingleFolderAsync())?.Path;
             if (folder is null && single is null || account != services.Delete.Account) return;
 
+            var replace = single is not null && File.Exists(single); // the picker asked about that
             for (var i = 0; i < assets.Count; i++)
             {
                 window.ShowToast(assets.Count == 1 ? "Saving..." : $"Saving {i + 1} of {assets.Count}...");
                 var source = await services.Originals.GetAsync(space, assets[i]);
                 if (account != services.Delete.Account) return;
-                if (single is not null) await Task.Run(() => File.Copy(source, single, overwrite: true)); // the picker asked about replacing
-                else await Task.Run(() => OriginalsStore.CopyAsNew(source, folder!, OriginalsStore.CopyName(assets[i])));
+                if (single is not null) single = await Task.Run(() => SafeCopy.To(source, single, replace));
+                else await Task.Run(() => SafeCopy.AsNew(source, folder!, OriginalsStore.CopyName(assets[i])));
                 if (account != services.Delete.Account) return;
             }
             window.ShowToast(assets.Count == 1 ? $"Saved to {single}" : $"{assets.Count:N0} items saved to {folder}", InfoBarSeverity.Success);

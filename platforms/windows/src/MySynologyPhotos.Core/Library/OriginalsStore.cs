@@ -78,25 +78,13 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
             foreach (var asset in assets)
             {
                 var source = await GetAsync(space, asset).ConfigureAwait(false);
-                copies.Add(await Task.Run(() => CopyAsNew(source, folder, CopyName(asset))).ConfigureAwait(false));
+                copies.Add(await Task.Run(() => SafeCopy.AsNew(source, folder, CopyName(asset))).ConfigureAwait(false));
                 lock (_running) if (account != _account) throw new OperationCanceledException("Signed out.");
                 File.SetAttributes(copies[^1], FileAttributes.ReadOnly);
             }
             return copies;
         }
         catch { LocalFiles.TryDeleteFolder(folder); throw; }
-    }
-
-    /// <summary>Never replaces a file that is already there: the second one becomes "name (2)".</summary>
-    public static string CopyAsNew(string source, string folder, string name)
-    {
-        for (var n = 1; ; n++)
-        {
-            var target = Path.Combine(folder, n == 1 ? name : $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
-            if (File.Exists(target)) continue;
-            File.Copy(source, target);
-            return target;
-        }
     }
 
     /// <summary>True when none of them needs a download any more.</summary>

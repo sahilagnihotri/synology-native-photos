@@ -58,9 +58,7 @@ Fixed, each with a test that fails without the fix:
 - "Open in default app": a copy that failed left its folder, perhaps with a part of the photo.
 
 Found by reading only, not fixed and not reproduced:
-- `CopyAsNew` checks for the name and then copies. Two "Save a copy" into one folder at the same
-  time can pick the same name: the second one stops with an error. Nothing is replaced.
-- A "Save a copy" that fails halfway (full disk) can leave a part of the file under its real name.
+- (Both findings about "Save a copy" that stood here are fixed, see "Copies that the user keeps".)
 - An undo that fails halfway reports no restored ids, so a photo that is back stays hidden in the
   open marker until the map is opened again.
 - After a delete without an answer, `SyncAsync` can return a sync that began before the delete. What
@@ -86,3 +84,18 @@ account, a download that ends after a sign out.
 - There are two guards. Without the clear, both ways fail for a photo the user deleted and restored.
   For a photo that a sync missed, both ways fail only when the ids of a sync are remembered as well.
 - An answer about gone photos that comes late can put nothing back: since c8f1333 it is not stored.
+
+## Copies that the user keeps
+
+- `SafeCopy` in the shared Core writes `.<random>.part` in the same folder, flushes it to the disk and
+  only then moves it to its real name. A failure removes that file and no other one.
+- An empty file takes the real name just before the move, because `File.Move` without replacing looks
+  first and then renames on Linux, and two copies can fall into that gap. A kill between those two
+  steps leaves an empty file with the real name. A kill earlier leaves the `.part` file. Nothing cleans up either.
+- A file is replaced only when it was there as the save window closed. One that appears during the
+  download stays, and the copy becomes "name (2)". The message shows the real path.
+- The old file stays whole until the new one is complete. On Linux it keeps its rights, and a link stays a link.
+- Seen failing: partial file kept, written under the real name, name only looked at, old file written
+  over, link replaced, replacing unasked (Core and screen), never replacing.
+- Not tested: a real full disk or kill (a stream that fails stands in for it), and a move that fails
+  after the name was taken. The calls in the Windows app are not compiled.

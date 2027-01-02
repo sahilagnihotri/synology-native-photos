@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using MySynologyPhotos.Library;
 
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("linux")]
 
@@ -20,11 +21,14 @@ public static class PrivateFiles
     /// Copies a photo to where the user wants it. A new file gets the rights that
     /// files of the user normally have, and one that is replaced keeps its own.
     /// </summary>
-    public static void CopyOut(string source, string target)
+    /// <param name="replace">The user was asked about replacing. Else the copy gets another name when this one is taken.</param>
+    /// <returns>Where the copy is.</returns>
+    public static string CopyOut(string source, string target, bool replace)
     {
-        UnixFileMode? mode = File.Exists(target) ? File.GetUnixFileMode(target) : null;
-        File.Copy(source, target, overwrite: true);
-        Share(target, mode);
+        UnixFileMode? mode = replace && File.Exists(target) ? File.GetUnixFileMode(target) : null;
+        var copy = SafeCopy.To(source, target, replace);
+        Share(copy, mode);
+        return copy;
     }
 
     public static void Share(string file, UnixFileMode? mode = null)
