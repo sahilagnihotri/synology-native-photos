@@ -210,7 +210,7 @@ pub struct PhotosCore {
     /// Set when the last drain left removals queued; grid reads then skip
     /// the retry until a hand back or a delete drains again.
     pending_drain_failed: AtomicBool,
-    /// A sign out has not cleared the index yet, because a sync had the store
+    /// A sign out has not cleared the index and the caches yet, because a sync had the store
     /// or because clearing failed. Until it is done no sync starts and nobody
     /// signs in. `clear_marker` keeps it across a restart.
     index_clear_due: Arc<AtomicBool>,
@@ -411,8 +411,8 @@ impl PhotosCore {
     /// absent) cache dir is a no-op, so calling `sign_out` with nothing to
     /// sign out of always succeeds.
     pub async fn sign_out(&self) -> Result<(), CoreError> {
-        // The index goes too, and first, so that a NAS that cannot be reached
-        // does not hold it up. A session that only expired keeps its index, so
+        // The index goes too, and both go first, so that a NAS that cannot be
+        // reached does not hold them up. A session that only expired keeps its index, so
         // this is never called for one. A running sync has the index: it stops
         // at its next page, and `return_store` clears. `Err` means that the
         // clear failed. All else is done then, and the next start and the next
@@ -425,10 +425,10 @@ impl PhotosCore {
         };
         let cleared = self.clear_index();
         if let Some(live) = taken {
+            // Nothing is cleared after this wait: the app may end during it, and
+            // somebody else may be signed in by then.
             let _ = synology_api::logout(&live.transport, &live.session.sid).await;
         }
-        // Clear the per-account caches (local teardown only, nothing on the NAS).
-        self.clear_account_caches();
         cleared
     }
 
@@ -1038,7 +1038,7 @@ impl PhotosCore {
             });
         }
 
-        let (transport, sid, version, syno_token) = {
+        let (transport, sid, version, syno_token, account) = {
             let guard = self.live.lock().expect("live mutex poisoned");
             let live = guard.as_ref().ok_or(CoreError::Auth {
                 message: "not logged in".into(),
@@ -1053,6 +1053,7 @@ impl PhotosCore {
                 live.session.sid.clone(),
                 version,
                 live.session.syno_token.clone(),
+                live.account.clone(),
             )
         };
 
@@ -1067,7 +1068,7 @@ impl PhotosCore {
             syno_token.as_deref(),
         )
         .await?;
-        write_cache_file_atomically(&dir, &path, &bytes)?;
+        self.keep_in_cache(CacheFile::holding(&dir, &bytes)?, &path, &account)?;
         Ok(ThumbnailData {
             cached_path: path.to_string_lossy().into(),
             bytes,
@@ -1096,7 +1097,7 @@ impl PhotosCore {
         unit_id: i64,
         cache_key: String,
     ) -> Result<String, CoreError> {
-        let (transport, sid, version, syno_token) = {
+        let (transport, sid, version, syno_token, account) = {
             let guard = self.live.lock().expect("live mutex poisoned");
             let live = guard.as_ref().ok_or(CoreError::Auth {
                 message: "not logged in".into(),
@@ -1111,6 +1112,7 @@ impl PhotosCore {
                 live.session.sid.clone(),
                 version,
                 live.session.syno_token.clone(),
+                live.account.clone(),
             )
         };
 
@@ -1133,7 +1135,7 @@ impl PhotosCore {
             target.file(),
         )
         .await?;
-        target.persist(&path)?;
+        self.keep_in_cache(target, &path, &account)?;
         Ok(path.to_string_lossy().into())
     }
 
@@ -1597,38 +1599,26 @@ fn same_content(path: &std::path::Path, other: &std::path::Path) -> bool {
 
 /// Removes the cache directory `dir`. On Windows a file that is open in a
 /// viewer cannot be deleted and `remove_dir_all` stops there, so the other
-/// files of the signed out account are then removed one by one.
-fn clear_cache_dir(dir: &std::path::Path) {
-    let _removed = std::fs::remove_dir_all(dir);
-    #[cfg(windows)]
-    if _removed.is_err() {
+/// files of the signed out account are then removed one by one. An error means
+/// that something is left.
+fn clear_cache_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut removed = Ok(());
+    // A thumbnail that arrives right now can put a file into the folder while
+    // it is being removed, so that is tried again.
+    for _ in 0..3 {
+        removed = match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        };
+        if removed.is_ok() {
+            break;
+        }
+        #[cfg(windows)]
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-/// Writes `bytes` to `final_path` atomically: creates `dir` if missing,
-/// writes to a freshly named temp file inside `dir`, then renames it into
-/// place. `rename` within the same directory is atomic on macOS (and POSIX
-/// generally), so any concurrent reader of `final_path` either sees the
-/// complete old file or the complete new file, never a partial write.
-///
-/// This also removes the symlink/TOCTOU risk of writing straight to
-/// `final_path`: the temp file is always a brand-new, uniquely named path (no
-/// pre-existing file or symlink for `create_new` to follow), and `rename`
-/// replaces whatever is at `final_path` wholesale rather than opening and
-/// writing through it, so a symlink planted at `final_path` is atomically
-/// swapped out rather than dereferenced and written into.
-fn write_cache_file_atomically(
-    dir: &std::path::Path,
-    final_path: &std::path::Path,
-    bytes: &[u8],
-) -> Result<(), CoreError> {
-    use std::io::Write;
-    let mut target = CacheFile::create(dir)?;
-    target.file().write_all(bytes).map_err(storage_err)?;
-    target.persist(final_path)
+    removed
 }
 
 fn storage_err(e: std::io::Error) -> CoreError {
@@ -1639,6 +1629,11 @@ fn storage_err(e: std::io::Error) -> CoreError {
 
 /// A new file in a cache dir under a temporary name. `persist` gives it its
 /// final name; dropped before that (an error, a cancelled call), it is removed.
+///
+/// A rename within one directory is atomic, so a reader of the final name sees
+/// the complete old file or the complete new one. The temporary name is always
+/// new (`create_new`), and the rename replaces a symlink at the final name
+/// instead of writing through it.
 struct CacheFile {
     /// `None` only once it is closed.
     file: Option<std::fs::File>,
@@ -1673,6 +1668,14 @@ impl CacheFile {
             file: Some(file),
             tmp_path,
         })
+    }
+
+    /// A new cache file with `bytes` in it.
+    fn holding(dir: &std::path::Path, bytes: &[u8]) -> Result<Self, CoreError> {
+        use std::io::Write;
+        let mut target = CacheFile::create(dir)?;
+        target.file().write_all(bytes).map_err(storage_err)?;
+        Ok(target)
     }
 
     fn file(&mut self) -> &mut std::fs::File {
@@ -2008,7 +2011,7 @@ impl PhotosCore {
             reset
         };
         if reset {
-            self.clear_account_caches();
+            let _ = self.clear_account_caches();
         }
         Ok(identity)
     }
@@ -2034,7 +2037,11 @@ impl PhotosCore {
     /// The clear itself. The caller holds the `store` guard. After a failure it
     /// stays due, also across a restart.
     fn finish_index_clear(&self, store: &Store) -> Result<(), CoreError> {
-        if let Err(e) = store.clear_account() {
+        // The caches are part of it: once the marker is gone, nothing tells the
+        // next start whose files they are. Nobody is signed in yet, because a
+        // sign in waits for this.
+        let caches = self.clear_account_caches();
+        if let Err(e) = store.clear_account().and(caches) {
             tracing::warn!("the local index could not be cleared after a sign out: {e}");
             return Err(e);
         }
@@ -2044,15 +2051,35 @@ impl PhotosCore {
     }
 
     /// Empties the per-account file caches under `cache_dir`: thumbnails and
-    /// downloaded originals. Local files only; best effort, a missing dir is
-    /// fine.
-    fn clear_account_caches(&self) {
-        for name in [THUMBS_DIR, ORIGINALS_DIR] {
-            let dir = std::path::Path::new(&self.cache_dir).join(name);
-            if dir.exists() {
-                clear_cache_dir(&dir);
-            }
+    /// downloaded originals. Local files only; a missing dir is fine. One that
+    /// cannot be emptied does not keep the other from being emptied.
+    fn clear_account_caches(&self) -> Result<(), CoreError> {
+        let [thumbs, originals] = [THUMBS_DIR, ORIGINALS_DIR]
+            .map(|name| clear_cache_dir(&std::path::Path::new(&self.cache_dir).join(name)));
+        thumbs.and(originals).map_err(|e| CoreError::Storage {
+            message: format!("downloaded photos of the previous account could not be removed: {e}"),
+        })
+    }
+
+    /// Gives a downloaded file its name in the cache, unless `account`, which
+    /// asked for it, was signed out meanwhile: its cache is already cleared.
+    /// `live` stays locked for the rename. A sign out drops the session before
+    /// it clears, so the file is either refused here or cleared there.
+    fn keep_in_cache(
+        &self,
+        mut file: CacheFile,
+        path: &std::path::Path,
+        account: &str,
+    ) -> Result<(), CoreError> {
+        // The slow part, before the lock.
+        file.file().sync_all().map_err(storage_err)?;
+        let live = self.live.lock().expect("live mutex poisoned");
+        if live.as_ref().map(|live| live.account.as_str()) != Some(account) {
+            return Err(CoreError::Storage {
+                message: "the account was signed out during the download".into(),
+            });
         }
+        file.persist(path)
     }
 
     /// Puts the `Store` back after `run_with_store`, first applying every
@@ -2267,6 +2294,14 @@ mod tests {
 mod core_tests {
     use super::*;
 
+    fn write_cache_file_atomically(
+        dir: &std::path::Path,
+        final_path: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<(), CoreError> {
+        CacheFile::holding(dir, bytes)?.persist(final_path)
+    }
+
     /// R2-11: on Windows a file held open without delete sharing cannot be
     /// replaced. The same content is a hit; different content is an error.
     #[cfg(windows)]
@@ -2319,14 +2354,14 @@ mod core_tests {
             .open(dir.join("a"))
             .unwrap();
 
-        clear_cache_dir(&dir);
+        assert!(clear_cache_dir(&dir).is_err(), "says that one is left");
         let left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["a"]);
         drop(viewer);
-        clear_cache_dir(&dir);
+        clear_cache_dir(&dir).expect("the viewer is closed");
         assert!(!dir.exists());
     }
 
@@ -3824,6 +3859,178 @@ mod core_tests {
         drop(core);
         let core = core_at(label);
         assert_eq!(core.asset_count(Space::Personal).unwrap(), 1, "only once");
+    }
+
+    /// Puts a thumbnail and an original into the caches of `core`.
+    fn seed_caches(core: &PhotosCore) -> [std::path::PathBuf; 2] {
+        [THUMBS_DIR, ORIGINALS_DIR].map(|name| {
+            let dir = std::path::Path::new(&core.cache_dir).join(name);
+            let file = dir.join("photo-of-a");
+            write_cache_file_atomically(&dir, &file, b"A").unwrap();
+            file
+        })
+    }
+
+    /// The app is quit while the sign out still waits for a NAS that does not
+    /// answer. Nothing of the account may be left for the next one by then.
+    #[tokio::test]
+    async fn quitting_while_the_nas_does_not_answer_the_sign_out_leaves_no_files() {
+        let label = "signout-quit";
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core(label, &server).await;
+        seed_asset(&core, Space::Personal, 1);
+        let files = seed_caches(&core);
+        // Accepts the connection and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        core.live.lock().unwrap().as_mut().unwrap().transport = Transport::new(&connection_to(
+            format!("http://{}", silent.local_addr().unwrap()),
+        ))
+        .unwrap();
+        let limit = std::time::Duration::from_millis(300);
+        let quit = tokio::time::timeout(limit, core.sign_out()).await;
+        assert!(quit.is_err(), "the sign out was still waiting");
+        drop(core);
+
+        let core = core_at(label);
+        let bob = core.login(
+            connection_to(server.url()),
+            "bob".into(),
+            "p".into(),
+            None,
+            None,
+        );
+        bob.await.expect("bob signs in");
+        assert_eq!(core.asset_count(Space::Personal).unwrap(), 0);
+        for file in files {
+            assert!(!file.exists(), "{file:?} is still there");
+        }
+    }
+
+    /// Somebody signs in while the sign out before it still waits for the NAS.
+    /// Their files stay when it ends.
+    #[tokio::test]
+    async fn the_end_of_a_slow_sign_out_keeps_the_files_of_the_next_account() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("signout-slow", &server).await;
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        core.live.lock().unwrap().as_mut().unwrap().transport = Transport::new(&connection_to(
+            format!("http://{}", silent.local_addr().unwrap()),
+        ))
+        .unwrap();
+        let signing_out = tokio::spawn({
+            let core = core.clone();
+            async move { core.sign_out().await }
+        });
+        // Its logout has arrived, so it is waiting for the answer.
+        let (waiting, _) = silent.accept().await.unwrap();
+        let bob = core.login(
+            connection_to(server.url()),
+            "bob".into(),
+            "p".into(),
+            None,
+            None,
+        );
+        bob.await.expect("bob signs in");
+        let files = seed_caches(&core);
+        drop((waiting, silent));
+        signing_out.await.unwrap().expect("sign_out ok");
+        for file in files {
+            assert!(file.exists(), "{file:?} was bob's");
+        }
+    }
+
+    /// Files that cannot be removed: nobody signs in next to them, and the
+    /// next start tries again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn caches_that_cannot_be_removed_keep_the_clear_due() {
+        use std::os::unix::fs::PermissionsExt;
+        let label = "signout-locked-cache";
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        for blocked in [0, 1] {
+            let core = logged_in_core(label, &server).await;
+            let files = seed_caches(&core);
+            let dir = files[blocked].parent().unwrap().to_path_buf();
+            let allow = |mode| {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            allow(0o500);
+            let failed = core.sign_out().await;
+            assert!(
+                matches!(failed, Err(CoreError::Storage { .. })),
+                "{failed:?}"
+            );
+            assert!(core.clear_marker.exists(), "still due");
+            assert!(!files[1 - blocked].exists(), "the other one is cleared");
+            drop(core);
+
+            let core = core_at(label);
+            let sign_in = || {
+                core.login(
+                    connection_to(server.url()),
+                    "bob".into(),
+                    "p".into(),
+                    None,
+                    None,
+                )
+            };
+            assert!(sign_in().await.is_err(), "never silent");
+            assert!(core.live.lock().unwrap().is_none());
+            allow(0o700);
+            drop(core);
+            let core = core_at(label);
+            assert!(!files[blocked].exists());
+            assert!(!core.clear_marker.exists());
+        }
+    }
+
+    /// A thumbnail or an original that arrives after the sign out is not kept.
+    #[tokio::test]
+    async fn a_download_that_ends_after_the_sign_out_is_not_kept() {
+        let mut server = mockito::Server::new_async().await;
+        let _login = mock_login(&mut server).await;
+        let core = logged_in_core("signout-late-download", &server).await;
+        for method in ["get", "download"] {
+            *core.live.lock().unwrap() = None;
+            core.login(
+                connection_to(server.url()),
+                "u".into(),
+                "p".into(),
+                None,
+                None,
+            )
+            .await
+            .expect("login");
+            let signed_out = core.clone();
+            let _reply = server
+                .mock("GET", "/webapi/entry.cgi")
+                .match_query(mockito::Matcher::UrlEncoded("method".into(), method.into()))
+                .with_header("content-type", "image/jpeg")
+                .with_chunked_body(move |w| {
+                    *signed_out.live.lock().unwrap() = None;
+                    signed_out.clear_index().unwrap();
+                    w.write_all(b"LATE")
+                })
+                .create_async()
+                .await;
+            let late = if method == "get" {
+                core.thumbnail(Space::Personal, 1, "ck".into(), ThumbnailSize::Sm)
+                    .await
+                    .map(|t| t.cached_path)
+            } else {
+                core.download_original(Space::Personal, 1, "ck".into())
+                    .await
+            };
+            assert!(matches!(late, Err(CoreError::Storage { .. })), "{late:?}");
+            for name in [THUMBS_DIR, ORIGINALS_DIR] {
+                let dir = std::path::Path::new(&core.cache_dir).join(name);
+                let left = std::fs::read_dir(dir).map_or(0, |files| files.count());
+                assert_eq!(left, 0, "{method} left a file in {name}");
+            }
+        }
     }
 
     /// A downloaded original belongs to the signed in account and must not

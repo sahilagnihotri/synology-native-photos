@@ -32,3 +32,10 @@ A changed doc comment on an exported function changes its UniFFI checksum (`sign
 - `documentation/plans/2027-01-02-account-identity-by-nas.md`. Nothing is built.
 - The reverse case is the worse one and exists today: another NAS at the same LAN address with the same user name, once its certificate is approved, gets the old rows. Item ids are per NAS, so a delete from such a row would reach another photo. Found by reading, not reproduced.
 - What an account without admin rights can read is not documented as far as a web search shows. It has to be measured.
+
+## Review finding on `7f9288e`: files survived a quit during the sign out
+
+- The caches were cleared only after the logout call. An app that was quit while the NAS did not answer left the thumbnails and originals of the old account, and by then nothing said whose they were.
+- Now they are cleared together with the index, before the marker goes, and a cache that cannot be emptied keeps the marker. Nothing is cleared after the logout any more: that could hit the files of the next account.
+- That late clear also caught downloads that were still running at the sign out. They are now refused when they end (`keep_in_cache`).
+- New on Windows: a file that another program holds open, for example a video in a player, makes the clear fail. Then the next sign in fails with a storage error until that program lets go. Before, the file stayed on disk without a word. The repeat of the removal (up to 3 times, for a thumbnail that arrives at that moment) has no test.
