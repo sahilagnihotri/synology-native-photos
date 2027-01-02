@@ -751,6 +751,7 @@
 				08B4FDA3CFBF6BE9BCFDBA02 /* Resources */,
 				A33B61ABE35CAA4528D36A15 /* Frameworks */,
 				2C80B9BFDCB2FBD1B6D5650B /* Embed Frameworks */,
+				3F9D8ED1417AEF7D68D1193E /* License texts */,
 			);
 			buildRules = (
 			);
@@ -829,7 +830,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					6A2067C6F01B5A58C5692C93 = {
 						DevelopmentTeam = 5W67TF3579;
@@ -889,6 +890,30 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		3F9D8ED1417AEF7D68D1193E /* License texts */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../Cargo.lock",
+				"$(SRCROOT)/../../LICENSE",
+				"$(SRCROOT)/../../scripts/macos/licenses.sh",
+			);
+			name = "License texts";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/ThirdPartyNotices.txt",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/RustStandardLibrary.html",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/MySynologyPhotos.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"${SRCROOT}/../../scripts/macos/licenses.sh\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/licenses\"\n";
+		};
 		5000D77313105EE9EBAF1249 /* Generate GitVersion.swift */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

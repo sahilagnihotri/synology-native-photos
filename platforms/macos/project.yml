@@ -58,6 +58,7 @@ targets:
     platform: macOS
     sources:
       - path: MySynologyPhotos
+        excludes: ["**/.claude", ".claude"]
       # Generated at build time by the preBuildScript below. Referenced by
       # an explicit path (not a directory glob) and marked optional so
       # `xcodegen generate` still succeeds on a clean checkout where this
@@ -82,6 +83,21 @@ targets:
         # only rewrites the file (and thus triggers a recompile) when the SHA
         # actually changed.
         basedOnDependencyAnalysis: false
+    postBuildScripts:
+      # Runs before signing, so the texts are covered by the signature. Settings
+      # shows its button for them only when the file is there.
+      - name: "License texts"
+        script: |
+          "${SRCROOT}/../../scripts/macos/licenses.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/licenses"
+        shell: /bin/bash
+        inputFiles:
+          - "$(SRCROOT)/../../Cargo.lock"
+          - "$(SRCROOT)/../../LICENSE"
+          - "$(SRCROOT)/../../scripts/macos/licenses.sh"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/ThirdPartyNotices.txt"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/RustStandardLibrary.html"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/licenses/MySynologyPhotos.txt"
     dependencies:
       - target: PhotosCore
         embed: true
@@ -133,6 +149,7 @@ targets:
     platform: macOS
     sources:
       - path: MySynologyPhotosTests
+        excludes: ["**/.claude", ".claude"]
     dependencies:
       - target: MySynologyPhotos
       - target: PhotosCore
@@ -147,6 +164,7 @@ targets:
     platform: macOS
     sources:
       - path: MySynologyPhotosUITests
+        excludes: ["**/.claude", ".claude"]
     dependencies:
       - target: MySynologyPhotos
       - target: PhotosCore
