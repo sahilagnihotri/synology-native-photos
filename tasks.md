@@ -35,6 +35,11 @@ Findings of `round-review`, each a fix before this round counts as done:
 | RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | queued |
 | RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
 | RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | in-progress |
+| FR-1 | A drag of a large selection leaves out photos that are not loaded, without a word (older) | mac-grid | queued |
+| FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | queued |
+| FR-3 | Each zoom step can decode the large picture again (older) | final-review-mac | in-progress |
+| FR-4 | Space held down closes a photo and opens it again | final-review-mac | in-progress |
+| FR-5 | A drag takes a damaged cached file (older) | final-review-mac | in-progress |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.
