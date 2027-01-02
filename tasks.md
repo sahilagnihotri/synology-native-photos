@@ -21,6 +21,7 @@ Workers commit only their own paths and do not touch `TODO.md`, `Fixed.md` or th
 | final-review-accounts, final-review-mac | last review of accounts and of the Mac actions | nothing, read only | in-progress |
 | windows-compile | type check of the WinUI app without Windows | nothing in the repo | in-progress |
 | release-prep | what a Mac release needs, draft notes, list to try by hand | nothing in the repo | in-progress |
+| docs | all guides in line with the code, second pass after the last fixes | `README.md`, `TLDR.md`, `documentation/` without plans, reviews, research and design, `platforms/windows/README.md`, `scripts/README.md` | in-progress |
 | round-review | read the risky commits of this round | nothing, read only | done, findings below |
 
 Findings of `round-review`, each a fix before this round counts as done:
