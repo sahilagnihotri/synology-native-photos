@@ -94,3 +94,24 @@ struct DiscoveryTile: Identifiable, Hashable {
         collection = .album(id: album.id)
     }
 }
+
+extension DiscoveryTile {
+    /// An album the user can put photos in, take them out of, and delete. A
+    /// smart album fills itself, a shared one shows its photos to others.
+    var canChange: Bool {
+        guard case .album = collection else { return false }
+        return !isSmart && !isShared
+    }
+
+    private static let albumPage: UInt32 = 500
+
+    /// All albums, also past the first page.
+    static func allAlbums(_ client: PhotosCoreClient) async throws -> [DiscoveryTile] {
+        var all: [DiscoveryTile] = []
+        while true {
+            let page = try await client.fetchAlbums(offset: UInt32(all.count), limit: albumPage)
+            all += page.map(DiscoveryTile.init(album:))
+            if page.count < Int(albumPage) { return all }
+        }
+    }
+}

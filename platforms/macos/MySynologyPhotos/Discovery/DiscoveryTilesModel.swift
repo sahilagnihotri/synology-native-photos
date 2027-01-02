@@ -25,6 +25,8 @@ final class DiscoveryTilesModel {
     let kind: DiscoveryKind
     private(set) var tiles: [DiscoveryTile] = []
     private(set) var route: DiscoveryTilesRoute = .loading
+    /// A slow older answer must not replace a newer one.
+    @ObservationIgnored private var loads = 0
 
     /// Ceiling on how many rows a single fetch asks for. Discovery
     /// collections are not expected to run into the tens of thousands the
@@ -41,6 +43,8 @@ final class DiscoveryTilesModel {
     /// Fetches (or re-fetches) the tile list from the core. Always a live
     /// network call; there is no local cache to fall back to first.
     func load() async {
+        loads += 1
+        let load = loads
         route = .loading
         do {
             let fetched: [DiscoveryTile]
@@ -54,11 +58,13 @@ final class DiscoveryTilesModel {
             case .tags:
                 fetched = try await client.fetchTags(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(tag:))
             case .albums:
-                fetched = try await client.fetchAlbums(offset: 0, limit: Self.fetchLimit).map(DiscoveryTile.init(album:))
+                fetched = try await DiscoveryTile.allAlbums(client)
             }
+            guard load == loads else { return }
             tiles = fetched
             route = fetched.isEmpty ? .empty : .tiles
         } catch {
+            guard load == loads else { return }
             tiles = []
             route = .failed(message: Self.message(for: error))
         }

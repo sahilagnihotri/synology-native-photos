@@ -1,0 +1,93 @@
+import Testing
+import PhotosCore
+@testable import MySynologyPhotos
+
+/// Waits until something became true, so no test depends on a fixed time.
+@MainActor
+func waitUntil(_ condition: () -> Bool) async {
+    for _ in 0..<2000 where !condition() { try? await Task.sleep(for: .milliseconds(1)) }
+    #expect(condition())
+}
+
+/// Holds a step until the test opens it.
+@MainActor
+final class Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var isOpen = false
+    var isWaiting: Bool { !waiting.isEmpty }
+    func pass() async {
+        if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+    }
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
+func testPhoto(_ id: Int64, _ name: String = "a.jpg", space: Space = .personal, kind: MediaKind = .photo) -> Asset {
+    Asset(id: id, unitId: id + 10_000, cacheKey: "v\(id)", filename: name, mediaKind: kind,
+          takenAt: nil, addedAt: nil, width: nil, height: nil, fileSize: nil, space: space, serverVersion: nil)
+}
+
+@MainActor
+struct ActionStatusTests {
+    @Test func aSecondActionIsRefusedAndTheUserIsTold() {
+        let status = ActionStatus(account: { 1 })
+        #expect(status.begin())
+        #expect(!status.begin())
+        #expect(status.notice == ActionStatus.busyMessage)
+        status.finish()
+        #expect(status.begin())
+        #expect(status.notice == nil)
+    }
+
+    @Test func aSlowLoadIsShownAndCanBeCancelled() async {
+        let status = ActionStatus(account: { 1 }, loadDelay: .zero), gate = Gate()
+        #expect(status.begin())
+        let load = Task { await status.load { await gate.pass(); return [testPhoto(1)] } }
+        await waitUntil { status.working == ActionStatus.loadingText && status.canCancel }
+        status.cancel()
+        // The gate is still closed: a cancel does not wait for the NAS.
+        #expect(await load.value == nil)
+        #expect(status.working == nil && !status.canCancel)
+        #expect(status.errorMessage == nil)
+        gate.open()
+    }
+
+    @Test func aQuickLoadIsNotShown() async {
+        let status = ActionStatus(account: { 1 }, loadDelay: .seconds(20))
+        _ = status.begin()
+        var seen: String?
+        let photos = await status.load { await Task.yield(); seen = status.working; return [testPhoto(1)] }
+        #expect(photos?.count == 1)
+        #expect(seen == nil)
+    }
+
+    @Test func aListThatChangedIsSaid() async {
+        let status = ActionStatus(account: { 1 })
+        _ = status.begin()
+        #expect(await status.load { nil } == nil)
+        #expect(status.errorMessage == ActionStatus.listChangedMessage)
+    }
+
+    @Test func nothingIsSaidAfterTheAccountChanged() async {
+        var account = 1
+        let status = ActionStatus(account: { account })
+        _ = status.begin()
+        #expect(await status.load { account = 2; return nil } == nil)
+        #expect(status.errorMessage == nil)
+    }
+
+    @Test func aSignOutEndsTheStepAndRefusesNewActions() async {
+        let status = ActionStatus(account: { 1 }), gate = Gate()
+        _ = status.begin()
+        let load = Task { await status.load { await gate.pass(); return [testPhoto(1)] } }
+        await waitUntil { gate.isWaiting }
+        status.signedOut()
+        #expect(await load.value == nil)
+        #expect(!status.begin())
+        #expect(status.notice == nil && status.errorMessage == nil && status.working == nil)
+        gate.open()
+    }
+}

@@ -68,4 +68,23 @@ struct DiscoveryTilesModelTests {
         await model.load()
         #expect(model.route == .tiles)
     }
+
+    private func album(_ id: Int64, smart: Bool = false, shared: Bool = false) -> Album {
+        Album(id: id, name: "A\(id)", itemCount: 1, coverCacheKey: nil, coverUnitId: nil, isShared: shared, isSmart: smart, space: .personal)
+    }
+
+    @Test func albumsAfterTheFirstPageAreLoadedToo() async {
+        let fake = FakePhotosCore()
+        fake.liveAlbumsResult = .success((1...501).map { album($0) })
+        let model = DiscoveryTilesModel(client: PhotosCoreClient(core: fake), kind: .albums)
+        await model.load()
+        #expect(model.tiles.count == 501)
+    }
+
+    @Test func onlyAnOrdinaryAlbumCanBeChanged() {
+        #expect(DiscoveryTile(album: album(1)).canChange)
+        #expect(!DiscoveryTile(album: album(1, smart: true)).canChange)
+        #expect(!DiscoveryTile(album: album(1, shared: true)).canChange)
+        #expect(!DiscoveryTile(tag: Tag(id: 1, name: "t", itemCount: 1)).canChange)
+    }
 }

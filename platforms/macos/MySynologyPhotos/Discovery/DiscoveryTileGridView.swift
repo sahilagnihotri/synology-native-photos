@@ -15,6 +15,8 @@ import PhotosCore
 struct DiscoveryTileGridView: View {
     let model: DiscoveryTilesModel
     let cache: DiscoveryCoverCache
+    /// Offered in the menu of an album that can be changed.
+    var onDeleteAlbum: ((DiscoveryTile) -> Void)?
     let onSelectCollection: (DiscoveryCollection) -> Void
 
     private let columns = [GridItem(.adaptive(minimum: 140, maximum: 200), spacing: 16)]
@@ -35,6 +37,11 @@ struct DiscoveryTileGridView: View {
                             DiscoveryTileView(tile: tile, cache: cache) {
                                 if let collection = tile.collection {
                                     onSelectCollection(collection)
+                                }
+                            }
+                            .contextMenu {
+                                if let onDeleteAlbum, tile.canChange {
+                                    Button("Delete Album...", role: .destructive) { onDeleteAlbum(tile) }
                                 }
                             }
                         }
@@ -94,8 +101,8 @@ private struct DiscoveryTileView: View {
         .disabled(!isSelectable)
         .opacity(isSelectable ? 1.0 : 0.6)
         .accessibilityIdentifier("discovery.tile.\(tile.id)")
-        .task {
-            guard let unitId = tile.coverUnitId else { return }
+        .task(id: tile.coverUnitId) {
+            guard let unitId = tile.coverUnitId else { cover = nil; return }
             cover = await cache.cover(unitId: unitId, cacheKey: tile.coverCacheKey)
         }
     }

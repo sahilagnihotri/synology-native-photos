@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+import PhotosCore
+@testable import MySynologyPhotos
+
+/// Files only in a temporary folder of its own.
+@MainActor
+final class SaveCopyTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("savecopy-\(UUID().uuidString)")
+    private var folder: URL { root.appendingPathComponent("target") }
+    private var cache: URL { root.appendingPathComponent("cache") }
+
+    init() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("cache"), withIntermediateDirectories: true)
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func files(_ url: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted() }
+    private func text(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+    private func downloaded(_ asset: Asset) throws -> String {
+        let file = cache.appendingPathComponent("orig-\(asset.id)")
+        try "photo \(asset.id)".write(to: file, atomically: true, encoding: .utf8)
+        return file.path
+    }
+
+    // MARK: - Names
+
+    @Test(arguments: [
+        ("IMG_1.JPG", "IMG_1.jpg"),
+        ("../../Library/evil.jpg", "evil.jpg"),
+        ("..\\..\\evil.png", "evil.png"),
+        ("..", "photo.jpg"),
+        ("", "photo.jpg"),
+        (".hidden.jpg", "hidden.jpg"),
+        ("run.command", "run.jpg"),
+        ("a:b?\n.heic", "a_b__.heic"),
+        ("no extension", "no extension.jpg"),
+    ])
+    func aNameFromTheNasIsOnlyAFileNameOfAPhoto(raw: String, expected: String) {
+        #expect(CopyFile.name(for: testPhoto(1, raw)) == expected)
+    }
+
+    @Test func theVideoOfALivePhotoDoesNotGetTheExtensionOfItsStill() {
+        #expect(CopyFile.name(for: testPhoto(1, "IMG_1.HEIC", kind: .video)) == "IMG_1.mov")
+        #expect(CopyFile.name(for: testPhoto(1, "clip.mp4", kind: .video)) == "clip.mp4")
+    }
+
+    @Test func aVeryLongNameStillFits() throws {
+        let name = CopyFile.name(for: testPhoto(1, String(repeating: "\u{e5}", count: 300) + ".jpg"))
+        #expect(name.utf8.count <= 215)
+        #expect(name.hasSuffix(".jpg"))
+    }
+
+    // MARK: - Writing
+
+    @Test func anExistingFileIsNeverReplaced() throws {
+        try "mine".write(to: folder.appendingPathComponent("a.jpg"), atomically: true, encoding: .utf8)
+        let source = URL(fileURLWithPath: try downloaded(testPhoto(1)))
+        #expect(try CopyFile.write(source, to: folder, as: "a.jpg").lastPathComponent == "a (2).jpg")
+        #expect(try CopyFile.write(source, to: folder, as: "a.jpg").lastPathComponent == "a (3).jpg")
+        #expect(text("a.jpg") == "mine")
+        #expect(text("a (2).jpg") == "photo 1")
+        #expect(files(folder) == ["a (2).jpg", "a (3).jpg", "a.jpg"])
+    }
+
+    @Test func aCancelledCopyLeavesNothing() throws {
+        let source = URL(fileURLWithPath: try downloaded(testPhoto(1)))
+        #expect(throws: CancellationError.self) {
+            try CopyFile.write(source, to: folder, as: "a.jpg", isCancelled: { true })
+        }
+        #expect(files(folder).isEmpty)
+    }
+
+    // MARK: - The action
+
+    private func controller(
+        account: @escaping () -> Int = { 1 }, folder chosen: URL?? = nil,
+        download: ((Space, Asset) async throws -> String)? = nil
+    ) -> SaveCopyController {
+        let target = chosen ?? folder
+        return SaveCopyController(
+            status: ActionStatus(account: account), chooseFolder: { _ in target },
+            download: download ?? { _, asset in try self.downloaded(asset) })
+    }
+
+    @Test func savesEveryPhotoAndRemovesTheDownloads() async {
+        var spaces: [Space] = []
+        let save = controller(download: { space, asset in spaces.append(space); return try self.downloaded(asset) })
+        await save.save(in: .shared) { [testPhoto(1, space: .shared), testPhoto(2, space: .shared)] }
+        #expect(text("a.jpg") == "photo 1")
+        #expect(text("a (2).jpg") == "photo 2")
+        #expect(spaces == [.shared, .shared])
+        #expect(files(cache).isEmpty)
+        #expect(save.status.notice == "2 items saved to \"target\"")
+        #expect(!save.status.isBusy)
+    }
+
+    @Test func noFolderDownloadsNothing() async {
+        var downloads = 0
+        let save = controller(folder: .some(nil)) { _, asset in downloads += 1; return try self.downloaded(asset) }
+        await save.save(in: .personal) { [testPhoto(1)] }
+        #expect(downloads == 0)
+        #expect(save.status.notice == nil && save.status.errorMessage == nil)
+    }
+
+    @Test func aFailureSaysHowManyWereSaved() async {
+        let save = controller(download: { _, asset in
+            if asset.id == 2 { throw CoreError.Network(message: "dropped") }
+            return try self.downloaded(asset)
+        })
+        await save.save(in: .personal) { [testPhoto(1), testPhoto(2), testPhoto(3)] }
+        #expect(save.status.errorMessage == "1 of 3 items were saved to \"target\". Network problem. dropped")
+        #expect(files(folder) == ["a.jpg"])
+        #expect(save.status.notice == nil)
+    }
+
+    @Test func cancelStopsAtOnceAndTheLateDownloadIsRemoved() async {
+        let gate = Gate()
+        var isBack = false
+        let save = controller(download: { _, asset in
+            await gate.pass()
+            defer { isBack = true }
+            return try self.downloaded(asset)
+        })
+        let run = Task { await save.save(in: .personal) { [testPhoto(1), testPhoto(2)] } }
+        await waitUntil { gate.isWaiting && save.status.canCancel }
+        #expect(save.status.working == "Saving 1 of 2...")
+        save.status.cancel()
+        await run.value
+        #expect(save.status.notice == "Saving was cancelled.")
+        gate.open()
+        await waitUntil { isBack && self.files(self.cache).isEmpty }
+        #expect(files(folder).isEmpty)
+    }
+
+    @Test func aSignOutEndsItWithoutAWord() async {
+        var account = 1, downloads = 0
+        let save = controller(account: { account }) { _, asset in
+            downloads += 1
+            account = 2
+            throw CoreError.Auth(message: "signed out \(asset.id)")
+        }
+        await save.save(in: .personal) { [testPhoto(1), testPhoto(2)] }
+        #expect(downloads == 1)
+        #expect(save.status.notice == nil && save.status.errorMessage == nil)
+    }
+}
