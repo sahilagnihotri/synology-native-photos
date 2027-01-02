@@ -105,7 +105,7 @@ All files are in `core/sync-engine/src/`.
 
 | File | What it holds |
 | --- | --- |
-| `core/photoscore/src/lib.rs` | `PhotosCore`, `core_version`, `FfiCrawlObserver`, the file caches, and about 100 tests. The exported methods come first, the private helpers after them |
+| `core/photoscore/src/lib.rs` | `PhotosCore`, `core_version`, `FfiCrawlObserver`, the file caches, and its tests. The exported methods come first, the private helpers after them |
 | `core/photoscore/src/recycle_listing.rs` | `RecycleListing`: keeps one walk of the recycle bin for up to 30 seconds, so that paging does not walk it again. Only for display |
 | `core/photoscore/src/temp_sweep.rs` | At the start of the core: removes originals that old versions left in the system temp folder, and partial downloads (`.tmp-*`) older than a day from the cache |
 | `core/photoscore/src/bin/uniffi-bindgen.rs` | The generator for the Swift bindings |
@@ -200,7 +200,7 @@ sequenceDiagram
 - A crawl saves its place after each page, so a stopped crawl continues there. Once complete, `crawl_space` does nothing.
 - A page with fewer items than asked for is the last one. The code counts what the server sent (`raw_count`), not what could be decoded.
 - A photo without a `cache_key` is still being prepared by the NAS. Its id goes into `skipped_ids`. It is not stored yet, but its row is not removed either.
-- "Delta" does not mean that less is read. `reconcile_delta` lists the whole library and writes only the differences.
+- "Delta" does not mean that less is read. `reconcile_delta` lists the whole library and writes only the differences. Of the local rows it holds only the ids, and reads the rows page by page, because all rows of a large library take over 100 MB.
 - A row counts as changed when `server_version` differs. The NAS used for development sends no version, so `is_changed` compares all fields. It never compares with a clock.
 - Rows missing on the server are removed locally. `sweep_is_plausible` refuses this when the list is empty. In a space with 100 or more rows it also refuses to drop more than 20 percent, unless the next reconcile sees the same list again.
 - Before a sync starts, `run_with_store` checks that the index still belongs to the account of that session.
@@ -358,7 +358,7 @@ Methods with `async` need the network. Methods without it read only the database
 | Collections, live | `fetch_albums`, `fetch_people`, `fetch_places`, `fetch_subjects`, `fetch_tags`, `fetch_assets_for`, `filter_items_remote` |
 | Search, live | `search_assets`, `search_assets_filtered`, `fetch_search_facets` |
 | Files | `thumbnail`, `download_original`, `video_playback_source` |
-| Albums and favorites | `create_album`, `add_to_album`, `remove_from_album`, `delete_album`, `set_favorite`. Personal space only. Not used by the Mac app yet |
+| Albums and favorites | `create_album`, `add_to_album`, `remove_from_album`, `delete_album`, `set_favorite`. Personal space only |
 | Edit | `save_edited_photo` |
 | Delete and recycle bin | `delete_assets`, `recycle_bin_status`, `fetch_recently_deleted`, `recycle_bin_contents`, `recycle_thumbnail`, `restore_recently_deleted`, `empty_recently_deleted` |
 
@@ -418,6 +418,7 @@ Things to know:
 - There is no automatic check for old Swift bindings. After a build on a Mac, look at `git status`.
 - The generated code compares checksums with the library when it starts. If you see `UniffiContractChecksumException` in C#, the bindings and the library are from different versions of the source.
 - UniFFI is version 0.29. The C# generator is pinned in `build-core.ps1` (`$BindgenTag` and `$BindgenCommit`) to a version made for it. Raise the two together.
+- A change to the doc comment of an exported function changes its checksum too. Make both sets of bindings again, or use a plain `//` comment inside the function.
 - Never edit generated files by hand.
 
 ## 6. Safety rules
