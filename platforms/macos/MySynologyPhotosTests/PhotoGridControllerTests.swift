@@ -1046,6 +1046,22 @@ struct PhotoGridControllerTests {
         #expect(await controller.selectedAssetIds() == (0..<Int64(count)).filter { $0 != 20 })
     }
 
+    /// A large sync moves the photos that were never loaded to pages that no
+    /// one expects them on. They are still there, so they stay selected.
+    @Test func aLargeSyncDoesNotShrinkASelectAll() async {
+        let (controller, _, fake) = await pagedController(900, pageSize: 20)
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(controller.selection.isAllShown)
+
+        fake.assets[.personal]?.removeAll { $0.id == 450 }
+        fake.assets[.personal]?.insert(contentsOf: (5000..<6000).map { asset(Int64($0)) }, at: 0)
+        fake.assets[.personal]?.append(contentsOf: (7000..<8000).map { asset(Int64($0)) })
+        #expect(await controller.reloadInPlace(viewing: { nil }) { _ in })
+        #expect(controller.selection.count == 899)
+        #expect(await controller.selectedAssetIds() == (0..<900).filter { $0 != 450 })
+    }
+
     /// Same count, same days, other photo: a delete must not take it.
     @Test func aPhotoThatTookAPlaceAfterSelectAllIsNotResolved() async {
         let (controller, _, fake) = await pagedController(25, pageSize: 10)

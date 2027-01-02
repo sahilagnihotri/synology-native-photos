@@ -815,6 +815,33 @@ struct WindowedDataSourceTests {
         #expect(place == 721)
     }
 
+    /// The ids of a selection can become known during the last read. Those
+    /// photos were not looked for, so they must not count as gone.
+    @Test func aReloadInPlaceStartsOverWhenAPhotoIsNamedTooLate() async {
+        let (ds, fake) = await library(1000)
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.assets[.personal]?.insert(asset(5000), at: 0)
+        var asked = 0
+        #expect(await ds.reload(keeping: { ([], []) }, ids: {
+            asked += 1
+            return asked > 1 ? [700] : []
+        }, moved: { _ in Issue.record("nothing moved") }) == false)
+        #expect(asked == 2)
+        #expect(ds.totalCount == 1000)
+    }
+
+    /// A photo moves after it was found and before its page is read.
+    @Test func aReloadInPlaceStartsOverWhenAFoundPhotoMovesAgain() async {
+        let (ds, fake) = await library(1000)
+        await ds.loadWindow(offset: 0, limit: 50)
+        fake.onFetchAssets = { offset in
+            if offset == 700 { fake.assets[.personal]?.swapAt(700, 900) }
+        }
+        #expect(await ds.reload(keeping: { ([], []) }, ids: { [700] }, moved: { _ in
+            Issue.record("nothing moved")
+        }) == false)
+    }
+
     /// An open photo whose page is still on its way is not gone.
     @Test func aPlaceWithoutAPhotoStaysInAReloadInPlace() async {
         let (ds, _) = await library(1000)

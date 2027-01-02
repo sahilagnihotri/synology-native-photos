@@ -14,6 +14,16 @@
 * Not tested: Shift click with the mouse, as a test cannot set `NSApp.currentEvent`
   (MAC-10). The same call after Shift and an arrow key is tested.
 
+## RR-4: a large sync made Select All smaller
+
+* After Select All the photos that were never loaded are known by id only. A reload in place
+  looked only for the loaded ones, so one that a large sync had moved further than the pages
+  read anyway counted as gone. The selection shrank without a word.
+* The reload now gets those ids too. Only a photo that was looked for in the whole list and not
+  found counts as gone.
+* It starts over when ids become known during its last read, or when a photo moves between
+  being found and its page being read.
+
 ## MAC-9: tile size, length of a video, count
 
 * `GridZoomModel(defaults:)` keeps the size in `UserDefaults` under `grid.itemSize`. The

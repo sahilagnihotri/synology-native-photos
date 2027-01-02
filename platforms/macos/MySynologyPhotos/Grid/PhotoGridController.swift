@@ -912,6 +912,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             if let open = viewing() { photos.append(open) }
             let visible = isViewLoaded ? collectionView.indexPathsForVisibleItems().map(absoluteIndex(for:)) : []
             return (photos, visible)
+        }, ids: {
+            isLarge() || !selection.isAllShown ? [] : Set(selection.shown.values)
         }, everywhere: isLarge, moved: { moves in
             // Following only the known photos would turn "all" into a few.
             if selection.isAllShown { selection.follow(moves.place(ofPhoto:)) } else { isLost = true }

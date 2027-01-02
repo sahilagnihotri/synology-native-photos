@@ -437,12 +437,15 @@ final class WindowedDataSource {
     /// - Parameter places: the places whose photos must be followed, and the
     ///   ones on screen, which must have a photo afterwards. Asked again after
     ///   every read, as the user can scroll or click meanwhile.
+    /// - Parameter ids: photos that must be followed and are known by id only,
+    ///   as their rows were never loaded.
     /// - Parameter everywhere: true when too many photos must be followed to
     ///   name them. Then the place of every photo is found.
     /// - Returns: false when the new state cannot be read, changed while it was
     ///   read, or another source took over. Then nothing changed.
     func reload(
-        keeping places: () -> (photos: [Int], visible: [Int]), everywhere: () -> Bool = { false },
+        keeping places: () -> (photos: [Int], visible: [Int]), ids: () -> Set<Int64> = { [] },
+        everywhere: () -> Bool = { false },
         moved: (Moves) -> Void
     ) async -> Bool {
         guard !isLive else { return false }
@@ -471,6 +474,11 @@ final class WindowedDataSource {
             guard try await load([0]) else { return false }
             var searched: Set<Int64> = []
             var all: [Int64: Int]?
+            // `Moves` calls a photo without a place gone, so each one must have
+            // been looked for in the whole list.
+            func unplaced(_ photos: [Int]) -> Set<Int64> {
+                ids().union(photos.compactMap { resident[$0]?.id }).subtracting(placeOf.keys).subtracting(searched)
+            }
             while true {
                 let wanted = places()
                 if all == nil, everywhere() {
@@ -494,11 +502,12 @@ final class WindowedDataSource {
                 }
                 // The others went further, or are gone. Only a look at the
                 // whole list can tell.
-                let lost = Set(wanted.photos.compactMap { resident[$0]?.id })
-                    .subtracting(placeOf.keys).subtracting(searched)
+                let lost = unplaced(wanted.photos)
                 if lost.isEmpty { break }
                 let found = try await findPlaces(of: lost, count: new.count)
-                guard asked == generation, try await load(Set(found.map(pageIndex(for:)))) else { return false }
+                guard asked == generation, try await load(Set(found.map(pageIndex(for:)))),
+                      // One that was seen and is not there now moved meanwhile.
+                      lost.filter({ placeOf[$0] != nil }).count == found.count else { return false }
                 searched.formUnion(lost)
             }
             // The rows above were read one page after the other.
@@ -506,7 +515,8 @@ final class WindowedDataSource {
             guard asked == generation, now.count == new.count, now.days == new.days else { return false }
             if let all {
                 guard placeOf.allSatisfy({ all[$0.key] == $0.value }) else { return false }
-            } else if everywhere() {
+            } else if everywhere() || !unplaced(places().photos).isEmpty {
+                // Chosen or identified during the last read.
                 return false
             }
             let before = resident
