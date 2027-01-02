@@ -15,13 +15,13 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<IReadOnlySet<long>>? Undone;
     /// <summary>An album was made, filled, emptied or deleted, or a part of that was done.</summary>
     public event Action? AlbumsChanged;
-    /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
+    /// <summary>A delete, its undo or a change to an album or to Favorites ended, whatever came of it.</summary>
     public event Action? Finished;
-    /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
+    /// <summary>A delete, its undo or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy => _turns.IsBusy;
     private readonly OneAtATime _turns = new(() => services.Delete.Account);
 
-    /// <summary>The turn for one delete or change. Null when another one is running, which the user is told.</summary>
+    /// <summary>The turn for one delete, undo or change. Null when another one is running, which the user is told.</summary>
     private IDisposable? Start()
     {
         var turn = _turns.Start();
@@ -188,14 +188,17 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     public async void Undo()
     {
-        if (!CanUndo)
-        {
-            if (services.Delete.CanUndo) TellBusy();
-            return;
-        }
+        // Without a turn nothing was taken: the delete can still be undone later.
+        if (!services.Delete.CanUndo || Start() is not { } turn) return;
         var account = services.Delete.Account;
-        window.ShowToast("Restoring...");
-        var (problem, restored) = await services.Delete.UndoAsync();
+        UndoResult result;
+        try
+        {
+            ShowRunning(account, "Restoring...");
+            result = await services.Delete.UndoAsync();
+        }
+        finally { End(turn, account); }
+        var (problem, restored) = result;
         if (account != services.Delete.Account) return;
         window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.",
             problem is null ? Severity.Success : Severity.Warning);

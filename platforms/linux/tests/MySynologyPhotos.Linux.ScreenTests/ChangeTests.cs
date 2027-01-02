@@ -100,6 +100,85 @@ public partial class AlbumScreens
         Assert.Null(Toast(s));
     });
 
+    private static async Task DeleteFirst(Screen s)
+    {
+        s.Click(s.Photos[0]);
+        s.Press(Key.Delete);
+        await s.Click("Dialog.Action");
+        await Toast(s, "1 item deleted");
+        await s.Until(() => s.Photos.Length > 10 && !s.Services.Sync.IsRunning, "photos");
+        s.Frame();
+    }
+
+    private const string Restored = "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Nothing_else_starts_while_an_undo_restores(bool fails) => RunHeld(async (s, gates) =>
+    {
+        await DeleteFirst(s);
+        gates.Hold("RestoreRecentlyDeleted");
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await s.Until(() => gates.IsWaiting("RestoreRecentlyDeleted"), "the restore");
+        s.Window.OnToastEnded();
+        Assert.Equal("Restoring...", Toast(s)); // stays as long as it runs
+        s.Press(Key.Z, RawInputModifiers.Control); // a second time changes nothing
+        Assert.Equal("Restoring...", Toast(s));
+        s.Click(s.Photos[0]);
+        s.Press(Key.Delete);
+        await Toast(s, Ignored);
+        await Task.Delay(100);
+        Assert.Null(s.Now("Dialog"));
+        var restore = gates.Forget("RestoreRecentlyDeleted");
+        if (fails) restore.SetException(new CoreException.Network("The made up NAS is away.")); else restore.SetResult();
+        await Toast(s, fails ? "Network problem. The made up NAS is away." : Restored);
+        s.Press(Key.Delete); // the turn is free again
+        await s.Find("Dialog");
+        s.Press(Key.Escape);
+        await s.Gone("Dialog");
+        if (!fails) return;
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await Toast(s, Restored);
+    });
+
+    [Fact]
+    public Task An_undo_that_was_refused_during_a_change_works_after_it() => RunHeld(async (s, gates) =>
+    {
+        await DeleteFirst(s);
+        gates.Hold("SetFavorite");
+        await Favorite(s, 1);
+        await Toast(s, "Adding...");
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await Toast(s, Ignored);
+        gates.Release("SetFavorite");
+        await Toast(s, "1 item added to Favorites");
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await Toast(s, Restored);
+    });
+
+    [Fact]
+    public Task An_undo_that_hangs_does_not_hold_up_the_next_user() => RunHeld(async (s, gates) =>
+    {
+        await DeleteFirst(s);
+        gates.Hold("RestoreRecentlyDeleted");
+        s.Press(Key.Z, RawInputModifiers.Control);
+        await s.Until(() => gates.IsWaiting("RestoreRecentlyDeleted"), "the restore");
+        s.Services.SignIn.SessionLost();
+        await s.Text("Sign in to your NAS");
+        await s.Enter("Password", "secret");
+        s.Press(Key.Enter);
+        await s.Text("19,999 items");
+        await s.Until(() => s.Photos.Length > 10 && !s.Services.Sync.IsRunning, "photos");
+        s.Frame();
+        Assert.Null(Toast(s));
+        await Favorite(s, 2);
+        await Toast(s, "1 item added to Favorites");
+        gates.Release("RestoreRecentlyDeleted");
+        await Task.Delay(200);
+        Assert.Equal("1 item added to Favorites", Toast(s));
+    });
+
     [Theory]
     [InlineData("SetFavorite", "Adding...", "1 item added to Favorites")]
     [InlineData("SetFavorite", "Removing...", "1 item removed from Favorites")]

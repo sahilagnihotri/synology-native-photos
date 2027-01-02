@@ -19,11 +19,11 @@ public sealed class PhotoActions(MainWindow window, Services services)
     public event Action<long?, IReadOnlySet<long>?>? AlbumsChanged;
     /// <summary>With the photos that left Favorites: none, or null when some may have and it is not known which.</summary>
     public event Action<IReadOnlySet<long>?>? FavoritesChanged;
-    /// <summary>A delete or a change to an album or to Favorites ended, whatever came of it.</summary>
+    /// <summary>A delete, its undo or a change to an album or to Favorites ended, whatever came of it.</summary>
     public event Action? Finished;
 
     private readonly OneAtATime _turns = new(() => services.Delete.Account);
-    /// <summary>A delete or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
+    /// <summary>A delete, its undo or a change to an album or to Favorites is being prepared, asked about or carried out. Nothing else may start or close meanwhile.</summary>
     public bool IsBusy => _turns.IsBusy;
 
     /// <summary>Asks, then moves to the recycle bin. True when the photos are gone.</summary>
@@ -69,10 +69,17 @@ public sealed class PhotoActions(MainWindow window, Services services)
 
     public async void Undo()
     {
-        if (!HasUndo || TellIfBusy()) return;
+        // Without a turn nothing was taken: the delete can still be undone later.
+        if (!HasUndo || Start() is not { } turn) return;
         var account = services.Delete.Account;
-        window.ShowToast("Restoring...");
-        var (problem, restored) = await services.Delete.UndoAsync();
+        UndoResult result;
+        try
+        {
+            window.ShowWorking("Restoring...");
+            result = await services.Delete.UndoAsync();
+        }
+        finally { End(turn, account); }
+        var (problem, restored) = result;
         if (account != services.Delete.Account) return;
         window.ShowToast(problem ?? "Restored. Your NAS needs a moment to show the photos again. Albums and favorite marks do not come back.",
             problem is null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
