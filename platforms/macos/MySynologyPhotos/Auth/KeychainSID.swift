@@ -19,8 +19,10 @@ struct StoredSession: Codable, Equatable {
 /// that created it. Test builds signed ad hoc get a new signature on every
 /// build, so a test host touching the user's real items makes macOS ask for
 /// the login keychain password on every run. Under the XCTest host every
-/// service gets a `.tests` suffix, so tests only ever see their own items and
-/// never read, overwrite or delete the user's real session.
+/// service gets a `.tests` suffix with the process id, so tests only ever see
+/// their own items and never read, overwrite or delete the user's real session.
+/// Without the process id an item that another build left behind raises the
+/// same question, and the run hangs until someone answers it.
 enum KeychainService {
     /// True when this process is the host app of a unit test run.
     static let isUnitTestHost: Bool = {
@@ -31,8 +33,25 @@ enum KeychainService {
     }()
 
     static func name(_ base: String) -> String {
-        isUnitTestHost ? base + ".tests" : base
+        guard isUnitTestHost else { return base }
+        _ = cleanUpAtExit
+        return base + testSuffix
     }
+
+    static let testSuffix = ".tests.\(ProcessInfo.processInfo.processIdentifier)"
+
+    /// Every test run has services of its own, so what it leaves would stay.
+    private static let cleanUpAtExit: Void = {
+        atexit {
+            for base in ["session", "certpin", "devicetoken"] {
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "se.agnihotri.mysynologyphotos." + base + KeychainService.testSuffix,
+                ]
+                while SecItemDelete(query as CFDictionary) == errSecSuccess {}
+            }
+        }
+    }()
 }
 
 enum KeychainError: Error {
@@ -270,7 +289,7 @@ enum KeychainCertPin {
             ? FileManager.default.temporaryDirectory
             : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base
-            .appendingPathComponent(KeychainService.isUnitTestHost ? "SynologyNativePhotos-tests" : "SynologyNativePhotos", isDirectory: true)
+            .appendingPathComponent(KeychainService.isUnitTestHost ? "SynologyNativePhotos" + KeychainService.testSuffix : "SynologyNativePhotos", isDirectory: true)
             .appendingPathComponent("pins", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

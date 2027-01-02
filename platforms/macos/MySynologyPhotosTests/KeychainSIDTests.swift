@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import PhotosCore
 @testable import MySynologyPhotos
@@ -13,7 +14,7 @@ struct KeychainSIDTests {
     @Test func unitTestRunsUseSeparateKeychainServices() {
         #expect(KeychainService.isUnitTestHost)
         #expect(KeychainService.name("se.agnihotri.mysynologyphotos.session")
-                == "se.agnihotri.mysynologyphotos.session.tests")
+                == "se.agnihotri.mysynologyphotos.session.tests.\(ProcessInfo.processInfo.processIdentifier)")
     }
 
     @Test func saveThenLoadRoundTrips() throws {
