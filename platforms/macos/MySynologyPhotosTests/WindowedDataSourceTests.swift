@@ -852,6 +852,43 @@ struct WindowedDataSourceTests {
         #expect(ds.dateSections == nil)
     }
 
+    /// The user selected all after the last look at the places.
+    @Test func aReloadInPlaceStartsOverWhenTheWholeListIsWantedTooLate() async {
+        let (ds, _) = await library(100)
+        var asked = 0
+        #expect(await ds.reload(keeping: { ([], []) }, everywhere: {
+            asked += 1
+            return asked > 1
+        }, moved: { _ in Issue.record("nothing moved") }) == false)
+        #expect(asked == 2)
+    }
+
+    /// Two photos change places between the page on screen and the whole list.
+    /// Neither the count nor the days tell.
+    @Test func aReloadInPlaceNeedsPagesThatAgreeWithTheWholeList() async {
+        let (ds, fake) = await library(100)
+        var reads = 0
+        fake.onFetchAssets = { _ in
+            reads += 1
+            if reads == 2 { fake.assets[.personal]?.swapAt(0, 1) }
+        }
+        #expect(await ds.reload(keeping: { ([], []) }, everywhere: { true }, moved: { _ in
+            Issue.record("nothing moved")
+        }) == false)
+        #expect(reads == 2)
+    }
+
+    /// A photo that is there twice means that the index changed meanwhile.
+    @Test func idsAreOnlyReadFromAListThatHoldsStill() async {
+        let (ds, fake) = await library(100)
+        #expect(await ds.readIds() == (0..<100).map { Int64($0) })
+        fake.assets[.personal]?[50] = asset(1)
+        #expect(await ds.readIds() == nil)
+        #expect(await ds.reload(keeping: { ([], []) }, everywhere: { true }, moved: { _ in }) == false)
+        await ds.setSearch("dog")
+        #expect(await ds.readIds() == nil)
+    }
+
     // MARK: - Reading a live source to its end
 
     private func album(_ count: Int) async -> (WindowedDataSource, FakePhotosCore) {

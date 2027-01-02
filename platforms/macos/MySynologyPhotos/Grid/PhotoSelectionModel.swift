@@ -22,7 +22,7 @@ final class PhotoSelectionModel {
     private(set) var anchor: Int?
     /// The photo at the anchor. The anchor place need not be selected.
     @ObservationIgnored private var anchorId: Int64?
-    /// The id of the photo on screen at a place, or nil when none is.
+    /// The id of the photo at a place, or nil when it is not known.
     @ObservationIgnored var identify: ((Int) -> Int64?)?
     /// What the user saw at each selected place when they selected it. A list
     /// can load again under the old pictures, and then another photo sits there.
@@ -117,9 +117,16 @@ final class PhotoSelectionModel {
         set([])
     }
 
-    /// True when the user saw every selected photo. Select All also takes the
-    /// ones that are not loaded, and those cannot be followed to a new place.
+    /// True when it is known which photo each selected place stands for. Select
+    /// All also takes the ones that are not loaded, and those cannot be followed
+    /// to a new place before `identifyRest()`.
     var isAllShown: Bool { shown.count == selected.count }
+
+    /// Looks again at the places whose photo was not known.
+    func identifyRest() {
+        guard let identify, !isAllShown else { return }
+        for index in selected where shown[index] == nil { shown[index] = identify(index) }
+    }
 
     /// The list changed under the selection: follows each photo to its new
     /// place and leaves out the ones that are gone.

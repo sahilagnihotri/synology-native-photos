@@ -949,18 +949,89 @@ struct PhotoGridControllerTests {
             left -= 1
             fake.assets[.personal]?.append(asset(Int64(500 + left)))
         }
+        var lost = 0
+        controller.onSelectionLost = { lost += 1 }
+        controller.selection.click(3)
         #expect(await controller.reloadInPlace(viewing: { nil }) { _ in } == (changes == 1))
+        // The caller starts over with an empty selection, and the user is told.
+        #expect(lost == (changes == 1 ? 0 : 1))
+        #expect(controller.selection.isEmpty == (changes == 99))
         #expect(ds.totalCount == (changes == 1 ? 11 : 10))
         #expect((left > 0) == (changes == 99), "it gives up after a few tries")
     }
 
-    /// Following only the loaded ones would turn "all" into a few.
-    @Test func aSyncDropsASelectAllThatIsNotLoaded() async {
-        let (controller, _, _) = await pagedController(25, pageSize: 10)
+    /// The index was ahead of the screen when the user selected all, so nobody
+    /// knows which photos that means. Following only the loaded ones would turn
+    /// "all" into a few.
+    @Test func aSyncDropsASelectAllThatIsNotCertainAndSaysSo() async {
+        let (controller, _, fake) = await pagedController(25, pageSize: 10)
+        var lost = 0
+        controller.onSelectionLost = { lost += 1 }
+        fake.assets[.personal]?.append(asset(500))
         controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(!controller.selection.isAllShown)
         #expect(await controller.reloadInPlace(viewing: { nil }) { _ in })
         #expect(controller.selection.isEmpty)
         #expect(controller.collectionView.selectionIndexPaths.isEmpty)
+        #expect(lost == 1)
+    }
+
+    /// MAC-16: also photos that no one scrolled to stay selected, and a new one
+    /// is not. 1,200 takes the way for large selections.
+    @Test(arguments: [25, 1200]) func aSyncKeepsASelectAllOnExactlyItsPhotos(count: Int) async {
+        let (controller, _, fake) = await pagedController(count, pageSize: 10)
+        var lost = 0
+        controller.onSelectionLost = { lost += 1 }
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(controller.selection.isAllShown)
+
+        fake.assets[.personal]?.removeAll { $0.id == 20 }
+        fake.assets[.personal]?.insert(asset(5000), at: 15)
+        #expect(await controller.reloadInPlace(viewing: { nil }) { _ in })
+        #expect(lost == 0)
+        #expect(!controller.selection.isSelected(15))
+        #expect(await controller.selectedAssetIds() == (0..<Int64(count)).filter { $0 != 20 })
+    }
+
+    /// Same count, same days, other photo: a delete must not take it.
+    @Test func aPhotoThatTookAPlaceAfterSelectAllIsNotResolved() async {
+        let (controller, _, fake) = await pagedController(25, pageSize: 10)
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        fake.assets[.personal]?[20] = asset(500)
+        #expect(await controller.resolveSelection() == nil)
+    }
+
+    /// The pictures on screen are older than the index, with the same count.
+    @Test func aListThatDiffersFromTheScreenIdentifiesNothing() async {
+        let (controller, _, fake) = await pagedController(25, pageSize: 10)
+        fake.assets[.personal]?[3] = asset(500)
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(!controller.selection.isAllShown)
+    }
+
+    @Test func aShiftRangeIntoRowsThatAreNotLoadedIsIdentified() async {
+        let (controller, _, _) = await pagedController(25, pageSize: 10)
+        controller.selection.click(9)
+        controller.perform(.extendNext)
+        await controller.listIdsTask?.value
+        #expect(controller.selection.selected == [9, 10])
+        #expect(controller.selection.isAllShown)
+    }
+
+    /// An action loads all its photos, so the reload after it can follow them.
+    @Test func aResolvedSelectionIsIdentified() async {
+        let (controller, _, fake) = await pagedController(25, pageSize: 10)
+        fake.fetchAssetsError = .Network(message: "offline")
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(!controller.selection.isAllShown)
+        fake.fetchAssetsError = nil
+        #expect(await controller.resolveSelection()?.count == 25)
+        #expect(controller.selection.isAllShown)
     }
 
     /// A sync writes while pages load: the last photo of one page is also the

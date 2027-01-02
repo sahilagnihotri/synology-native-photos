@@ -227,7 +227,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         self.client = client
         self.originalCache = originalCache
         super.init(nibName: nil, bundle: nil)
-        selection.identify = { [weak self] in self?.shownId(at: $0) }
+        selection.identify = { [weak self] in self?.knownId(at: $0) }
     }
 
     required init?(coder: NSCoder) {
@@ -343,6 +343,40 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         syncSelectionHighlight()
     }
 
+    /// The photo at every place of the list on screen, read for a selection
+    /// that reaches past the loaded rows.
+    private var listIds: (generation: Int, ids: [Int64])?
+    private(set) var listIdsTask: Task<Void, Never>?
+    /// The list loaded again and it was not certain which photos were selected.
+    var onSelectionLost: (() -> Void)?
+    static let selectionLostMessage = "The list changed, so the selection was cleared. Select again."
+    /// From here on a sync looks for the selected photos in the whole list.
+    private static let largeSelection = 1000
+
+    /// Finds out which photos a selection with rows that are not loaded stands
+    /// for. Only then can it survive a sync, and a delete can check each photo.
+    private func identifySelection() {
+        guard !selection.isAllShown, dataSource.canReloadInPlace,
+              dataSource.generation == appliedGeneration, listIds?.generation != appliedGeneration else { return }
+        listIdsTask?.cancel()
+        listIdsTask = Task {
+            let asked = appliedGeneration
+            guard let ids = await dataSource.readIds(), !Task.isCancelled,
+                  asked == appliedGeneration, asked == dataSource.generation, ids.count == appliedItems.count,
+                  // The index can be ahead of the pictures on screen.
+                  zip(appliedItems, ids).allSatisfy({ $0.serverId < 0 || $0.serverId == $1 }) else { return }
+            listIds = (asked, ids)
+            selection.identifyRest()
+        }
+    }
+
+    private func loseSelection() {
+        guard !selection.isEmpty else { return }
+        selection.clear()
+        syncSelectionHighlight()
+        onSelectionLost?()
+    }
+
     /// Runs a single `GridKeyAction`, the one dispatch path shared by the
     /// keyboard (`handleKey`), the right-click context menu, and the app's
     /// Edit-menu Select All / Delete (via the responder-chain handlers on
@@ -365,6 +399,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             if dataSource.canReloadInPlace {
                 selection.selectAll(count: count)
                 syncSelectionHighlight()
+                identifySelection()
             } else {
                 selectAllTask?.cancel()
                 selectAllTask = Task { await selectAllToTheEnd() }
@@ -443,6 +478,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             // selection and a fresh anchor at wherever it lands.
             if isExtend {
                 selection.shiftClick(target)
+                identifySelection()
             } else {
                 selection.click(target)
             }
@@ -478,13 +514,23 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         return appliedItems[index].serverId
     }
 
+    private func knownId(at index: Int) -> Int64? {
+        if let id = shownId(at: index) { return id }
+        if dataSource.generation == appliedGeneration, let asset = dataSource.residentItem(at: index) { return asset.id }
+        guard let listIds, listIds.generation == appliedGeneration, listIds.ids.indices.contains(index) else { return nil }
+        return listIds.ids[index]
+    }
+
     /// The photos behind the whole selection, in grid order, for an action on
     /// them. Loads the ones that are not loaded yet (Select All reaches far
     /// past what was scrolled to). `nil` when they cannot all be loaded or are
     /// not what the user saw: then the action must do nothing.
     func resolveSelection() async -> [Asset]? {
-        await dataSource.resolve(
+        let photos = await dataSource.resolve(
             selection.sortedIndices, generation: appliedGeneration, shown: selection.shown)
+        // All rows are here now, so the reload after the action can follow them.
+        if photos != nil { selection.identifyRest() }
+        return photos
     }
 
     /// Double-click opens the detail viewer on the clicked cell. Maps the
@@ -772,8 +818,10 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     }
 
     /// Shows the library again after a sync. The selection stays on its
-    /// photos, and `moved` lets an open viewer stay on its own. When the new
-    /// state cannot be read, everything stays as it is and the answer is false.
+    /// photos, and `moved` lets an open viewer stay on its own. When it is not
+    /// certain which photos those are, it is cleared and `onSelectionLost` says
+    /// so. When the new state cannot be read, the list stays as it is and the
+    /// answer is false.
     /// A list that changes while it is read is read again, a few times.
     func reloadInPlace(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async -> Bool {
         for _ in 0..<3 {
@@ -782,23 +830,26 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             // Another source took over and loads by itself.
             if asked != dataSource.generation { return true }
         }
+        // The caller starts the list over.
+        loseSelection()
         return false
     }
 
     private func reloadOnce(viewing: () -> Int?, moved: (WindowedDataSource.Moves) -> Void) async -> Bool {
+        func isLarge() -> Bool { selection.isAllShown && selection.count >= Self.largeSelection }
+        var isLost = false
         let isNew = await dataSource.reload(keeping: {
-            // A Select All is not followed, see below.
-            var photos = selection.isAllShown ? selection.sortedIndices : []
+            var photos = isLarge() || !selection.isAllShown ? [] : selection.sortedIndices
             if let open = viewing() { photos.append(open) }
             let visible = isViewLoaded ? collectionView.indexPathsForVisibleItems().map(absoluteIndex(for:)) : []
             return (photos, visible)
-        }, moved: { moves in
-            // A Select All also has photos that are not loaded. Following only
-            // the others would quietly turn "all" into a few.
-            if selection.isAllShown { selection.follow(moves.place(ofPhoto:)) } else { selection.clear() }
+        }, everywhere: isLarge, moved: { moves in
+            // Following only the known photos would turn "all" into a few.
+            if selection.isAllShown { selection.follow(moves.place(ofPhoto:)) } else { isLost = true }
             moved(moves)
         })
         guard isNew else { return false }
+        if isLost { loseSelection() }
         await applySnapshot()
         refreshVisibleCells()
         if diffable != nil { syncSelectionHighlight() }
@@ -889,6 +940,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         if flags.contains(.shift) {
             selection.shiftClick(index)
+            identifySelection()
         } else if flags.contains(.command) {
             // AppKit reports a cell it showed as not selected.
             selection.add(index)

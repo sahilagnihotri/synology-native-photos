@@ -311,6 +311,12 @@ final class WindowedDataSource {
     }
 
     private func localRows(offset: Int, limit: Int) async throws -> [Asset] {
+        try await Self.localRows(of: source, client: client, offset: offset, limit: limit)
+    }
+
+    private nonisolated static func localRows(
+        of source: FetchSource, client: PhotosCoreClient, offset: Int, limit: Int
+    ) async throws -> [Asset] {
         switch source {
         case .space(let space):
             return try await client.fetchAssets(space: space, offset: UInt32(offset), limit: UInt32(limit))
@@ -324,6 +330,34 @@ final class WindowedDataSource {
         case .collection, .search, .remoteFilter:
             return []
         }
+    }
+
+    /// The ids of the whole list, in order. Read in large steps and away from
+    /// the main thread, as the list can have 100,000 photos.
+    private nonisolated static func localIds(of source: FetchSource, client: PhotosCoreClient, count: Int) async throws -> [Int64] {
+        var ids: [Int64] = []
+        ids.reserveCapacity(count)
+        for offset in stride(from: 0, to: count, by: 1000) {
+            try Task.checkCancellation()
+            ids += try await localRows(of: source, client: client, offset: offset, limit: 1000).map(\.id)
+        }
+        return ids
+    }
+
+    private nonisolated static func places(of ids: [Int64]) async -> [Int64: Int] {
+        Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The photo at every place of a local list, also where no row is loaded.
+    /// `nil` when that cannot be read or is not the list the places belong to.
+    func readIds() async -> [Int64]? {
+        guard !isLive else { return nil }
+        let (asked, count, days) = (generation, totalCount, dateSections)
+        guard let ids = try? await Self.localIds(of: source, client: client, count: count),
+              let now = try? await localState(),
+              asked == generation, now.count == count, now.days == days,
+              await Self.places(of: ids).count == count, asked == generation else { return nil }
+        return ids
     }
 
     /// Reads a live source to its end, so that its count is the real one. True
@@ -394,10 +428,13 @@ final class WindowedDataSource {
     /// - Parameter places: the places whose photos must be followed, and the
     ///   ones on screen, which must have a photo afterwards. Asked again after
     ///   every read, as the user can scroll or click meanwhile.
+    /// - Parameter everywhere: true when too many photos must be followed to
+    ///   name them. Then the place of every photo is found.
     /// - Returns: false when the new state cannot be read, changed while it was
     ///   read, or another source took over. Then nothing changed.
     func reload(
-        keeping places: () -> (photos: [Int], visible: [Int]), moved: (Moves) -> Void
+        keeping places: () -> (photos: [Int], visible: [Int]), everywhere: () -> Bool = { false },
+        moved: (Moves) -> Void
     ) async -> Bool {
         guard !isLive else { return false }
         let asked = generation
@@ -424,8 +461,16 @@ final class WindowedDataSource {
 
             guard try await load([0]) else { return false }
             var searched: Set<Int64> = []
+            var all: [Int64: Int]?
             while true {
                 let wanted = places()
+                if all == nil, everywhere() {
+                    let ids = try await Self.localIds(of: source, client: client, count: new.count)
+                    let found = await Self.places(of: ids)
+                    guard asked == generation, found.count == new.count else { return false }
+                    all = found
+                    continue
+                }
                 // Most syncs add or remove a few photos above these places.
                 var near: Set<Int> = []
                 for place in wanted.photos + wanted.visible {
@@ -450,12 +495,17 @@ final class WindowedDataSource {
             // The rows above were read one page after the other.
             let now = try await localState()
             guard asked == generation, now.count == new.count, now.days == new.days else { return false }
+            if let all {
+                guard placeOf.allSatisfy({ all[$0.key] == $0.value }) else { return false }
+            } else if everywhere() {
+                return false
+            }
             let before = resident
             resetResident()
             resident = rows
             loadedPages = pages
             (totalCount, isReady, dateSections) = now
-            moved(Moves(before: before, now: placeOf, count: now.count))
+            moved(Moves(before: before, now: all ?? placeOf, count: now.count))
             return true
         } catch {
             return false
