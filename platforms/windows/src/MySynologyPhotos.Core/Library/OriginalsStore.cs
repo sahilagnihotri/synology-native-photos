@@ -19,6 +19,9 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
     {
         "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "avif", "dng", "cr2", "cr3", "nef", "arw", "orf",
         "raf", "rw2", "pef", "srw", "mov", "mp4", "m4v", "avi", "mkv", "3gp", "3g2", "m2ts", "mts", "ts", "webm", "mpg", "mpeg", "wmv",
+        // Less common ones, which would otherwise get the wrong name ".jpg". The same list as in CopyFile.swift.
+        "jpe", "jfif", "hif", "heics", "jp2", "jxl", "psd", "tga", "raw", "rwl", "crw", "nrw", "sr2", "srf", "3fr", "iiq", "x3f", "erf",
+        "kdc", "dcr", "mrw", "mef", "mos", "gpr", "qt", "flv", "f4v", "ogv", "asf", "vob", "m2t", "mpe", "divx",
     };
 
     private readonly string _folder = Path.Combine(cacheFolder, "originals");
@@ -200,7 +203,7 @@ public sealed partial class OriginalsStore(PhotosClient client, string cacheFold
         var name = Path.GetExtension(asset.filename.Trim()).TrimStart('.').ToLowerInvariant();
         var isVideo = asset.mediaKind == MediaKind.Video;
         // The video part of a Live Photo carries the name of its still.
-        if (Extensions.Contains(name) && !(isVideo && name is ("heic" or "heif" or "jpg" or "jpeg"))) return name;
+        if (Extensions.Contains(name) && !(isVideo && name is ("heic" or "heif" or "heics" or "hif" or "jpg" or "jpeg" or "jpe" or "jfif"))) return name;
         var container = asset.containerType.Trim().ToLowerInvariant();
         return isVideo ? (Extensions.Contains(container) ? container : "mov") : "jpg";
     }

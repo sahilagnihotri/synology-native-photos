@@ -112,6 +112,8 @@ public sealed class OriginalsStoreTests : IDisposable
     [InlineData("a.HEIC", MediaKind.Photo, "", "heic"), InlineData("a.exe", MediaKind.Photo, "", "jpg"), InlineData("a.jpg.lnk", MediaKind.Photo, "", "jpg")]
     [InlineData("a.heic", MediaKind.Video, "", "mov"), InlineData("a.bat", MediaKind.Video, "mp4", "mp4"), InlineData("a", MediaKind.Video, "exe", "mov")]
     [InlineData("a.MOV", MediaKind.Video, "", "mov")]
+    [InlineData("a.PSD", MediaKind.Photo, "", "psd"), InlineData("a.jxl", MediaKind.Photo, "", "jxl"), InlineData("a.rwl", MediaKind.Photo, "", "rwl")]
+    [InlineData("a.hif", MediaKind.Photo, "", "hif"), InlineData("a.HIF", MediaKind.Video, "", "mov"), InlineData("a.jfif", MediaKind.Video, "", "mov"), InlineData("a.flv", MediaKind.Video, "", "flv")]
     public void Only_media_extensions(string name, MediaKind kind, string container, string expected) =>
         Assert.Equal(expected, OriginalsStore.Extension(Make.Asset(1, name, kind: kind) with { containerType = container }));
 
