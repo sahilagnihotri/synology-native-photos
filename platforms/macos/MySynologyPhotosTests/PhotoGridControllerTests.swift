@@ -822,7 +822,7 @@ struct PhotoGridControllerTests {
         let originals = OriginalImageCache(
             cacheDir: root.appendingPathComponent("cache", isDirectory: true), ramLimitBytes: 1000, diskLimitBytes: 1000)
         try await originals.ingest(
-            cacheKey: photo.cacheKey, preferredFilename: QuickLookFilename.derive(for: photo), sourcePath: source.path)
+            cacheKey: OriginalKey.of(photo, in: .personal), preferredFilename: QuickLookFilename.derive(for: photo), sourcePath: source.path)
         let client = PhotosCoreClient(core: fake)
         let ds = WindowedDataSource(client: client, space: .personal, pageSize: 2)
         let controller = PhotoGridController(

@@ -111,7 +111,7 @@ final class PhotoExportPromiseDelegate: NSObject, NSFilePromiseProviderDelegate 
         }
         if let originalCache {
             try await originalCache.withOriginal(
-                cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset),
+                cacheKey: OriginalKey.of(asset, in: space), preferredFilename: QuickLookFilename.derive(for: asset),
                 download: download, copy)
         } else {
             try await copy(URL(fileURLWithPath: try await download()))

@@ -172,7 +172,8 @@ struct PhotoDragExportTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let fake = FakePhotosCore()
         fake.downloadResult = .failure(.Network(message: "offline"))
-        try await cache.ingest(cacheKey: "v1", preferredFilename: "sunset.jpg", sourcePath: source.path)
+        let key = OriginalKey.of(asset(filename: "sunset.jpg"), in: .personal)
+        try await cache.ingest(cacheKey: key, preferredFilename: "sunset.jpg", sourcePath: source.path)
         let delegate = PhotoExportPromiseDelegate(
             asset: asset(filename: "sunset.jpg"), space: .personal, client: PhotosCoreClient(core: fake), originalCache: cache)
         let url = drop.appendingPathComponent("sunset.jpg")
@@ -180,7 +181,25 @@ struct PhotoDragExportTests {
         #expect(await write(delegate, to: url) == nil)
         #expect(try Data(contentsOf: url) == Data("original".utf8))
         #expect(fake.downloadOriginalCallCount == 0)
-        #expect(await cache.cachedFileURL(cacheKey: "v1", preferredFilename: "sunset.jpg") != nil, "copied, not moved")
+        #expect(await cache.cachedFileURL(cacheKey: key, preferredFilename: "sunset.jpg") != nil, "copied, not moved")
+    }
+
+    /// The same number can be another photo in the other space.
+    @Test func anOriginalOfTheOtherSpaceIsNotCopied() async throws {
+        let (root, source, drop, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakePhotosCore()
+        fake.downloadResult = .failure(.Network(message: "offline"))
+        let photo = asset(filename: "sunset.jpg")
+        try await cache.ingest(
+            cacheKey: OriginalKey.of(photo, in: .personal), preferredFilename: "sunset.jpg", sourcePath: source.path)
+        let delegate = PhotoExportPromiseDelegate(
+            asset: photo, space: .shared, client: PhotosCoreClient(core: fake), originalCache: cache)
+        let url = drop.appendingPathComponent("sunset.jpg")
+
+        #expect(await write(delegate, to: url) != nil)
+        #expect(fake.downloadOriginalCallCount == 1)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     /// The grid lets go of its delegates when the drag ends, which can be
