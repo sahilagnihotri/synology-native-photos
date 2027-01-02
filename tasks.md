@@ -23,7 +23,7 @@ without `get-task-allow`.
 | mac-viewer | done for the release, swipe paging waits (MAC-33) | `Detail/` and its tests | in-progress |
 | mac-files | MAC-20, MAC-12, MAC-11, R4-7, settings of MAC-9 | `Thumbnails/`, `Actions/`, `Settings/`, `About/`, `Discovery/` and their tests, `FakePhotosCore.swift` | awaiting-verification |
 | dotnet | MAC-23, MAC-24, TEST-2 | `platforms/windows` and `platforms/linux` without `Generated` | verified on `29847d4` with the current core: shared 208 and pieces 72 (Debug and Release), screens 128, window 54 checks, 0 skipped. The WinUI app is not compiled (MAC-22) |
-| mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | in-progress |
+| mac-files, second part | IndexWatch for RR-5, RR-6, required epoch of RR-2 | `CoreBridge/PhotosCoreClient.swift`, `Session/SignOutController.swift` and their tests (from mac-session) | done (`651f884`, `174a5fb`, `025e248`) |
 | final-review-accounts | last review of accounts | nothing, read only | done: ACC-1 to ACC-5 |
 | final-review-mac | last review of the Mac actions, then FR-3, FR-4, FR-6 | `OriginalImageCache.swift`, `GridKeyAction.swift`, `PhotoSelectionModel.swift` and their tests | in-progress |
 | windows-compile | `scripts/windows/check-app.sh` (`46319bd`), ACC-2 in C# (`0d2024d`) | nothing now | done |
@@ -36,11 +36,11 @@ Findings of `round-review`, each a fix before this round counts as done:
 | ID | Finding | Owner | Status |
 | --- | --- | --- | --- |
 | RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | awaiting-verification (`8f413e3`) |
-| RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, mac-files | verified (`ae15038`, full run of 824 tests, seen failing without it); only the required parameter is left |
+| RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, mac-files | verified (`ae15038`, required parameter `025e248`) |
 | RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | verified (`c8f1333`, `a30296a`) |
 | RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | verified (`034f339`, read by the main session) |
 | RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | verified (`76763f2`, read by the main session) |
-| RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | in-progress |
+| RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-files | verified (`174a5fb`, read by the main session) |
 | RR-8 | Viewer, editor and drag use another cache key than Save a Copy | mac-viewer, mac-grid | awaiting-verification (`c94d3fb`, `e7d149d`) |
 | FR-1 | A drag of a large selection leaves out photos that are not loaded, without a word (older) | mac-grid | queued |
 | FR-2 | The open viewer takes the keyboard from the search field, Backspace then asks to delete (older) | mac-viewer, mac-session | verified (`6d5ffce`, `a88ee1c`) |
@@ -49,8 +49,8 @@ Findings of `round-review`, each a fix before this round counts as done:
 | FR-5 | A drag takes a damaged cached file (older) | nobody | moved to MAC-29 |
 | FR-6 | Shift click can start from a photo of the list before (older) | final-review-mac | one line left (`9b2f638`), mac-grid |
 | TEST-3 | The Mac unit run hung now and then: a drag test showed a real alert (`c94d3fb`) | main session | verified (`c2fd140`) |
-| ACC-1 | The Mac forgets the session only after the NAS answered the sign out, so a quit meanwhile signs in again (older) | mac-files | queued |
-| ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | C# verified (`0d2024d`), Mac in-progress |
+| ACC-1 | The Mac forgets the session only after the NAS answered the sign out, so a quit meanwhile signs in again (older) | mac-files | verified (`174a5fb`) |
+| ACC-2 | A slow sign out throws the next person back to the sign in form. Same as RR-6 on the Mac; also in `SignInModel.cs` | mac-files, windows-compile | verified (`0d2024d` in C#, `174a5fb` on the Mac) |
 
 Blocked on the user: MAC-4 (try by hand), MAC-22 (Windows build), DSM password change,
 `photosclient` user.

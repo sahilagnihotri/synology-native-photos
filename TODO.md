@@ -90,6 +90,9 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 - [ ] TEST-4 (low): three drag tests in `PhotoDragExportTests.swift` expect success and use
   the default alert, so a real fault there would stop the whole run instead of failing one
   test. 12 loops `for ... where` in six Mac test files do not stop early; use `waitUntil`.
+- [ ] TEST-5 (low): `prepareForReuseDropsStaleLoadThatResolvesAfterReuse` waits a fixed 60 ms
+  and failed once on a busy Mac. The Mac tests still write `.tests.<pid>` items to the real
+  Keychain, because `AuthStateMachine` has no store that a test can replace.
 - [ ] CORE-5 (low): the name of a downloaded original in the core does not hold the
   space. The Mac cache has it in its own key. Cleaner in the core for all three.
 - [ ] ACC-3 (low, Mac, found by reading): Undo does not check the account again after it
