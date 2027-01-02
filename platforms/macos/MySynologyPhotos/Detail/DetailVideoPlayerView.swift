@@ -287,18 +287,39 @@ struct DetailVideoPlayerView: NSViewRepresentable {
         originalCache: OriginalImageCache,
         cache: TempFileCache
     ) async throws -> VideoPlaybackSource {
-        let preferredFilename = VideoTempFilename.derive(for: asset)
-        if let cached = await originalCache.cachedFileURL(
-            cacheKey: asset.cacheKey, preferredFilename: preferredFilename) {
-            return .localFile(path: cached.path)
+        try await resolvePlayableSource(asset: asset, originalCache: originalCache, cache: cache) {
+            try await client.videoPlaybackSource(space: space, asset: asset)
         }
-        let source = try await client.videoPlaybackSource(space: space, asset: asset)
-        guard case .localFile(let path) = source else { return source }
-        if let url = try? await originalCache.ingest(
-            cacheKey: asset.cacheKey, preferredFilename: preferredFilename, sourcePath: path) {
-            return .localFile(path: url.path)
+    }
+
+    /// The same with any `load`. Opens of one video share a single `load`, and
+    /// one that ends after a sign out throws `CancellationError`.
+    static func resolvePlayableSource(
+        asset: Asset,
+        originalCache: OriginalImageCache,
+        cache: TempFileCache,
+        load: @escaping () async throws -> VideoPlaybackSource
+    ) async throws -> VideoPlaybackSource {
+        final class Loaded { var source: VideoPlaybackSource? }
+        struct NotAFile: Error {}
+        let loaded = Loaded()
+        do {
+            return try await originalCache.withOriginal(
+                cacheKey: asset.cacheKey, preferredFilename: VideoTempFilename.derive(for: asset),
+                download: {
+                    let source = try await load()
+                    loaded.source = source
+                    guard case .localFile(let path) = source else { throw NotAFile() }
+                    return path
+                }
+            ) { .localFile(path: $0.path) }
+        } catch where !(error is CancellationError || error is CoreError) {
+            // A stream, or a file the cache could not store. An open that
+            // joined the download of another one has to load it itself.
+            let source: VideoPlaybackSource
+            if let own = loaded.source { source = own } else { source = try await load() }
+            return await preparedSource(from: source, asset: asset, cache: cache)
         }
-        return await preparedSource(from: source, asset: asset, cache: cache)
     }
 
     func makeNSView(context: Context) -> VideoPlayerContainerView {

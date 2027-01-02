@@ -202,6 +202,89 @@ struct VideoCacheResolverTests {
 
         await originalCache.clear()
     }
+
+    /// One temporary folder with a downloaded file in it, and a cache beside it.
+    private func workspace() throws -> (root: URL, source: URL, cacheDir: URL, cache: OriginalImageCache) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vid-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("syno-orig-abc")
+        try Data("movie".utf8).write(to: source)
+        let cacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        return (root, source, cacheDir, OriginalImageCache(
+            cacheDir: cacheDir, ramLimitBytes: 1_000_000, diskLimitBytes: 1_000_000))
+    }
+
+    @Test @MainActor func aVideoThatArrivesAfterASignOutLeavesNothingBehind() async throws {
+        let (root, source, cacheDir, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let asset = videoAsset()
+        let begun = Gate(), gate = Gate()
+        let late = Task {
+            try await DetailVideoPlayerView.resolvePlayableSource(
+                asset: asset, originalCache: cache, cache: TempFileCache()
+            ) { begun.open(); await gate.pass(); return .localFile(path: source.path) }
+        }
+        await begun.pass()
+        await cache.clear()
+        gate.open()
+        await #expect(throws: CancellationError.self) { try await late.value }
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: cacheDir.path).isEmpty)
+    }
+
+    @Test @MainActor func aVideoOpenedTwiceAtOnceIsDownloadedOnce() async throws {
+        let (root, source, _, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let asset = videoAsset()
+        let begun = Gate(), gate = Gate()
+        var downloads = 0
+        let open = {
+            try await DetailVideoPlayerView.resolvePlayableSource(
+                asset: asset, originalCache: cache, cache: TempFileCache()
+            ) { downloads += 1; begun.open(); await gate.pass(); return .localFile(path: source.path) }
+        }
+        let first = Task { try await open() }
+        await begun.pass()
+        let second = Task { try await open() }
+        // Time for the second to ask as well.
+        try await Task.sleep(for: .milliseconds(100))
+        gate.open()
+        #expect(try await first.value == second.value)
+        #expect(downloads == 1)
+    }
+
+    /// A file where the cache wants its folder stands in for a full disk.
+    @Test @MainActor func aVideoTheCacheCannotStoreStillPlaysAndIsNotDownloadedAgain() async throws {
+        let (root, source, cacheDir, _) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try? FileManager.default.removeItem(at: cacheDir)
+        try Data().write(to: cacheDir)
+        let cache = OriginalImageCache(cacheDir: cacheDir, ramLimitBytes: 1_000_000, diskLimitBytes: 1_000_000)
+        var downloads = 0
+        let playable = try await DetailVideoPlayerView.resolvePlayableSource(
+            asset: videoAsset(), originalCache: cache, cache: TempFileCache()
+        ) { downloads += 1; return .localFile(path: source.path) }
+        guard case .localFile(let path) = playable else { Issue.record("expected a file"); return }
+        defer { if path != source.path { try? FileManager.default.removeItem(atPath: path) } }
+        #expect(VideoTempFilename.pathHasRecognizedExtension(path))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("movie".utf8))
+        #expect(downloads == 1)
+    }
+
+    @Test @MainActor func aStreamPassesThroughAndAFailureKeepsItsReason() async throws {
+        let (root, _, _, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stream = VideoPlaybackSource.url(url: "https://nas.example.com/stream")
+        #expect(try await DetailVideoPlayerView.resolvePlayableSource(
+            asset: videoAsset(), originalCache: cache, cache: TempFileCache()) { stream } == stream)
+        var downloads = 0
+        await #expect(throws: CoreError.self) {
+            try await DetailVideoPlayerView.resolvePlayableSource(
+                asset: videoAsset(), originalCache: cache, cache: TempFileCache()
+            ) { downloads += 1; throw CoreError.Network(message: "offline") }
+        }
+        #expect(downloads == 1, "a failed download is not tried twice")
+    }
 }
 
 /// Exercises the detail image renderer's state machine (the photo branch),
