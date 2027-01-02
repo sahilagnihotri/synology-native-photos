@@ -100,4 +100,4 @@ sign out, and a failure leads to the form.
 
 - MAC-19 is in 1b4b53b. Not tested: the notice on the sign in screen as drawn, the line in the app file that tells Quit about kept editors, and that the Sign Out menu and the sidebar call `closeUnlessItAsks` (the function itself is tested). The empty setter of the editor sheet is a precaution: no test fails without it.
 - After the viewer closes, the grid takes the keys back, but not from a text that is being edited. The test opens the viewer in the hosted library view and was seen failing without the check.
-- Two full runs stood still at load 45 to 57 in `PhotoEditorSourceLoadTests`, in two different tests that show an editor window. At load 35 the suite and the full run pass. The cause is not known.
+- Two full runs stood still at load 45 to 57 in `PhotoEditorSourceLoadTests`, in two different tests that show an editor window. Neither copy had c2fd140 yet, which stops a drag test from opening a real alert and makes `waitUntil` stop at once. Two full runs with it passed.
