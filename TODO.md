@@ -75,9 +75,13 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   not overwrite them, so old file names can stay readable in the database file.
 - [ ] CORE-3 (low): a sign in right after a sign out during a sync can wait up to 15
   seconds and then say that the store is busy.
-- [ ] MAC-25 (low): one zoom step of the grid takes 18 to 36 ms with 100,000 photos
-  (debug build, busy Mac), because the flow layout places every tile again. A layout
-  of our own would avoid it. Select All takes about 0.4 s there.
+- [ ] MAC-25 (low): a zoom step of the grid gets slow with the number of DAYS that
+  have photos, not with the number of photos: 3 ms for 1 day, about 14 ms for 2,500
+  and about 95 ms for 8,000 (100,000 photos, optimized, empty tiles). The time is
+  spent in the flow layout of AppKit. Scrolling stays under 1 ms. A layout of our own
+  takes 3 ms but loses the pinned header container and changes the lists of VoiceOver,
+  so it was not built. Look again when a real library has more than about 3,000 days
+  (`fdc771d`, `agent-notes/mac-grid.md`). Select All takes about 0.4 s there.
 - [ ] MAC-26 (decision for Sahil): signing in again by itself after a session expired
   needs the password, which is not stored. Running assumption: leave it, the form asks
   for the password and no code.
