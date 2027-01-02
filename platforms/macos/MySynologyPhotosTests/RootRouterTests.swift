@@ -27,6 +27,21 @@ struct AutoSyncGateTests {
         #expect(AutoSyncGate.shouldSync(lastSyncAt: nil, now: Date()))
     }
 
+    @Test func onlyAListThatCanBeReadAgainInPlaceSyncsByItself() {
+        let now = Date()
+        func syncs(_ change: (inout AutoSyncGate.Screen) -> Void = { _ in }, last: Date? = nil) -> Bool {
+            var screen = AutoSyncGate.Screen()
+            change(&screen)
+            return AutoSyncGate.shouldSync(screen, lastSyncAt: last, now: now)
+        }
+        #expect(syncs())
+        #expect(!syncs { $0.isLibraryGrid = false })
+        #expect(!syncs { $0.isImported = false })
+        #expect(!syncs { $0.canReloadInPlace = false })
+        #expect(!syncs { $0.isSelectionShown = false })
+        #expect(!syncs(last: now.addingTimeInterval(-1)))
+    }
+
     @Test func skipsWithinTheMinimumInterval() {
         let last = Date()
         let soon = last.addingTimeInterval(AutoSyncGate.minimumInterval - 1)

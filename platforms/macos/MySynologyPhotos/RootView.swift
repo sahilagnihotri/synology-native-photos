@@ -132,6 +132,25 @@ enum AutoSyncGate {
         guard let lastSyncAt else { return true }
         return now.timeIntervalSince(lastSyncAt) >= minimumInterval
     }
+
+    /// What is on screen when an automatic sync is due.
+    struct Screen {
+        /// The list of a space, not a search, a collection or the recycle bin.
+        var isLibraryGrid = true
+        /// A reconcile during the first import would fight the crawl.
+        var isImported = true
+        /// A list from the NAS cannot be read again in place: every few minutes
+        /// it would jump to the top and lose its selection.
+        var canReloadInPlace = true
+        /// False while it is not known yet which photos a Select All stands for.
+        var isSelectionShown = true
+    }
+
+    /// Whether the list on screen may be synced and read again now.
+    static func shouldSync(_ screen: Screen, lastSyncAt: Date?, now: Date) -> Bool {
+        screen.isLibraryGrid && screen.isImported && screen.canReloadInPlace && screen.isSelectionShown
+            && shouldSync(lastSyncAt: lastSyncAt, now: now)
+    }
 }
 
 /// Owns the app's long-lived objects for one run: the core bridge, the auth
@@ -1112,14 +1131,10 @@ struct LibraryView: View {
     /// automatic paths coalesce with a manual Refresh and with each other and
     /// never run two reconciles back to back).
     private func autoSyncTick() async {
-        guard isLibraryGridRoute else { return }
-        guard env.crawl.isComplete else { return }
-        // A list from the NAS cannot be read again in place: every few minutes
-        // it would jump to the top and lose its selection.
-        guard env.dataSource.canReloadInPlace else { return }
-        // It would shrink a Select All to the photos that are loaded.
-        guard controller.selection.isAllShown else { return }
-        guard AutoSyncGate.shouldSync(lastSyncAt: lastAutoSyncAt, now: Date()) else { return }
+        let screen = AutoSyncGate.Screen(
+            isLibraryGrid: isLibraryGridRoute, isImported: env.crawl.isComplete,
+            canReloadInPlace: env.dataSource.canReloadInPlace, isSelectionShown: controller.selection.isAllShown)
+        guard AutoSyncGate.shouldSync(screen, lastSyncAt: lastAutoSyncAt, now: Date()) else { return }
         await syncLibrary()
     }
 
