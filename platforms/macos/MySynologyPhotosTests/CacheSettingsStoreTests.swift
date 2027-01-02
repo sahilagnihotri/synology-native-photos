@@ -75,6 +75,16 @@ struct CacheSettingsStoreTests {
         #expect(CacheSettingsStore(defaults: defaults).theme == .system)
     }
 
+    /// A test run must not read or change the settings of the user.
+    @Test func withoutAStoreOfItsOwnItUsesTheOneOfThisRun() {
+        let key = CacheSettingsStore.themeKey, before = UserDefaults.app.string(forKey: key)
+        defer { UserDefaults.app.set(before, forKey: key) }
+        UserDefaults.app.set("dark", forKey: key)
+        #expect(CacheSettingsStore().theme == .dark)
+        UserDefaults.app.set("light", forKey: key)
+        #expect(CacheSettingsStore().theme == .light)
+    }
+
     @Test func everyThemeHasItsAppearance() {
         #expect(AppTheme.system.appearance == nil)
         #expect(AppTheme.light.appearance?.name == .aqua)
