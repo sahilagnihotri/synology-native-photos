@@ -14,7 +14,7 @@ You are continuing work on **synology-native-photos**: native apps in the style 
 
 - What was done and how it was tested is in `Fixed.md`.
 - The Mac app builds with the shared core and has the features of the Windows app. So far only unit tests with a pretend core ran on the latest work, nothing by hand (MAC-4).
-- The WinUI app changed on a Mac, where it cannot be compiled. Build and test it again on Windows (MAC-22).
+- The WinUI app changed on a Mac, where it cannot be built. `scripts/windows/check-app.sh` finds compile errors there, not more. Build and test it again on Windows (MAC-22).
 - Mac bundle id `se.agnihotri.mysynologyphotos`, display name "MySynology Photos", unit test target `MySynologyPhotosTests`.
 - Missing everywhere: naming people, editing tags, share links, import and upload, QuickConnect.
 

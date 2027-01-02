@@ -44,6 +44,7 @@ scripts/ci/ci.sh               # fmt, clippy, cargo test, script tests, Swift un
 scripts/ci/ci.sh core          # core stages only (macOS or Linux)
 scripts/ci/ci.sh macos         # Swift unit tests only, counts read from the xcresult
 scripts/windows/check-core.sh  # cross check the core for x86_64-pc-windows-msvc (needs cargo-xwin)
+scripts/windows/check-app.sh   # compile check of the Windows app without Windows (needs Docker), runs nothing
 ```
 
 ```powershell
@@ -70,6 +71,7 @@ scripts/
   windows/setup.ps1          Windows toolchain setup, see documentation/platforms/windows.md for the rest
   linux/docker.sh            runs a command in the Linux container; the others: documentation/platforms/linux.md
   windows/check-core.sh      Windows cross check of the core from a Mac (cargo-xwin)
+  windows/check-app.sh       compile check of the Windows app from a Mac or Linux; its header says what it cannot see
   ci/ci.sh, ci/ci.ps1        local CI gate (macOS and Linux, Windows)
   tests/                     tests for the scripts themselves
   test.sh                    top level dispatcher: core | macos | windows | linux | all

@@ -137,7 +137,7 @@ the Linux ones, which import it. A warning is an error there. All results go to
 |---|---|
 | `core/` | `scripts/ci/ci.sh core` (Mac, Linux) or `pwsh scripts/ci/ci.ps1 core` (Windows), and then the apps |
 | the Mac app | `scripts/ci/ci.sh macos` |
-| the Windows app | `pwsh scripts/ci/ci.ps1 windows` |
+| the Windows app | `pwsh scripts/ci/ci.ps1 windows`. Without Windows, `scripts/windows/check-app.sh` finds compile errors only, see [Windows](../platforms/windows.md#test) |
 | the shared C# code | the Windows line and the Linux line |
 | the Linux app | `scripts/linux/docker.sh scripts/linux/test.sh` |
 | the Linux package | `scripts/linux/test-package.sh` |

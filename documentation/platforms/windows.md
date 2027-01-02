@@ -123,4 +123,12 @@ blank even when the app is fine.
 Before a release, also run `scripts/shared/audit-deps.sh` in Git Bash. It checks
 the libraries of both apps against the lists of known security problems.
 
-On a Mac, `scripts/windows/check-core.sh` cross checks the core.
+Without a Windows PC, two scripts find compile errors:
+
+| Command | What it checks |
+|---|---|
+| `scripts/windows/check-core.sh` | the core, from a Mac. Needs `cargo-xwin` |
+| `scripts/windows/check-app.sh` | the C# of the app and its tests, and names, values and event handlers in the XAML, from a Mac or Linux. Needs Docker |
+
+`check-app.sh` runs nothing. It cannot see `x:Bind`, packaging, the installer, or
+what only the real XAML compiler finds. So build and test on Windows before a release.
