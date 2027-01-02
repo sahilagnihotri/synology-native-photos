@@ -1222,6 +1222,8 @@ struct LibraryView: View {
     /// Runs the sign-out flow, extracted from the old header button so the
     /// account menu item can call it.
     private func signOut() {
+        // The editor goes with the library, so it may ask about its edits first.
+        guard EditorQuitGuard.mayCloseEditor() else { return }
         collections.status.signedOut()
         saveCopy.status.signedOut()
         Task {
