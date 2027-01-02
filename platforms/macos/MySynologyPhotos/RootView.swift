@@ -110,6 +110,39 @@ final class SearchSession {
     }
 }
 
+/// What the library says above the photos when something could not be read.
+enum LibraryProblem: Hashable {
+    case sync(String)
+    case photos(String)
+
+    /// - Parameters:
+    ///   - isLibraryGrid: the list of a space is on screen. Only that is synced.
+    ///   - isFiltered: a Quick Filter lies over it, with a list of its own.
+    ///   - isPhotoGrid: any grid of photos is on screen.
+    static func shown(
+        isLibraryGrid: Bool, isFiltered: Bool, isPhotoGrid: Bool, syncFailure: String?, pageFailure: String?
+    ) -> [LibraryProblem] {
+        var problems: [LibraryProblem] = []
+        if isLibraryGrid, !isFiltered, let syncFailure { problems.append(.sync(syncFailure)) }
+        if isPhotoGrid, let pageFailure { problems.append(.photos(pageFailure)) }
+        return problems
+    }
+
+    var text: String {
+        switch self {
+        case .sync(let message): "Could not check for changes. \(message)"
+        case .photos(let message): "Some photos could not be loaded. \(message)"
+        }
+    }
+
+    var id: String {
+        switch self {
+        case .sync: "library.syncfailed"
+        case .photos: "library.pagefailed"
+        }
+    }
+}
+
 /// Pure debounce gate for the activation auto-sync, kept out of the SwiftUI
 /// view so the "do not reconcile on every trivial focus change" rule is
 /// unit-testable without a scene. A sync is allowed when none has run yet, or
@@ -409,16 +442,8 @@ struct LibraryView: View {
             // time, so returning from a photo is instant with no re-query.
             ZStack {
                 VStack(spacing: 0) {
-                    if isLibraryGridRoute, activeFilter == nil, let message = env.crawl.refreshFailure {
-                        FailedBanner(text: "Could not check for changes. \(message)", id: "library.syncfailed") {
-                            await syncLibrary()
-                        }
-                    }
-                    if isShowingPhotoGrid, let message = env.dataSource.pageError {
-                        FailedBanner(text: "Some photos could not be loaded. \(message)", id: "library.pagefailed") {
-                            await env.dataSource.retryFailedPages()
-                            await controller.applySnapshot()
-                        }
+                    ForEach(problems, id: \.id) { problem in
+                        FailedBanner(text: problem.text, id: problem.id) { await retry(problem) }
                     }
                     content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -604,6 +629,21 @@ struct LibraryView: View {
                 originalCache: env.originalCache,
                 onClose: { editorTarget = nil },
                 onSaved: { await reconcileAndReloadGrid() })
+        }
+    }
+
+    private var problems: [LibraryProblem] {
+        LibraryProblem.shown(
+            isLibraryGrid: isLibraryGridRoute, isFiltered: activeFilter != nil, isPhotoGrid: isShowingPhotoGrid,
+            syncFailure: env.crawl.refreshFailure, pageFailure: env.dataSource.pageError)
+    }
+
+    private func retry(_ problem: LibraryProblem) async {
+        switch problem {
+        case .sync: await syncLibrary()
+        case .photos:
+            await env.dataSource.retryFailedPages()
+            await controller.applySnapshot()
         }
     }
 

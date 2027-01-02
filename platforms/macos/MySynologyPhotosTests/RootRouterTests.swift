@@ -372,6 +372,38 @@ struct AppEnvironmentTests {
     }
 }
 
+struct LibraryProblemTests {
+    private func shown(
+        library: Bool = true, filtered: Bool = false, photos: Bool = true, sync: String? = "No answer.",
+        page: String? = "Gone."
+    ) -> [LibraryProblem] {
+        LibraryProblem.shown(
+            isLibraryGrid: library, isFiltered: filtered, isPhotoGrid: photos, syncFailure: sync, pageFailure: page)
+    }
+
+    @Test func aFailedSyncIsSaidOnlyOverTheListThatItIsAbout() {
+        #expect(shown(page: nil) == [.sync("No answer.")])
+        #expect(shown(library: false, page: nil).isEmpty)
+        #expect(shown(filtered: true, page: nil).isEmpty)
+        #expect(shown(sync: nil, page: nil).isEmpty)
+    }
+
+    @Test func photosThatDidNotLoadAreSaidOverEveryGrid() {
+        #expect(shown(sync: nil) == [.photos("Gone.")])
+        #expect(shown(library: false) == [.photos("Gone.")])
+        #expect(shown(filtered: true) == [.photos("Gone.")])
+        #expect(shown(library: false, photos: false).isEmpty)
+        #expect(shown() == [.sync("No answer."), .photos("Gone.")])
+    }
+
+    @Test func eachSaysWhatFailedAndWhy() {
+        #expect(LibraryProblem.sync("No answer.").text == "Could not check for changes. No answer.")
+        #expect(LibraryProblem.photos("Gone.").text == "Some photos could not be loaded. Gone.")
+        #expect(LibraryProblem.sync("").id == "library.syncfailed")
+        #expect(LibraryProblem.photos("").id == "library.pagefailed")
+    }
+}
+
 /// VF-1: the view wiring behind 9fad604 and fdf4855, driven through the seams
 /// the view now calls (`LibraryStartup.prepare`, `SearchSession.run`,
 /// `SearchSession.dropForSidebarChange`).
