@@ -15,7 +15,7 @@ reaches your phone or iCloud.
 | Make and delete albums, add and remove photos, favorites | yes | yes | yes |
 | Photos on a map | Apple Maps, with streets | own map, no streets | own map, no streets |
 | View photos, play videos, show the details | yes | yes | yes |
-| Crop and rotate, saved as a new photo | yes, also with fixed shapes | yes | yes |
+| Crop and rotate, saved as a new photo | yes, also flip and fixed shapes | yes | yes |
 | Delete with undo, Recently Deleted | yes | yes | yes |
 | Save a copy, drag photos out of the app | yes | yes | yes |
 | Open a photo in another app | no | yes | yes |

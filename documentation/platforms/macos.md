@@ -40,8 +40,10 @@ dragged to the Finder.
 While the library is on screen the app looks for new photos by itself every two
 and a half minutes. Refresh does it at once.
 
-An edit (crop, rotate) is saved as a new photo in the folder Edited. The
-original stays as it is.
+An edit (crop, rotate, flip) is saved as a new photo in the folder Edited. The
+original stays as it is. If the NAS ends the session while you edit, sign in
+again as the same user at the same address: the editor comes back with your
+changes. Quitting loses them, and the app asks first.
 
 | Keys in the grid | What they do |
 |---|---|
@@ -62,6 +64,8 @@ original stays as it is.
 | Plus, minus | zoom |
 | Command+I | show or hide the details |
 | Delete | delete, after a question |
+
+While you type in the search field, the keys belong to the text.
 
 ## What it keeps on the Mac
 
