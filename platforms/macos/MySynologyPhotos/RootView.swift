@@ -174,6 +174,69 @@ enum LibraryProblem: Hashable {
     }
 }
 
+/// The open photo editor of each account. It is kept here and not in the
+/// library view, because the sign in screen replaces that view when the NAS
+/// ends the session: the editor comes back with its edits when the same user
+/// signs in to the same NAS again. Nobody else ever sees it, so the edits
+/// cannot be uploaded to another account.
+@MainActor
+@Observable
+final class OpenEditors {
+    struct Entry: Identifiable {
+        let model: PhotoEditorModel
+        var id: ObjectIdentifier { ObjectIdentifier(model) }
+    }
+
+    private var models: [NasAccount: PhotoEditorModel] = [:]
+    @ObservationIgnored private let account: () -> NasAccount?
+
+    init(account: @escaping () -> NasAccount?) { self.account = account }
+
+    /// The editor of the user who is signed in.
+    var current: Entry? { account().flatMap { models[$0] }.map(Entry.init) }
+
+    func open(_ model: PhotoEditorModel) {
+        if let account = account() { models[account] = model }
+    }
+
+    func close() {
+        if let account = account() { models[account] = nil }
+    }
+
+    /// For a sign out and another sidebar row, which take the editor away.
+    /// False when it stays: it is saving, or asks about its edits first.
+    func closeUnlessItAsks() -> Bool {
+        guard EditorQuitGuard.mayCloseEditor() else { return false }
+        close()
+        return true
+    }
+
+    /// Before a sign in: only an editor with edits is worth coming back to,
+    /// and why a save failed then is old news.
+    func prepareForSignIn() {
+        models = models.filter { $0.value.hasUnsavedEdits }
+        models.values.forEach { $0.dismissSaveFailure() }
+    }
+
+    /// Editors with edits that are not on screen.
+    var kept: [PhotoEditorModel] { waiting.map(\.model) }
+
+    private var waiting: [(account: NasAccount, model: PhotoEditorModel)] {
+        let shown = account()
+        return models.filter { $0.key != shown && $0.value.hasUnsavedEdits }.map { ($0.key, $0.value) }
+            .sorted { ($0.account.username, $0.account.host) < ($1.account.username, $1.account.host) }
+    }
+
+    /// For the sign in screen.
+    var notice: String? {
+        let lines = waiting.map {
+            "Your changes to \($0.model.asset.filename) are not saved yet. "
+                + "Sign in as \($0.account.username) at \($0.account.host) to go on with them."
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+}
+
 /// Pure debounce gate for the activation auto-sync, kept out of the SwiftUI
 /// view so the "do not reconcile on every trivial focus change" rule is
 /// unit-testable without a scene. A sync is allowed when none has run yet, or
@@ -235,6 +298,7 @@ final class AppEnvironment {
     /// pass-through on `PhotosCoreClient` for a single pre-auth call.
     let coreClient: PhotosCoreProtocol
     let auth: AuthStateMachine
+    let editors: OpenEditors
     let dataSource: WindowedDataSource
     let thumbnailCache: ThumbnailCache
     let tempCache: TempFileCache
@@ -260,7 +324,11 @@ final class AppEnvironment {
         let c = PhotosCoreClient(core: core)
         self.client = c
         self.coreClient = core
-        self.auth = AuthStateMachine(client: core, watch: c.sessionWatch)
+        let auth = AuthStateMachine(client: core, watch: c.sessionWatch)
+        let editors = OpenEditors(account: { auth.account })
+        auth.willSignIn = { editors.prepareForSignIn() }
+        self.auth = auth
+        self.editors = editors
         self.dataSource = WindowedDataSource(client: c, space: .personal, pageSize: 200)
         self.thumbnailCache = ThumbnailCache(client: c)
         self.tempCache = TempFileCache(limit: 24)
@@ -290,7 +358,7 @@ struct RootView: View {
     var body: some View {
         Group {
             switch RootRouter.route(for: env.auth.phase) {
-            case .login: LoginView(auth: env.auth, client: env.coreClient)
+            case .login: LoginView(auth: env.auth, client: env.coreClient, notice: env.editors.notice)
             case .library: LibraryView(env: env)
             }
         }
@@ -342,15 +410,6 @@ extension LibraryContentRoute {
 /// Library scene: sidebar + content split, importing progress + grid +
 /// detail.
 ///
-/// Identifiable wrapper so the photo editor can be presented with
-/// `.sheet(item:)`. `Asset` itself is not `Identifiable` (the generated
-/// binding only derives Equatable/Hashable), and its `id` is stable and unique
-/// per asset, which is exactly what `.sheet(item:)` needs.
-private struct EditorTarget: Identifiable {
-    let asset: Asset
-    var id: Int64 { asset.id }
-}
-
 /// Grid item selection opens `DetailViewerHost` in a sheet: `detailIndex`
 /// is populated from `PhotoGridController.onOpenDetail`, which the
 /// controller invokes with the relevant absolute grid index on a
@@ -372,9 +431,6 @@ struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var controller: PhotoGridController
     @State private var detailIndex: Int?
-    /// The photo currently open in the non-destructive editor sheet, or `nil`
-    /// when the editor is closed. Set from the detail viewer's Edit button.
-    @State private var editorTarget: EditorTarget?
     /// When the last space reconcile ran (manual Refresh, activation auto-sync,
     /// or the periodic timer), so `AutoSyncGate` can debounce the automatic
     /// paths against each other and against a manual Refresh. Nil until the
@@ -656,13 +712,12 @@ struct LibraryView: View {
         // photo (the original is never touched); on save the sheet dismisses
         // itself and this refreshes the library so the new photo shows up (it
         // may lag until the NAS finishes re-indexing).
-        .sheet(item: $editorTarget) { target in
+        // Only the editor itself closes the sheet, never its going away with
+        // this view when the session is lost (see `OpenEditors`).
+        .sheet(item: Binding(get: { env.editors.current }, set: { _ in })) { editor in
             PhotoEditorView(
-                asset: target.asset,
-                space: env.dataSource.space,
-                client: env.client,
-                originalCache: env.originalCache,
-                onClose: { editorTarget = nil },
+                model: editor.model,
+                onClose: { env.editors.close() },
                 onSaved: { await reconcileAndReloadGrid() })
         }
     }
@@ -690,8 +745,7 @@ struct LibraryView: View {
             get: { sidebarSelection },
             set: { choice in
                 if choice != nil, choice != sidebarSelection {
-                    guard EditorQuitGuard.mayCloseEditor() else { return }
-                    editorTarget = nil
+                    guard env.editors.closeUnlessItAsks() else { return }
                     detailIndex = nil
                 }
                 sidebarSelection = choice
@@ -737,7 +791,10 @@ struct LibraryView: View {
             // Edit opens the non-destructive crop/rotate editor for this photo.
             // Saving there uploads a NEW photo and leaves the original
             // untouched; the sheet's onSaved refreshes the library.
-            onEdit: { asset in editorTarget = EditorTarget(asset: asset) },
+            onEdit: { asset in
+                env.editors.open(PhotoEditorModel(
+                    asset: asset, space: env.dataSource.space, client: env.client, originalCache: env.originalCache))
+            },
             isShowingInfo: $isShowingInfo
         )
     }
@@ -1338,7 +1395,7 @@ struct LibraryView: View {
     /// account menu item can call it.
     private func signOut() {
         // The editor goes with the library, so it may ask about its edits first.
-        guard EditorQuitGuard.mayCloseEditor() else { return }
+        guard env.editors.closeUnlessItAsks() else { return }
         collections.status.signedOut()
         saveCopy.status.signedOut()
         Task {

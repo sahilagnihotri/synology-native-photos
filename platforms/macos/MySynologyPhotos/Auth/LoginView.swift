@@ -192,9 +192,12 @@ struct LoginView: View {
     @State private var model: LoginFormModel
     @State private var showPassword = false
     private let auth: AuthStateMachine
+    /// What waits for an account to sign in again.
+    private let notice: String?
 
-    init(auth: AuthStateMachine, client: PhotosCoreProtocol) {
+    init(auth: AuthStateMachine, client: PhotosCoreProtocol, notice: String? = nil) {
         self.auth = auth
+        self.notice = notice
         _model = State(initialValue: LoginFormModel(auth: auth, client: client))
     }
 
@@ -245,6 +248,11 @@ struct LoginView: View {
 
             if let err = model.errorText {
                 Text(err).foregroundStyle(.red).font(.callout).accessibilityIdentifier("login.error")
+            }
+            if let notice {
+                Text(notice).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("login.keptedits")
             }
             HStack {
                 Button(model.showOtp ? "Verify" : "Sign In") { Task { await model.submit() } }

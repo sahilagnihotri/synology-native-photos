@@ -211,6 +211,179 @@ struct SearchSessionTests {
     }
 }
 
+/// Edits in the photo editor when the NAS ends the session.
+@MainActor
+struct OpenEditorsTests {
+    private let host = "https://open-editors.local:5001"
+
+    private func makeEnv() throws -> (env: AppEnvironment, fake: FakePhotosCore, cleanup: () -> Void) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("editors-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fake = FakePhotosCore()
+        fake.progressBySpace[.personal] = CrawlProgress(space: .personal, done: 0, total: 0, complete: true)
+        return (AppEnvironment(core: fake, accountCacheDir: dir, host: host), fake, {
+            try? FileManager.default.removeItem(at: dir)
+        })
+    }
+
+    private func signIn(_ env: AppEnvironment, _ fake: FakePhotosCore, _ user: String, host: String? = nil) async {
+        fake.loginResult = .success(Session(sid: "S-\(user)", synoToken: nil, username: user, deviceDid: nil))
+        await env.auth.attemptLogin(
+            host: host ?? self.host, username: user, password: "pw", otpCode: nil, pinnedCertDer: nil, rememberMe: false)
+    }
+
+    private func loseSession(_ env: AppEnvironment) async {
+        env.client.sessionWatch.refused(in: env.client.sessionWatch.epoch)
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    private func makeEditor(
+        _ env: AppEnvironment, edited: Bool = true,
+        render: @escaping (Int, Bool, CGRect) async throws -> Data = { _, _, _ in Data([1]) }
+    ) -> PhotoEditorModel {
+        let asset = Asset(
+            id: 1, unitId: 10, cacheKey: "CK", filename: "sunset.jpg", mediaKind: .photo, takenAt: nil, addedAt: nil,
+            width: 8, height: 8, fileSize: nil, space: .personal, serverVersion: nil)
+        let model = PhotoEditorModel(
+            asset: asset, space: .personal, client: env.client, originalCache: env.originalCache, render: render)
+        model.setSourceImage(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage())
+        if edited { model.rotateRight() }
+        return model
+    }
+
+    @Test func editsComeBackWhenTheSameUserSignsInAgain() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        let editor = makeEditor(env)
+        env.editors.open(editor)
+        #expect(env.editors.current?.model === editor)
+        #expect(env.editors.kept.isEmpty, "on screen, so Quit asks it directly")
+        #expect(env.editors.notice == nil)
+
+        await loseSession(env)
+        #expect(env.auth.phase == .expired)
+        #expect(env.editors.current == nil)
+        #expect(env.editors.kept.first === editor)
+        let notice = try #require(env.editors.notice)
+        for part in ["sunset.jpg", "anna", host] { #expect(notice.contains(part)) }
+
+        await signIn(env, fake, "anna")
+        #expect(env.editors.current?.model === editor)
+        #expect(editor.hasUnsavedEdits)
+        #expect(env.editors.notice == nil)
+    }
+
+    @Test func anotherAccountOrNasNeverGetsTheEdits() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        let editor = makeEditor(env)
+        env.editors.open(editor)
+        await loseSession(env)
+
+        await signIn(env, fake, "bo")
+        #expect(env.editors.current == nil)
+        let other = makeEditor(env)
+        env.editors.open(other)
+        env.editors.close()
+        env.auth.reset()
+        await signIn(env, fake, "anna", host: "https://another-nas.local:5001")
+        #expect(env.editors.current == nil)
+        #expect(env.editors.kept.first === editor, "and they still wait")
+        env.auth.reset()
+        await signIn(env, fake, "anna")
+        #expect(env.editors.current?.model === editor)
+        #expect(fake.saveEditedPhotoCallCount == 0)
+    }
+
+    @Test func anEditorWithoutEditsDoesNotComeBack() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        env.editors.open(makeEditor(env, edited: false))
+        await loseSession(env)
+        #expect(env.editors.notice == nil)
+        #expect(env.editors.kept.isEmpty)
+        await signIn(env, fake, "anna")
+        #expect(env.editors.current == nil)
+    }
+
+    /// What a sign out and another sidebar row ask first.
+    @Test func editsAreAskedAboutBeforeTheEditorGoesAway() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        let before = EditorQuitGuard.openEditor
+        defer { EditorQuitGuard.openEditor = before }
+
+        let edited = makeEditor(env)
+        env.editors.open(edited)
+        EditorQuitGuard.openEditor = edited
+        #expect(!env.editors.closeUnlessItAsks())
+        #expect(edited.isAskingToDiscard)
+        #expect(env.editors.current?.model === edited)
+
+        let untouched = makeEditor(env, edited: false)
+        env.editors.open(untouched)
+        EditorQuitGuard.openEditor = untouched
+        #expect(env.editors.closeUnlessItAsks())
+        #expect(env.editors.current == nil)
+    }
+
+    /// The save itself is often what finds out that the session is over.
+    @Test func aSaveThatTheNasRefusedCanBeTriedAgainAfterTheSignIn() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        let editor = makeEditor(env)
+        env.editors.open(editor)
+        fake.saveEditedPhotoResult = .failure(.Auth(message: "session expired"))
+        await editor.save {}
+        for _ in 0..<50 { await Task.yield() }
+        #expect(env.auth.phase == .expired)
+
+        await signIn(env, fake, "anna")
+        #expect(env.editors.current?.model === editor)
+        #expect(!editor.isShowingSaveFailure)
+        fake.saveEditedPhotoResult = .success(())
+        await editor.save {}
+        #expect(editor.state == .saved)
+    }
+
+    /// The real views: the sign in screen takes the library and its sheet
+    /// away, and the sheet is back after the sign in.
+    @Test func theSheetIsBackOnScreenAfterTheSignIn() async throws {
+        let (env, fake, cleanup) = try makeEnv(); defer { cleanup() }
+        await signIn(env, fake, "anna")
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = NSHostingView(rootView: RootView(env: env))
+        window.orderBack(nil)
+        defer { window.close() }
+
+        let editor = makeEditor(env)
+        env.editors.open(editor)
+        #expect(await becomes { window.attachedSheet != nil })
+        await loseSession(env)
+        #expect(await becomes { window.attachedSheet == nil })
+        #expect(env.editors.kept.first === editor)
+        await signIn(env, fake, "anna")
+        #expect(await becomes { window.attachedSheet != nil })
+        #expect(env.editors.current?.model === editor)
+        #expect(editor.hasUnsavedEdits)
+        env.editors.close()
+        #expect(await becomes { window.attachedSheet == nil })
+    }
+
+    private func becomes(_ check: () -> Bool) async -> Bool {
+        for _ in 0..<300 {
+            if check() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+}
+
 /// The whole window over a fake NAS, with the grid controller the view made.
 @MainActor
 final class HostedLibrary {

@@ -1,6 +1,13 @@
 import Foundation
 import PhotosCore
 
+/// One user on one NAS. Two spellings of an address count as two: better to
+/// ask again than to mix up accounts.
+struct NasAccount: Hashable {
+    let host: String
+    let username: String
+}
+
 /// Every state the login UI can be in, driven entirely by `AuthStateMachine`.
 ///
 /// `needsOtp` carries the username so the OTP screen can re-show it without
@@ -47,6 +54,8 @@ final class AuthStateMachine {
     /// login or restore, cleared by `reset`). Sign-out uses it to clear the
     /// Keychain item under the host the session was actually saved with.
     private(set) var sessionHost: String?
+    /// Runs right before a session becomes valid, after a sign in or a restore.
+    @ObservationIgnored var willSignIn: () -> Void = {}
     /// The last failure was the network, which is also what a replaced
     /// certificate looks like (see `LoginFormModel.submit`).
     private(set) var failedOnNetwork = false
@@ -59,6 +68,12 @@ final class AuthStateMachine {
         watch?.onRefused { [weak self] epoch in
             Task { @MainActor in self?.sessionLost(in: epoch) }
         }
+    }
+
+    /// Who is signed in and where, or nil.
+    var account: NasAccount? {
+        guard case .valid(let session) = phase, let sessionHost else { return nil }
+        return NasAccount(host: sessionHost, username: session.username)
     }
 
     /// The NAS refused the session while the app was in use.
@@ -123,6 +138,7 @@ final class AuthStateMachine {
             }
             endReplaced(replaced, keeping: session.sid)
             sessionHost = host
+            willSignIn()
             phase = .valid(session)
         } catch let error as CoreError {
             switch error {
@@ -184,6 +200,7 @@ final class AuthStateMachine {
             switch state {
             case .valid:
                 sessionHost = host
+                willSignIn()
                 phase = .valid(session)
             case .expired:
                 phase = .expired

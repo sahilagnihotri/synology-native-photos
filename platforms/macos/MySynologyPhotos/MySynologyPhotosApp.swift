@@ -92,6 +92,7 @@ private func makeLaunchOutcome() -> LaunchOutcome {
         let core = try PhotosCore(dbDir: paths.dbDir.path, cacheDir: paths.cacheDir.path)
         let env = AppEnvironment(core: core, accountCacheDir: paths.cacheDir, host: storedHost)
         AppEnvironment.launched = env
+        EditorQuitGuard.keptEditors = { env.editors.kept }
         return .ready(env)
     } catch let error as CoreError {
         return .storeFailed(error.userMessage)
