@@ -79,3 +79,10 @@ account, a download that ends after a sign out.
 - Seen failing: ids remembered (search), no question when shown (two cases of the delete without an
   answer), and without the fix of d97596a (map).
 - Still so: a marker that stays open does not get the photo back by itself, only when it is opened again.
+
+## RR-3: covered, now tested for both ways to the map
+
+- The sidebar and "Back" both end in `Navigate("Map")`, which empties `_gone`. No change of the app was needed.
+- There are two guards. Without the clear, both ways fail for a photo the user deleted and restored.
+  For a photo that a sync missed, both ways fail only when the ids of a sync are remembered as well.
+- An answer about gone photos that comes late can put nothing back: since c8f1333 it is not stored.

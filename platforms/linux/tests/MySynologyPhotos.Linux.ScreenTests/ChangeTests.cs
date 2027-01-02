@@ -163,24 +163,27 @@ public partial class AlbumScreens
         Assert.False(Shown());
     });
 
+    /// <param name="way">The button that leads to the map: in the sidebar, or "Back" in an open marker.</param>
+    private static async Task OpenMarker(Screen s, string way = "Nav.Map")
+    {
+        await s.Click(way);
+        await s.Text("*photos with a location");
+        (await s.Find("Map")).Focus();
+        s.Press(Key.N);
+        s.Press(Key.Enter);
+        await s.Text("*photos on the map");
+        await s.Until(() => s.Photos.Length > 3, "photos");
+        s.Frame();
+    }
+
     /// <summary>A sync can miss a photo for a while. It is a photo of the marker again once the library has it.</summary>
     [Theory]
     [InlineData("search")]
-    [InlineData("map")]
+    [InlineData("Nav.Map")]
+    [InlineData("Back")]
     public Task A_photo_that_one_sync_missed_is_in_the_marker_again(string way) => RunHeld(async (s, gates) =>
     {
-        async Task OpenMarker()
-        {
-            await s.Click("Nav.Map");
-            await s.Text("*photos with a location");
-            (await s.Find("Map")).Focus();
-            s.Press(Key.N);
-            s.Press(Key.Enter);
-            await s.Text("*photos on the map");
-            await s.Until(() => s.Photos.Length > 3, "photos");
-            s.Frame();
-        }
-        await OpenMarker();
+        await OpenMarker(s);
         var (before, photo) = (Number(s), s.Photos[1].Asset!);
         await s.Services.Client.Remote(c => c.DeleteAssets(Space.Personal, [photo.id])); // not by this app's user, so nothing is told
         await s.Services.Sync.SyncAsync();
@@ -193,26 +196,17 @@ public partial class AlbumScreens
         var bin = await s.Services.Client.Remote(c => c.RecycleBinContents());
         await s.Services.Client.Remote(c => c.RestoreRecentlyDeleted([.. bin.items.Select(i => i.recyclePath).Where(p => p.Contains($"/{photo.id}/"))]));
         await s.Services.Sync.SyncAsync();
-        if (way == "search") await s.Enter("Search", ""); else await OpenMarker();
+        if (way == "search") await s.Enter("Search", ""); else await OpenMarker(s, way);
         await s.Text("*photos on the map");
         await s.Until(() => Number(s) == before && s.Photos.Any(p => p.Asset?.id == photo.id), "all photos of the marker");
     });
 
-    [Fact]
-    public Task A_photo_restored_from_Recently_Deleted_is_on_the_map_again() => RunHeld(async (s, gates) =>
+    [Theory]
+    [InlineData("Nav.Map")]
+    [InlineData("Back")]
+    public Task A_photo_restored_from_Recently_Deleted_is_on_the_map_again(string way) => RunHeld(async (s, gates) =>
     {
-        async Task OpenMarker()
-        {
-            await s.Click("Nav.Map");
-            await s.Text("*photos with a location");
-            (await s.Find("Map")).Focus();
-            s.Press(Key.N);
-            s.Press(Key.Enter);
-            await s.Text("*photos on the map");
-            await s.Until(() => s.Photos.Length > 3, "photos");
-            s.Frame();
-        }
-        await OpenMarker();
+        await OpenMarker(s);
         var (before, photo) = (Number(s), s.Photos[1].Asset!);
         s.Click(s.Photos[1]);
         s.Press(Key.Delete);
@@ -220,12 +214,12 @@ public partial class AlbumScreens
         await Toast(s, "1 item deleted");
         await s.Until(() => Number(s) != before, "one photo less");
 
-        await s.Click("Nav.Trash");
+        if (way == "Back") await s.Services.Trash.LoadAsync(); else await s.Click("Nav.Trash"); // the marker stays open, or not
         await s.Until(() => s.Services.Trash.Items.Any(i => i.filename == photo.filename), "the photo in the bin");
         await s.Services.Trash.RestoreAsync(s.Services.Trash.Items.Where(i => i.recyclePath.Contains($"/{photo.id}/")));
         await s.Until(() => !s.Services.Sync.IsRunning, "the sync");
         Assert.Contains(s.Services.Client.Local(c => c.LocatedAssets(Space.Personal)).Result, a => a.id == photo.id);
-        await OpenMarker();
+        await OpenMarker(s, way);
         await s.Until(() => Number(s) == before, "all photos of the marker");
         Assert.Contains(s.Photos, p => p.Asset!.id == photo.id);
     });
