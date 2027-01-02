@@ -20,6 +20,21 @@ Completed work with commit hashes. Newest at top.
 - Editor: R4-9 (`d9b134c`), full size panoramas (`5a24cca`, `1324e1e`).
 - R4-13, and the memory limit of the originals had no effect (`4975dbf`). R2-9 was
   fixed before: a video is looked up in that cache first.
+- Albums, favorites and Save a Copy (ALB-1: `13bf023`, `9f29954`, `d86b1a0`,
+  `0d26dff`), in the menu bar, the context menu and the toolbar. Left: MAC-11,
+  MAC-12, MAC-14, ALB-4.
+- Two reviews of the delete and album work, fixed in `122eb7c` and `f01c1f1`:
+  Select All in an album or a search took only the loaded photos. An open photo
+  behind the first page of a people filter closed at every sync. The question
+  before a delete could stand over another photo. An unclear answer to a delete was
+  called a failure. A delete closed a photo that was opened meanwhile. Found by a
+  new test: right after a reload, Select All started at a page behind the new end.
+- Recently Deleted reads again when it opens, and works with the keyboard
+  (`d979e41`). People, places, subjects and tags past the first 500 (`b5a2dee`).
+- WIN-4: the whole gate on the Mac. `scripts/ci/ci.sh all` passed for the format,
+  clippy, Rust (515 tests) and the scripts. Its Swift stage cannot run in the agent
+  sandbox (MAC-3), so the same tests ran with `xcodebuild test`: 683 passed, none
+  skipped, at `f01c1f1`. No UI tests.
 - Every test run has Keychain entries of its own (`b881d41`). Before, a run hung
   for minutes in a sign in test.
 - New tests were run against copies without the fixes and failed there, except:

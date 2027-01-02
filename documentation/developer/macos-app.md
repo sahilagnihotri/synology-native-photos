@@ -116,6 +116,16 @@ The main objects:
 | `Trash/RecentlyDeletedModel.swift` | The recycle bin: list, restore, delete for good | `RecentlyDeletedModel` |
 | `Trash/RecentlyDeletedView.swift` | Its screen and its confirmation | `RecentlyDeletedView`, `RecycleItemCell`, `EmptyRecycleBinConfirmModifier` |
 
+### Albums and Actions
+
+| File | What it does | Main types |
+|---|---|---|
+| `Albums/CollectionsController.swift` | Creates and deletes albums, adds and removes photos, sets favorites. Tells which lists have to load again | `CollectionsController` |
+| `Albums/AlbumDialogs.swift` | Choose an album, name a new one, confirm the delete of one | `AlbumPickerView` |
+| `Actions/PhotoActions.swift` | Which actions fit the photos on screen, for the menu bar, the context menu and the toolbar | `PhotoActions`, `PhotoActionAvailability`, `PhotoActionItems` |
+| `Actions/SaveCopyController.swift`, `Actions/CopyFile.swift` | Save a Copy: downloads the originals into a folder, never over a file that is there | `SaveCopyController`, `CopyFile` |
+| `Actions/ActionStatus.swift`, `Actions/ActionStatusView.swift` | One change at a time, its progress, its result | `ActionStatus`, `ActionStatusView`, `CopyFolderPanel` |
+
 ### Search and Filter
 
 | File | What it does | Main types |
@@ -302,7 +312,7 @@ sequenceDiagram
         loop parts of 100
             Del->>Core: deleteAssets
         end
-        Del-->>Lib: close the viewer, reload the grid
+        Del-->>Lib: reload the grid, close the viewer if its photo is gone
     end
     Lib->>Del: undoLastDelete
     Del->>Core: fetchRecentlyDeleted, all pages
@@ -315,8 +325,13 @@ A selection is a set of places, and each place remembers the id of the photo the
 `WindowedDataSource.resolve` loads what is missing and gives all the photos or none. A delete never runs on a
 part, or on a photo that moved into a selected place.
 
+An album, a search or a people filter is read from the NAS page by page and has no count before its last page.
+Select All reads it to the end first (`loadToEnd`). When a page fails it selects nothing and says so, and what
+the user clicks meanwhile wins. Such a list cannot be reloaded in place, so the periodic sync leaves it alone.
+
 The setting of the recycle bin is read again after the question, because it can be switched off in DSM
-meanwhile. When the NAS does not answer a delete, nobody knows whether it ran: the app says so and syncs. A
+meanwhile. When the NAS does not answer a delete, or not clearly, nobody knows whether it ran: the app says so
+and syncs. Only an error code from the NAS counts as a refusal. A
 delete stops between two parts when the account changes.
 
 Only the last delete can be undone. An item in the recycle bin has no photo id, so it is found by name and
@@ -499,6 +514,8 @@ automatic test clicks through the real app. After a change to a screen, try it b
 | A key in the viewer | `DetailKeyMapper` in `Detail/DetailKeyAction.swift`, then `handleKey` in `DetailViewerHost` |
 | A menu bar item | `Menu/LibraryCommands.swift`, and the action in `LibraryView` |
 | The context menu of a photo | `contextMenuItems` and `contextMenu` in `Grid/PhotoGridController.swift` |
+| What can be done with photos, and when | `PhotoActionAvailability` in `Actions/PhotoActions.swift`, then `photoActions` in `RootView.swift` |
+| Albums and favorites | `Albums/CollectionsController.swift` |
 | A sidebar row | `Sidebar/SidebarItem.swift` and `Sidebar/SidebarSelection.swift`, then the routing in `LibraryView` |
 | Smallest, largest and first thumbnail size | `Grid/GridZoomModel.swift` |
 | How dates are written in the grid | `DateSectionFormatter` in `Grid/GridDateSections.swift` |

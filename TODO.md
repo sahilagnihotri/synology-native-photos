@@ -2,7 +2,7 @@
 
 Only pending work. Completed items live in `Fixed.md`. Live scratch progress in `.superpowers/sdd/progress.md` (gitignored).
 
-Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: album screens, editor guard. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
+Last Updated: 2027-01-02 (Mac app brought up to Windows, see `Fixed.md` and `tasks.md`; still running: editor guard, tiles and map. Packages: installer in `build/windows`, `.deb` and `.rpm` in `build/linux/out`)
 
 ## 2027-01-02: the Mac app gets on par with Windows
 
@@ -36,6 +36,20 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   about the trusted device.
 - [ ] MAC-10 (low): no test for a Command click on a cell that AppKit took for
   selected, because a test cannot set `NSApp.currentEvent`.
+- [ ] MAC-11 (low): Save a Copy downloads an original again that the viewer has
+  in its cache. The cached file must not simply be passed on: `saveOne` removes
+  its source, and the key of that cache has no space in it.
+- [ ] MAC-12 (low): Save a Copy can remove the file of the core that a drag to
+  the Finder or the viewer is about to copy. That one then fails, a second try works.
+- [ ] MAC-13 (low): the wiring in `RootView` has no test: which photos an action
+  gets, when the viewer closes after a delete, the sync that leaves lists of the
+  NAS alone. Also no UI test for the album dialogs, the banner and the folder panel.
+- [ ] MAC-14 (low): a request that runs when the user cancels an action goes on
+  in the background until the NAS answers, unseen.
+- [ ] MAC-15 (low): when the NAS does not answer a delete inside a map cluster,
+  the library syncs but the cluster shows the photos until it is opened again.
+- [ ] MAC-16 (low): a manual Refresh, and a sync during which the user selects
+  all, clear a Select All with photos that are not loaded, without a word.
 
 ## 2026-12-31: Linux app 1.0.0
 
@@ -56,9 +70,6 @@ Developer guide: `documentation/developer/`. Open:
   finishes the call. Cancelling it crashed GNOME Keyring 40.
 - [ ] LNX-7 (low, remainder): HDR photos (PQ and HLG) are shown without
   conversion, so their colours can look wrong. Display P3 and BT.2020 are right.
-- [ ] ALB-1: the Mac app cannot change albums or favorites yet. The core and the
-  Swift bindings have the calls (`6c123bf`), see section 5 of
-  `documentation/developer/core.md`.
 - [ ] ALB-2 (low): not measured on the real NAS: `set_favorite` with
   `favorite=false`, and adding a photo that is in the album already (the apps
   say "1 item added" then too).
@@ -79,31 +90,6 @@ Developer guide: `documentation/developer/`. Open:
 Built and tested on the Windows machine (`Fixed.md`). Live versions: Windows
 1.0.0, installer in `build/windows` only, not published. Open:
 
-- [ ] WIN-4: run `scripts/ci/ci.sh all` on the Mac. `3e0284e` and `884f6cf`
-  touched the shared core with the new behaviour behind `#[cfg(windows)]`.
-  `7439931` changes the shared sync for both apps: a changed photo is updated in
-  the index also when the NAS sends no version for it. The Mac build and the
-  Swift tests cannot run on Windows. Since then also: the core items REV-F2a,
-  VC-4, VC-5 and VF-2, the library updates with SQLite 3.46.0 to 3.55.0,
-  and the copyright line in `project.yml` and the Xcode project.
-  Swift changed on Windows without a compiler (`bb64f77`, `928e238`, `818ea65`):
-  look at the info panel's date, both date filters, Favorites, Subjects (back
-  in the sidebar), the album badges and the note in Recently Deleted. `cb0caa0`
-  adds the reason when a collection, search or filter cannot load, and new
-  thumbnails for photos changed in place (`refreshVisibleCells`, no test).
-  The Swift files without a user interface were compiled and tested with Swift
-  6.4 for Linux and the real core: 226 of 226 tests pass. The SwiftUI and AppKit
-  files were only parsed. `644faa6` adds `endSession` to the core and the Swift
-  bindings; the Mac app does not call it. `bb928b0` names
-  the device per system in the core, the Mac name should be as before.
-  `d939b6c` and `a8f4f27` change the shared core once more: reading while a sync
-  runs, sign in while a sync is busy, time limits, and downloads written straight
-  to disk. `6c123bf` adds the album and favorite calls to the Swift bindings.
-  `ed099b2` (an empty list of photos to keep removes nothing from the index) and
-  `e43b218` (a download over http without a length is refused) change the core
-  again. `CacheSettingsStoreTests.swift` has three `let` instead of `var`, to end
-  three warnings, written without a compiler.
-  Try on the Mac: browse during a Refresh, open a large video, sign out and in.
 - [ ] WIN-7 (low): the map has outlines and city names, no streets. Street
   tiles would send places of photos to a map service, so that is Sahil's call.
 - [ ] WIN-10: buy a signing certificate or stay with the self signed one. Facts
@@ -332,9 +318,9 @@ Bigger bets:
 
 ## Phase 2: manage (own plan)
 
-- [ ] Albums on the Mac: create, delete, add and remove photos, drag to album (ALB-1). Windows and Linux have all but the drag.
+- [ ] Drag photos to an album (see ALB-4). The rest of the album work is done on all three.
 - [ ] Search filter facets (`SYNO.Foto.Search.Filter`): confirmed present and working (camera, geocoding, time buckets, folder_filter, etc.) but deferred this pass; plain keyword search shipped instead (see `Fixed.md`).
-- [ ] Favoriting/naming mutations: toggling a favorite on the Mac (ALB-1), naming a person, and creating or editing tags are still not implemented. The calls: `Browse.Item` v7 `add_tag` and `remove_tag`, `GeneralTag` v2 `create`, `Person` v1 `set` (names from the NAS's own web page, not tried).
+- [ ] Favoriting/naming mutations: naming a person, and creating or editing tags are still not implemented. The calls: `Browse.Item` v7 `add_tag` and `remove_tag`, `GeneralTag` v2 `create`, `Person` v1 `set` (names from the NAS's own web page, not tried).
 - [ ] Plan: `documentation/plans/2026-07-25-phase2-manage-implementation.md`.
 
 ## Phase 3+
