@@ -270,7 +270,7 @@ sequenceDiagram
 ```
 
 - The database changes only after the NAS confirmed the delete. If a sync holds the database, `reader` removes the rows at once, and `pending_local_deletes` repeats it after the sync, which may have listed the photos before the delete.
-- The core has no undo method. The app remembers the last delete, finds the files with `recycle_bin_contents` and calls `restore_recently_deleted`. The bin knows only file names, no photo ids. `complete` is false when the list has gaps (more than 5000 files, a folder that is too deep or cannot be read, a count of the NAS that does not fit), and then the apps restore nothing. See `DeleteModel.cs` (Windows and Linux) and `DeleteController.swift` (macOS).
+- The core has no undo method. The app remembers the last delete, finds the files with `recycle_bin_contents` and calls `restore_recently_deleted`. The bin knows only file names, no photo ids. `complete` is false when the list has gaps (more than 5000 files, a folder that is too deep or cannot be read, a count of the NAS that does not fit), and then the apps restore nothing and keep the undo for another try. See `DeleteModel.cs` (Windows and Linux) and `DeleteController.swift` (macOS).
 - A delete, restore or empty that waited for `trash_lock` checks that the same account is still signed in (`ensure_account_is_still`). If not, it does nothing and returns an `Auth` error.
 - File Station only queues a move. `wait_until_gone_from_recycle` checks for about 20 seconds whether it happened.
 - A restore never overwrites. If the old folder already has a file with that name, it stops.

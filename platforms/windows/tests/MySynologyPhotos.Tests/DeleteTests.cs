@@ -335,9 +335,14 @@ public class DeleteTests
         await _model.ConfirmAsync((await Ask(Make.Asset(1, "a.jpg"))).Request);
         _fake.On("RecycleBinContents", _ => new RecycleBinContents([Make.Recycled("a.jpg")], false));
         var (problem, restored) = await _model.UndoAsync();
-        Assert.Contains("Recently Deleted", problem);
+        Assert.Contains("could not be read completely", problem);
         Assert.Empty(restored);
         Assert.Equal(0, _fake.Count("RestoreRecentlyDeleted"));
+        // The gap can be gone a moment later.
+        Assert.True(_model.CanUndo);
+        _fake.On("RecycleBinContents", _ => Bin(Make.Recycled("a.jpg")));
+        Assert.Null((await _model.UndoAsync()).Problem);
+        Assert.Equal(1, _fake.Count("RestoreRecentlyDeleted"));
     }
 
     [Theory, InlineData(100, new[] { 100 }), InlineData(101, new[] { 100, 1 }), InlineData(250, new[] { 100, 100, 50 })]

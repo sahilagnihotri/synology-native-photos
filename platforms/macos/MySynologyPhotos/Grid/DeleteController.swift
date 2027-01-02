@@ -292,8 +292,8 @@ final class DeleteController {
     /// Brings back the last delete (Cmd-Z): finds its photos in the recycle
     /// bin and restores exactly those. What cannot be told apart is left alone
     /// and the user is sent to Recently Deleted for it. Runs `onDone` (the
-    /// caller's library refresh) only after a restore. A thrown error keeps
-    /// the undo, so the user can try again.
+    /// caller's library refresh) only after a restore. A thrown error and a list
+    /// with gaps keep the undo, so the user can try again.
     func undoLastDelete(onDone: () async -> Void) async {
         // Another delete can finish while the bin is read and replace both.
         let (wanted, ignored) = (lastDeleted, undoIgnores)
@@ -301,7 +301,10 @@ final class DeleteController {
         isUndoing = true
         defer { isUndoing = false }
         do {
-            let bin = try await recycleBinContents() ?? []
+            guard let bin = try await recycleBinContents() else {
+                errorMessage = Self.binHasGapsMessage
+                return
+            }
             let paths = Self.recyclePathsToRestore(
                 for: wanted, in: bin.filter { !ignored.contains($0.recyclePath) })
             if !paths.isEmpty { try await client.restoreRecentlyDeleted(recyclePaths: paths) }
@@ -317,6 +320,9 @@ final class DeleteController {
             errorMessage = (error as? CoreError)?.userMessage ?? "Could not undo the last delete."
         }
     }
+
+    static let binHasGapsMessage = "The recycle bin could not be read completely, so nothing was restored. "
+        + "Try again, or open Recently Deleted to restore by hand."
 
     /// Every file in the recycle bin, or nil when the core says that some are
     /// missing in its list: then the right one can be among those, and another

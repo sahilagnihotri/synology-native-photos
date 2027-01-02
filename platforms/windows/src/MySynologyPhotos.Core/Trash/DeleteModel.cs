@@ -196,7 +196,11 @@ public sealed class DeleteModel
             var bin = await _client.Remote(c => c.RecycleBinContents());
             if (account != Account) return new(null, nothing); // this bin may belong to someone else
             // With a gap in the list the right file can be missing, and another one look like the only match.
-            var found = Match(wanted, bin.complete ? [.. bin.items.Where(i => !ignored.Contains(i.recyclePath))] : []);
+            // The gap can be gone a moment later, so the undo stays.
+            if (!bin.complete)
+                return new("The recycle bin could not be read completely, so nothing was restored. "
+                    + "Try again, or open Recently Deleted to restore by hand.", nothing);
+            var found = Match(wanted, [.. bin.items.Where(i => !ignored.Contains(i.recyclePath))]);
             if (found.Count > 0) await _client.Remote(c => c.RestoreRecentlyDeleted([.. found.Values]));
             if (ReferenceEquals(_lastDeleted, wanted)) _lastDeleted = []; // not a delete made meanwhile
             var missing = wanted.Count - found.Count;

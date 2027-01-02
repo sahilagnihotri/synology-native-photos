@@ -426,7 +426,12 @@ struct DeleteControllerTests {
         fake.recycleBinIsComplete = false
         await controller.undoLastDelete {}
         #expect(fake.restoreRecentlyDeletedCallCount == 0)
-        #expect(controller.errorMessage?.contains("Recently Deleted") == true)
+        #expect(controller.errorMessage == DeleteController.binHasGapsMessage)
+        // The gap can be gone a moment later.
+        fake.recycleBinIsComplete = true
+        await controller.undoLastDelete {}
+        #expect(fake.restoreRecentlyDeletedCallCount == 1)
+        #expect(!controller.canUndoDelete)
     }
 
     @Test func noUndoWhenTheListBeforeTheDeleteHadGaps() async {
