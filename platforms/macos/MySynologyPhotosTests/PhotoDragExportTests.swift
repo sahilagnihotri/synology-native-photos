@@ -102,7 +102,10 @@ struct PhotoDragExportTests {
         fake.downloadResult = .failure(.Network(message: "offline"))
         let client = PhotosCoreClient(core: fake)
         let a = asset(filename: "sunset.jpg")
-        let delegate = PhotoExportPromiseDelegate(asset: a, space: .personal, client: client)
+        var failures: [String] = []
+        let delegate = PhotoExportPromiseDelegate(asset: a, space: .personal, client: client) { name, reason in
+            failures.append("\(name): \(reason)")
+        }
         let provider = NSFilePromiseProvider(fileType: UTType.jpeg.identifier, delegate: delegate)
 
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent("export-fail-\(UUID()).jpg")
@@ -116,5 +119,88 @@ struct PhotoDragExportTests {
         #expect(error != nil)
         // Nothing must have been written to the destination on failure.
         #expect(!FileManager.default.fileExists(atPath: destination.path))
+        for _ in 0..<200 where failures.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(failures == ["\(destination.lastPathComponent): \(CoreError.Network(message: "offline").userMessage)"])
+    }
+
+    /// A source file, an empty drop folder and a cache, all in one temporary folder.
+    private func workspace() throws -> (root: URL, source: URL, drop: URL, cache: OriginalImageCache) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID())", isDirectory: true)
+        let drop = root.appendingPathComponent("drop", isDirectory: true)
+        try FileManager.default.createDirectory(at: drop, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("syno-orig-abc")
+        try Data("original".utf8).write(to: source)
+        let cache = OriginalImageCache(
+            cacheDir: root.appendingPathComponent("cache", isDirectory: true),
+            ramLimitBytes: 1_000_000, diskLimitBytes: 1_000_000)
+        return (root, source, drop, cache)
+    }
+
+    private func write(_ delegate: PhotoExportPromiseDelegate, to url: URL) async -> Error? {
+        let provider = NSFilePromiseProvider(fileType: UTType.jpeg.identifier, delegate: delegate)
+        return await withCheckedContinuation { continuation in
+            delegate.filePromiseProvider(provider, writePromiseTo: url) { continuation.resume(returning: $0) }
+        }
+    }
+
+    @Test func aFileAtTheDestinationIsNeverReplaced() async throws {
+        let (root, source, drop, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakePhotosCore()
+        fake.downloadResult = .success(source.path)
+        let theirs = drop.appendingPathComponent("sunset.jpg")
+        try Data("a file of the user".utf8).write(to: theirs)
+        let delegate = PhotoExportPromiseDelegate(
+            asset: asset(filename: "sunset.jpg"), space: .personal, client: PhotosCoreClient(core: fake), originalCache: cache)
+
+        #expect(await write(delegate, to: theirs) == nil)
+        #expect(try Data(contentsOf: theirs) == Data("a file of the user".utf8))
+        #expect(try Data(contentsOf: drop.appendingPathComponent("sunset (2).jpg")) == Data("original".utf8))
+        // No partial file stays behind.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: drop.path).count == 2)
+    }
+
+    @Test func aCachedOriginalIsCopiedWithoutADownload() async throws {
+        let (root, source, drop, cache) = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakePhotosCore()
+        fake.downloadResult = .failure(.Network(message: "offline"))
+        try await cache.ingest(cacheKey: "v1", preferredFilename: "sunset.jpg", sourcePath: source.path)
+        let delegate = PhotoExportPromiseDelegate(
+            asset: asset(filename: "sunset.jpg"), space: .personal, client: PhotosCoreClient(core: fake), originalCache: cache)
+        let url = drop.appendingPathComponent("sunset.jpg")
+
+        #expect(await write(delegate, to: url) == nil)
+        #expect(try Data(contentsOf: url) == Data("original".utf8))
+        #expect(fake.downloadOriginalCallCount == 0)
+        #expect(await cache.cachedFileURL(cacheKey: "v1", preferredFilename: "sunset.jpg") != nil, "copied, not moved")
+    }
+
+    /// The grid lets go of its delegates when the drag ends, which can be
+    /// before Finder asks for the file.
+    @Test func theProviderKeepsItsDelegateAlive() {
+        let provider = PhotoExportPromiseDelegate.provider(
+            for: asset(filename: "sunset.jpg"), space: .personal, client: PhotosCoreClient(core: FakePhotosCore()),
+            originalCache: nil)
+        #expect(provider.delegate != nil)
+        #expect(provider.fileType == UTType.jpeg.identifier)
+    }
+
+    @Test func manyFailuresAreOneAlertAndLaterOnesAnother() async throws {
+        var shown: [String] = []
+        let failures = DragExportFailures(delay: .milliseconds(20)) { title, text in shown.append("\(title) \(text)") }
+        failures.add("a.jpg", "Offline.")
+        failures.add("b.jpg", "Offline.")
+        for _ in 0..<200 where shown.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(shown == ["2 items could not be copied. Offline."])
+        failures.add("c.jpg", "Disk full.")
+        for _ in 0..<200 where shown.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(shown.last == "\"c.jpg\" could not be copied. Disk full.")
+    }
+
+    /// Clearing the cache or signing out during a drag is no failure to report.
+    @Test func aDragTheUserCutOffIsNoFailure() {
+        #expect(PhotoExportPromiseDelegate.reason(for: CancellationError()) == nil)
+        #expect(PhotoExportPromiseDelegate.reason(for: CocoaError(.fileWriteOutOfSpace)) != nil)
     }
 }
