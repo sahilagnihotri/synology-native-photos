@@ -69,7 +69,7 @@ check_clean_tree() {
 }
 
 verify_signing() {
-  local team
+  local team rights
   step "Verifying the app is signed with the expected team"
   team="$(codesign -dvvv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n1)"
   if [ -z "$team" ] || [ "$team" = "not set" ]; then
@@ -81,6 +81,12 @@ verify_signing() {
     exit 1
   fi
   ok "signed with team $team"
+  # Without --xml: for our builds that form prints nothing and still succeeds.
+  rights="$(codesign -d --entitlements - "$APP" 2>/dev/null)" || { err "cannot read the permissions of the app"; exit 1; }
+  if [[ "$rights" == *get-task-allow* ]]; then
+    err "the app allows other programs to attach to it (get-task-allow), which is for development only. Build the Release configuration, see CODE_SIGN_INJECT_BASE_ENTITLEMENTS in project.yml."
+    exit 1
+  fi
 }
 
 make_dmg() {

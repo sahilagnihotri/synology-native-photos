@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the naming and clean-tree rules of scripts/macos/package/dmg-from-app.sh
+# Tests the naming, clean-tree and debug permission rules of scripts/macos/package/dmg-from-app.sh
 # against a fake git repo and a fake .app under $TMPDIR. codesign and hdiutil
 # are stubs earlier on PATH, so nothing is signed and no disk image is built.
 # DMG_SCRIPT lets a mutated copy be checked against these cases.
@@ -11,7 +11,15 @@ DMG="${DMG_SCRIPT:-$REPO/scripts/macos/package/dmg-from-app.sh}"
 BASE="$(mktemp -d "${TMPDIR:-/tmp}/dmg-name.XXXXXX")"
 trap 'rm -rf "$BASE"' EXIT
 mkdir -p "$BASE/bin"
-printf '#!/bin/sh\necho "TeamIdentifier=5W67TF3579" >&2\n' > "$BASE/bin/codesign"
+# The stub shows the debug permission only when the test sets FAKE_ENTITLEMENT.
+cat > "$BASE/bin/codesign" <<'X'
+#!/bin/sh
+case "$*" in
+  *--xml*) ;; # as the real one does with our builds
+  *--entitlements*) echo "<dict><key>${FAKE_ENTITLEMENT:-none}</key><true/></dict>" ;;
+  *) echo "TeamIdentifier=5W67TF3579" >&2 ;;
+esac
+X
 # The stub hdiutil creates the file named by its last argument.
 printf '#!/bin/sh\nfor a; do f="$a"; done\n: > "$f"\n' > "$BASE/bin/hdiutil"
 chmod +x "$BASE/bin/codesign" "$BASE/bin/hdiutil"
@@ -58,5 +66,9 @@ out="$(run_dmg "$r")"; rc=$?
 r="$(fake_repo dirtyok)"; echo changed >> "$r/f"
 out="$(run_dmg "$r" DMG_ALLOW_DIRTY=1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -f "$r/out/MySynologyPhotos-2.3.dmg" ]; st=$?; check "DMG_ALLOW_DIRTY=1 overrides the refusal" $st "rc=$rc"
+
+r="$(fake_repo debuggable)"
+out="$(run_dmg "$r" FAKE_ENTITLEMENT=com.apple.security.get-task-allow)"; rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "get-task-allow" && [ ! -d "$r/out" ]; st=$?; check "an app that others can attach to is refused" $st "rc=$rc"
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

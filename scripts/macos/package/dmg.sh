@@ -18,9 +18,10 @@
 #
 # Signing: builds with the project's Release signing. The team is pinned to the
 # Agnihotri AS account (5W67TF3579) and verified by dmg-from-app.sh, never the
-# other signing identity also installed here. Not notarized, so on an
-# unregistered Mac Gatekeeper needs a right-click -> Open the first time; for
-# public distribution switch to a "Developer ID Application" cert (export
+# other signing identity also installed here. Not notarized, so the first start
+# on another Mac is refused until the user allows it in System Settings, Privacy
+# & Security, Open Anyway. For public distribution switch to a "Developer ID
+# Application" cert (export
 # CODE_SIGN_IDENTITY / DEVELOPMENT_TEAM) and add a notarytool step.
 
 set -euo pipefail
