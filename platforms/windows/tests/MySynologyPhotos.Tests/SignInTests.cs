@@ -391,6 +391,36 @@ public class SignInTests
         Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_sign_out_that_ends_late_leaves_the_next_user_alone(bool known)
+    {
+        _secrets.SaveCertificate("https://nas:5001", Der);
+        if (known) _secrets.SaveCertificate("https://other:5001", Der);
+        var nas = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.On("Login", a => new Session("sid of " + a[1], "token", (string)a[1]!, "device")).On("SignOut", _ => nas.Task);
+        var m = Model();
+        await m.SubmitAsync();
+        var signOut = m.SignOutAsync();
+        for (var i = 0; i < 100 && _fake.Count("SignOut") == 0; i++) await Task.Delay(20);
+        m.SessionLost(); // a call of the first user was refused meanwhile
+        Assert.Equal(SignInStage.Ready, m.Stage);
+
+        (m.Host, m.Username, m.Password) = ("other:5001", "ben", "pw");
+        await m.SubmitAsync();
+        var stage = known ? SignInStage.SignedIn : SignInStage.NeedsCertificate;
+        Assert.Equal(stage, m.Stage);
+        Assert.False(signOut.IsCompleted);
+        nas.SetResult();
+        await signOut;
+        Assert.Equal((stage, null), (m.Stage, m.Message));
+        if (!known) await m.ApproveCertificateAsync(); // with the password typed before
+
+        Assert.Equal(SignInStage.SignedIn, m.Stage);
+        Assert.Equal("sid of ben", _secrets.LoadSession("https://other:5001", "ben")?.sid);
+        Assert.Null(_secrets.LoadSession("https://nas:5001", "me"));
+        Assert.True(_settings.SessionActive);
+    }
+
     [Fact]
     public async Task A_refused_session_in_use_raises_SessionLost_but_a_failed_sign_in_does_not()
     {

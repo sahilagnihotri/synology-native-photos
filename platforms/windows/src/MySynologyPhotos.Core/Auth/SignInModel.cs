@@ -38,6 +38,8 @@ public sealed partial class SignInModel : ObservableObject
     private string _certificateHost = "";
     /// <summary>The account of the live session. The fields may be edited later.</summary>
     private (string Host, string Username) _account;
+    /// <summary>Counts the attempts to sign in, so that a sign out that ends late leaves the next user alone.</summary>
+    private int _attempts;
 
     /// <summary>https only: over http the password would be readable on the network.</summary>
     internal static string? HostProblem(string host)
@@ -69,6 +71,7 @@ public sealed partial class SignInModel : ObservableObject
         var (password, remember) = (Password, RememberMe);
         var host = CleanHost(Host);
 
+        _attempts++;
         Stage = SignInStage.Busy;
         CanRetry = false;
         Message = null;
@@ -179,12 +182,17 @@ public sealed partial class SignInModel : ObservableObject
         Fail("Your session expired. Sign in again.");
     }
 
-    /// <summary>Always ends on the sign in page, also when the NAS cannot be reached.</summary>
+    /// <summary>
+    /// Ends on the sign in page, also when the NAS cannot be reached. A lost session can show that
+    /// page while this still waits for the NAS, and then the next user may have begun to sign in.
+    /// </summary>
     public async Task SignOutAsync()
     {
+        var attempts = _attempts;
         var left = await ClearSessionAsync();
         try { await _client.Account(async c => { await c.SignOut(); return true; }); }
         catch (Exception) { }
+        if (attempts != _attempts) return;
         Password = OtpCode = "";
         ShowOtp = false;
         Message = left;
