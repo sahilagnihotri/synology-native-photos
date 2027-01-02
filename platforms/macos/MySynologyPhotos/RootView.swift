@@ -288,10 +288,14 @@ struct RootView: View {
     @State var env: AppEnvironment
 
     var body: some View {
-        switch RootRouter.route(for: env.auth.phase) {
-        case .login: LoginView(auth: env.auth, client: env.coreClient)
-        case .library: LibraryView(env: env)
+        Group {
+            switch RootRouter.route(for: env.auth.phase) {
+            case .login: LoginView(auth: env.auth, client: env.coreClient)
+            case .library: LibraryView(env: env)
+            }
         }
+        // Not when the app starts: it has no `NSApp` yet then.
+        .onAppear { CacheSettingsStore(defaults: env.defaults).theme.apply() }
     }
 }
 

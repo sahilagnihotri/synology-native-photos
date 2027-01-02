@@ -344,6 +344,29 @@ struct TestHostFenceTests {
 
 @MainActor
 struct AppEnvironmentTests {
+    @Test func theWindowOpensInTheThemeThatTheUserChose() async throws {
+        let before = NSApp.appearance
+        let suite = "theme-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            NSApp.appearance = before
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        CacheSettingsStore(defaults: defaults).theme = .dark
+        let env = AppEnvironment(
+            core: FakePhotosCore(), accountCacheDir: dir, host: "https://environment.local:5001", defaults: defaults)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 500, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = NSHostingView(rootView: RootView(env: env))
+        window.orderBack(nil)
+        defer { window.close() }
+        #expect(await HostedLibrary.becomes { NSApp.appearance?.name == .darkAqua })
+    }
+
     /// Ids mean other photos under another account.
     @Test func anOriginalThatArrivesAfterAnotherSignInIsNotKept() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("environment-\(UUID())")
