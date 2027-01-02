@@ -80,6 +80,8 @@ not touched.
 - No button takes back the approval of a certificate. Its file is in the folder
   `pins` beside the index.
 - A video is downloaded completely before it plays.
+- Going back to version 1.0.2: sign out first. The old version does not know whose
+  index it opens (REL-2).
 - An edited copy has no XMP data and no maker notes.
 
 ## Layout of the code
@@ -131,4 +133,5 @@ Never run the UI test target unattended: it raises an automation prompt.
 app's `CFBundleShortVersionString` plus the short commit hash when HEAD is not on a
 tag. A tree with uncommitted tracked changes is refused unless `DMG_ALLOW_DIRTY=1`. The Xcode `Installer` scheme
 does the same through `scripts/macos/package/dmg-from-app.sh`. Packaging refuses
-an app that is not signed with the expected team.
+an app that is not signed with the expected team, and one that lets other programs
+attach to it (`get-task-allow`), as a Debug build does.

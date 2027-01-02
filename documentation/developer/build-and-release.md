@@ -168,7 +168,7 @@ hand, that calls the same two scripts.
 
 | App | Where |
 |---|---|
-| macOS | `MARKETING_VERSION` in `platforms/macos/project.yml`, twice |
+| macOS | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `platforms/macos/project.yml`, each twice |
 | Windows | `<Version>` in `MySynologyPhotos.App.csproj` |
 | Linux | `<Version>` in `MySynologyPhotos.Linux.csproj` |
 | core | `version` under `[workspace.package]` in `Cargo.toml`. A Mac test expects it |

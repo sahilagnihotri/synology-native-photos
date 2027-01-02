@@ -463,7 +463,8 @@ again after every build. `ADHOC_SIGN=1` signs without a team, for tests only.
 1. creates the Xcode project if it is missing, and builds the core,
 2. builds the app in Release,
 3. calls `dmg-from-app.sh`, which refuses a tree with uncommitted changes (`DMG_ALLOW_DIRTY=1` allows it) and
-   an app signed by another team,
+   an app signed by another team or with `get-task-allow`, the debug permission that lets other programs attach
+   to it. `CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO` in `project.yml` keeps it out of Release builds,
 4. writes `build/macos/dist/MySynologyPhotos-<version>.dmg`. The short commit hash is added to the name when
    the commit has no tag.
 

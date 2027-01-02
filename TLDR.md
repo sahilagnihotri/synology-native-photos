@@ -8,7 +8,7 @@ style of Apple Photos. What each app can do is in the
 
 | App | State | How to make the installer |
 |---|---|---|
-| macOS 26, Apple silicon | 1.0, same features as Windows. Tested with unit tests, not yet by hand against a NAS (MAC-4) | `make dmg` |
+| macOS 26, Apple silicon | 1.1.0, in preparation. Same features as Windows. Tested with unit tests, not yet by hand against a NAS (MAC-4) | `make dmg` |
 | Windows 10 and 11 | 1.0.0. Changed since the last build, so build and test it again (MAC-22) | `pwsh scripts/windows/installer.ps1` |
 | Ubuntu, Debian, Fedora | 1.0.0, tested | `scripts/linux/docker.sh scripts/linux/package.sh` |
 
