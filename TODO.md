@@ -335,6 +335,9 @@ Bigger bets:
   the public history of this repo (an old `TODO.md`, also in the tag v1.0.2), as is the
   real name of the NAS. Changing it is what helps; a rewrite of the history does not
   reach copies that others made.
+- [ ] REL-2 (known limit, found by reading): version 1.0.2 opens the index of 1.1.0 without
+  a warning and ignores its owner and a pending clear. Another account there, then an
+  upgrade again, can mix two accounts. The release notes say: sign out before going back.
 - [ ] REL-1 (before the 1.1.0 installer): no path of the build machine in the core's
   library, as on Windows and Linux (`--remap-path-prefix` in the `Makefile`), and
   `rust-docs` in `rust-toolchain.toml` for the license step. Waits until the workers
