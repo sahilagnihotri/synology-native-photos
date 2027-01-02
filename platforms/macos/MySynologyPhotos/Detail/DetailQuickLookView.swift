@@ -555,14 +555,14 @@ struct DetailQuickLookView: View {
                 // unit_id the same way the thumbnail endpoint does. The cache
                 // only invokes this download on a disk miss.
                 try await originalCache.displayImage(
-                    cacheKey: a.cacheKey,
+                    cacheKey: OriginalKey.of(a, in: s),
                     maxPixel: maxPixel,
                     preferredFilename: QuickLookFilename.derive(for: a),
                     download: { try await client.downloadOriginal(space: s, unitId: a.unitId, cacheKey: a.cacheKey) })
             },
             loadFull: { a, s in
                 try await originalCache.fullImage(
-                    cacheKey: a.cacheKey,
+                    cacheKey: OriginalKey.of(a, in: s),
                     preferredFilename: QuickLookFilename.derive(for: a),
                     download: { try await client.downloadOriginal(space: s, unitId: a.unitId, cacheKey: a.cacheKey) })
             },

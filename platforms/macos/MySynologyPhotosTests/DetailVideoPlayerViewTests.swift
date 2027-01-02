@@ -222,7 +222,7 @@ struct VideoCacheResolverTests {
         let begun = Gate(), gate = Gate()
         let late = Task {
             try await DetailVideoPlayerView.resolvePlayableSource(
-                asset: asset, originalCache: cache, cache: TempFileCache()
+                asset: asset, space: .personal, originalCache: cache, cache: TempFileCache()
             ) { begun.open(); await gate.pass(); return .localFile(path: source.path) }
         }
         await begun.pass()
@@ -241,7 +241,7 @@ struct VideoCacheResolverTests {
         var downloads = 0
         let open = {
             try await DetailVideoPlayerView.resolvePlayableSource(
-                asset: asset, originalCache: cache, cache: TempFileCache()
+                asset: asset, space: .personal, originalCache: cache, cache: TempFileCache()
             ) { downloads += 1; begun.open(); await gate.pass(); return .localFile(path: source.path) }
         }
         let first = Task { try await open() }
@@ -263,7 +263,7 @@ struct VideoCacheResolverTests {
         let cache = OriginalImageCache(cacheDir: cacheDir, ramLimitBytes: 1_000_000, diskLimitBytes: 1_000_000)
         var downloads = 0
         let playable = try await DetailVideoPlayerView.resolvePlayableSource(
-            asset: videoAsset(), originalCache: cache, cache: TempFileCache()
+            asset: videoAsset(), space: .personal, originalCache: cache, cache: TempFileCache()
         ) { downloads += 1; return .localFile(path: source.path) }
         guard case .localFile(let path) = playable else { Issue.record("expected a file"); return }
         defer { if path != source.path { try? FileManager.default.removeItem(atPath: path) } }
@@ -277,11 +277,11 @@ struct VideoCacheResolverTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let stream = VideoPlaybackSource.url(url: "https://nas.example.com/stream")
         #expect(try await DetailVideoPlayerView.resolvePlayableSource(
-            asset: videoAsset(), originalCache: cache, cache: TempFileCache()) { stream } == stream)
+            asset: videoAsset(), space: .personal, originalCache: cache, cache: TempFileCache()) { stream } == stream)
         var downloads = 0
         await #expect(throws: CoreError.self) {
             try await DetailVideoPlayerView.resolvePlayableSource(
-                asset: videoAsset(), originalCache: cache, cache: TempFileCache()
+                asset: videoAsset(), space: .personal, originalCache: cache, cache: TempFileCache()
             ) { downloads += 1; throw CoreError.Network(message: "offline") }
         }
         #expect(downloads == 1, "a failed download is not tried twice")

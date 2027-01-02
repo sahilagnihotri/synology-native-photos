@@ -112,7 +112,7 @@ final class PhotoEditorModel {
         if sourceImage == nil { state = .loading }
         do {
             let image = try await originalCache.fullImage(
-                cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download)
+                cacheKey: OriginalKey.of(asset, in: space), preferredFilename: QuickLookFilename.derive(for: asset), download: download)
             setSourceImage(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         } catch {
             setSourceImage(nil, reason: (error as? CoreError)?.userMessage)
@@ -130,7 +130,7 @@ final class PhotoEditorModel {
     private func renderOriginal(steps: Int, flipped: Bool, crop: CGRect) async throws -> Data {
         let takenAt = asset.takenAt
         return try await originalCache.withOriginal(
-            cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download
+            cacheKey: OriginalKey.of(asset, in: space), preferredFilename: QuickLookFilename.derive(for: asset), download: download
         ) { url in
             try await Task.detached(priority: .userInitiated) {
                 try PhotoTransformRenderer.renderJPEG(

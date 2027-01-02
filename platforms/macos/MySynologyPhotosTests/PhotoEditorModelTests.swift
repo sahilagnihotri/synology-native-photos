@@ -694,7 +694,7 @@ struct PhotoEditorSourceLoadTests {
         await model.save { }
         #expect(model.state == .saved)
         #expect(fake.downloadOriginalCallCount == 1)
-        let cachedURL = try #require(await cache.cachedFileURL(cacheKey: "CK-editor", preferredFilename: "sunset.png"))
+        let cachedURL = try #require(await cache.cachedFileURL(cacheKey: OriginalKey.of(asset(), in: .personal), preferredFilename: "sunset.png"))
         #expect(try Data(contentsOf: cachedURL) == before)
         #expect(try Data(contentsOf: URL(fileURLWithPath: src)) == before)
     }

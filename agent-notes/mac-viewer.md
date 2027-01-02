@@ -51,3 +51,8 @@
 ## The viewer and the search field
 
 - The viewer no longer takes the keys from a text that is being edited. Left open: while the search field keeps the focus, the viewer keys do nothing until the field lets go and the viewer updates again.
+
+## One key for a cached original
+
+- The viewer, the video player and the editor now find a cached original by `OriginalKey`, like the rest of the app. The thumbnail cache and the download itself keep the plain `cacheKey`.
+- Shown by tests: a photo, a video and an editor whose original is in the cache under the new key download nothing.

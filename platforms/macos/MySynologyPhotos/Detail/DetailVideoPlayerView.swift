@@ -274,7 +274,7 @@ struct DetailVideoPlayerView: NSViewRepresentable {
     let client: PhotosCoreClient
     let cache: TempFileCache
     /// Two-tier original cache; its disk tier holds the downloaded movie keyed
-    /// by `cacheKey`, so a re-open plays the cached file instead of
+    /// by `OriginalKey`, so a re-open plays the cached file instead of
     /// re-downloading the whole original every time.
     let originalCache: OriginalImageCache
     let synoToken: String?
@@ -308,11 +308,11 @@ struct DetailVideoPlayerView: NSViewRepresentable {
     }
 
     /// Resolves the playback source to hand `AVPlayer`, cache-first:
-    ///  1. if the disk tier already holds this asset's original (keyed by
-    ///     `cacheKey`), returns a `.localFile` pointing at it WITHOUT touching
+    ///  1. if the disk tier already holds this asset's original (see
+    ///     `OriginalKey`), returns a `.localFile` pointing at it WITHOUT touching
     ///     the network, so a re-open never re-downloads the movie;
     ///  2. otherwise downloads via `videoPlaybackSource`, ingests the bytes
-    ///     into the disk tier keyed by `cacheKey` under a video-extensioned
+    ///     into the disk tier by the same key under a video-extensioned
     ///     name, and returns a `.localFile` pointing at the cached copy;
     ///  3. a `.url` streaming source (none produced today) passes straight
     ///     through; an ingest failure (disk full, etc.) degrades to the
@@ -325,7 +325,7 @@ struct DetailVideoPlayerView: NSViewRepresentable {
         originalCache: OriginalImageCache,
         cache: TempFileCache
     ) async throws -> VideoPlaybackSource {
-        try await resolvePlayableSource(asset: asset, originalCache: originalCache, cache: cache) {
+        try await resolvePlayableSource(asset: asset, space: space, originalCache: originalCache, cache: cache) {
             try await client.videoPlaybackSource(space: space, asset: asset)
         }
     }
@@ -334,6 +334,7 @@ struct DetailVideoPlayerView: NSViewRepresentable {
     /// one that ends after a sign out throws `CancellationError`.
     static func resolvePlayableSource(
         asset: Asset,
+        space: Space,
         originalCache: OriginalImageCache,
         cache: TempFileCache,
         load: @escaping () async throws -> VideoPlaybackSource
@@ -343,7 +344,7 @@ struct DetailVideoPlayerView: NSViewRepresentable {
         let loaded = Loaded()
         do {
             return try await originalCache.withOriginal(
-                cacheKey: asset.cacheKey, preferredFilename: VideoTempFilename.derive(for: asset),
+                cacheKey: OriginalKey.of(asset, in: space), preferredFilename: VideoTempFilename.derive(for: asset),
                 download: {
                     let source = try await load()
                     loaded.source = source

@@ -107,6 +107,7 @@ final class ViewerHarness {
     }
 
     let shown = Shown()
+    let core = FakePhotosCore()
     let window: NSWindow
     private let folder: URL
 
@@ -120,9 +121,9 @@ final class ViewerHarness {
             let source = folder.appendingPathComponent(asset.filename)
             try write(source)
             let name = asset.mediaKind == .video ? VideoTempFilename.derive(for: asset) : QuickLookFilename.derive(for: asset)
-            try await originals.ingest(cacheKey: asset.cacheKey, preferredFilename: name, sourcePath: source.path)
+            try await originals.ingest(cacheKey: OriginalKey.of(asset, in: .personal), preferredFilename: name, sourcePath: source.path)
         }
-        let client = PhotosCoreClient(core: FakePhotosCore())
+        let client = PhotosCoreClient(core: core)
         window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -186,8 +187,12 @@ struct DetailViewerKeyTests {
         defer { viewer.close() }
         try await viewer.wait { viewer.find(ZoomableImageScrollView.self)?.imageView.image != nil }
         let scroll = try #require(viewer.find(ZoomableImageScrollView.self))
+        let fitted = scroll.imageView.image
         try await viewer.press("+", 0x18)
         try await viewer.wait { abs(scroll.magnification - 1.25) < 0.001 }
+        // The sharp one comes from the cache too.
+        try await viewer.wait { scroll.imageView.image !== fitted }
+        #expect(viewer.core.downloadOriginalCallCount == 0)
         try await viewer.press("-", 0x1B)
         try await viewer.press("-", 0x1B)
         try await viewer.wait { scroll.magnification == 1 }
@@ -255,5 +260,6 @@ struct DetailViewerKeyTests {
         try await viewer.press(" ", KeyCode.space)
         #expect(player.rate > 0)
         #expect(viewer.shown.closed == 0)
+        #expect(viewer.core.videoPlaybackSourceCallCount == 0, "it was in the cache")
     }
 }
