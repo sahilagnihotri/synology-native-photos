@@ -26,3 +26,15 @@ Windows and Linux apps. The WinUI app cannot be compiled on this machine: every 
   Each seen failing against its own mutation: 8 mutations, 8 caught.
 - Test trap: `rsync -a` brings a file back with its old time, so MSBuild keeps the build of a
   mutation. Touch the sources after a restore.
+
+## TEST-2: signing out, on Linux
+
+- New: a sign out while the save window for one photo is open. Nothing is written, asked for or
+  told, and without the sign out the same steps save the file. The one for a folder existed.
+- A delete and a copy whose photos load now check that no further page is asked for after a sign
+  out. "Add to album" had that check already.
+- Seen failing: without the account checks in `SaveCopiesAsync`, and without the generation check
+  in `PhotoSource.ResolveAsync`.
+- Cannot be tested here: the same on Windows. `SaveCopiesAsync` of that app uses the Windows App
+  SDK pickers directly, so it needs a Windows PC, and a picker that a test can replace, as
+  `MainWindow.Pickers` is on Linux. Taking the focus from an open menu there needs Windows too.

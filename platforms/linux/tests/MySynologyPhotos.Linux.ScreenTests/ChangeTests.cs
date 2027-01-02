@@ -424,6 +424,7 @@ public partial class AlbumScreens
         /// <summary>The queue in which whoever asked goes on after the answer.</summary>
         public SynchronizationContext? Queue { get; private set; }
         public TaskCompletionSource<IReadOnlyList<IStorageFolder>> Folders { get; } = new();
+        public TaskCompletionSource<IStorageFile?> File { get; } = new();
 
         internal static Picker For(Screen s)
         {
@@ -434,10 +435,15 @@ public partial class AlbumScreens
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method!.Name != nameof(IStorageProvider.OpenFolderPickerAsync)) throw new NotSupportedException(method.Name);
+            object answer = method!.Name switch
+            {
+                nameof(IStorageProvider.OpenFolderPickerAsync) => Folders.Task,
+                nameof(IStorageProvider.SaveFilePickerAsync) => File.Task,
+                _ => throw new NotSupportedException(method.Name),
+            };
             Asked++;
             Queue = SynchronizationContext.Current;
-            return Folders.Task;
+            return answer;
         }
     }
 
@@ -482,11 +488,12 @@ public partial class AlbumScreens
     {
         await s.Click(button);
         await Toast(s, running);
-        core.Release(1200);
+        await s.Until(() => core.Waiting.ContainsKey(1000), "a page on its way");
         await SignInAgain(s);
         Assert.Null(Toast(s));
         core.Release(1000);
         await Task.Delay(300);
+        Assert.False(core.Waiting.ContainsKey(1200)); // no further page, which would come from the next account
         Assert.Null(s.Now("Dialog"));
         Assert.Null(Toast(s));
         Assert.Equal(0, picker.Asked);
@@ -578,11 +585,46 @@ public partial class AlbumScreens
         Assert.Null(Toast(s));
     });
 
-    /// <summary>The answer to the question for a folder.</summary>
+    /// <summary>One photo, so the question is for a file. Without a sign out the same steps save it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_sign_out_while_the_save_window_is_open_saves_nothing(bool signOut) => RunHeld(async (s, gates) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mysynologyphotos-saved-").FullName;
+        try
+        {
+            var picker = Picker.For(s);
+            gates.Hold("DownloadOriginal");
+            s.Click(s.Photos[1]);
+            await s.Click("SaveCopy");
+            await s.Until(() => picker.Asked == 1, "the question for a file");
+            if (signOut) await SignInAgain(s);
+            var target = Path.Combine(folder, "copy.jpg");
+            picker.File.SetResult(Folder.FileAt(target));
+            if (signOut)
+            {
+                await Task.Delay(300);
+                Assert.False(gates.IsWaiting("DownloadOriginal")); // not even asked for
+                Assert.Null(Toast(s));
+                Assert.Empty(Directory.GetFiles(folder));
+                return;
+            }
+            await s.Until(() => gates.IsWaiting("DownloadOriginal"), "the original on its way");
+            gates.Release("DownloadOriginal");
+            await Toast(s, $"Saved to {target}");
+            Assert.Equal([target], Directory.GetFiles(folder));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
+
+    /// <summary>The answer to the question for a folder or a file.</summary>
     public class Folder : DispatchProxy
     {
         private Uri _path = null!;
-        internal static IStorageFolder At(string path) { var folder = Create<IStorageFolder, Folder>(); ((Folder)(object)folder)._path = new Uri(path); return folder; }
+        internal static IStorageFolder At(string path) => At<IStorageFolder>(path);
+        internal static IStorageFile FileAt(string path) => At<IStorageFile>(path);
+        private static T At<T>(string path) where T : class { var item = Create<T, Folder>(); ((Folder)(object)item)._path = new Uri(path); return item; }
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name == "get_Path" ? _path : null;
     }
 
