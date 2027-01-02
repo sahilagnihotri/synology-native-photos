@@ -57,18 +57,6 @@ enum CropRotateMath {
         return CGRect(x: px, y: py, width: pw, height: ph)
     }
 
-    /// Where `rect`, a pixel rect of the image after `steps` quarter-turns, lies
-    /// in the image before them. `size` is the size before. Top-left origins.
-    static func beforeRotation(_ rect: CGRect, steps: Int, size: CGSize) -> CGRect {
-        switch normalizedSteps(steps) {
-        case 1: return CGRect(x: rect.minY, y: size.height - rect.maxX, width: rect.height, height: rect.width)
-        case 2: return CGRect(
-            x: size.width - rect.maxX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
-        case 3: return CGRect(x: size.width - rect.maxY, y: rect.minX, width: rect.height, height: rect.width)
-        default: return rect
-        }
-    }
-
     /// The final OUTPUT pixel size of a rotate-then-crop compose: rotate the
     /// input by `steps`, then apply `normalizedCrop` (in the rotated image's
     /// space). Equal to the pixel crop rect's size.
@@ -173,7 +161,8 @@ enum PhotoTransformRenderer {
     static func rotate(_ image: CGImage, steps: Int) -> CGImage? {
         let n = CropRotateMath.normalizedSteps(steps)
         if n == 0 { return image }
-        return redraw(image, steps: n, in: outputColorSpace(for: image))
+        let size = CropRotateMath.rotatedPixelSize(CGSize(width: image.width, height: image.height), steps: n)
+        return redraw(image, steps: n, keeping: CGRect(origin: .zero, size: size), in: outputColorSpace(for: image))
     }
 
     /// The colour space to draw and save `image` in: its own when it is a plain
@@ -198,42 +187,45 @@ enum PhotoTransformRenderer {
     }
 
     /// Draws `image` turned by `n` (0...3) clockwise quarter-turns into a fresh
-    /// 8 bit context in `space`.
-    private static func redraw(_ image: CGImage, steps n: Int, in space: CGColorSpace) -> CGImage? {
-        let w = image.width
-        let h = image.height
-        let outW = n % 2 == 0 ? w : h
-        let outH = n % 2 == 0 ? h : w
+    /// 8 bit context in `space` that holds only `part`, a pixel rect of the
+    /// turned image with a top-left origin.
+    private static func redraw(
+        _ image: CGImage, steps n: Int, keeping part: CGRect, in space: CGColorSpace
+    ) -> CGImage? {
+        let w = CGFloat(image.width)
+        let h = CGFloat(image.height)
+        let turned = CropRotateMath.rotatedPixelSize(CGSize(width: w, height: h), steps: n)
         let alpha: CGImageAlphaInfo = space.model == .monochrome ? .none : .premultipliedLast
         guard let ctx = CGContext(
             data: nil,
-            width: outW,
-            height: outH,
+            width: Int(part.width),
+            height: Int(part.height),
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: space,
             bitmapInfo: alpha.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high
-        // Rotate about the output center, then draw the source centered. The
-        // CGContext origin is bottom-left, so a clockwise on-screen turn is a
-        // negative angle here.
-        ctx.translateBy(x: CGFloat(outW) / 2, y: CGFloat(outH) / 2)
+        // Rotate about the center of the turned image, then draw the source
+        // centered. The CGContext origin is bottom-left, so a clockwise
+        // on-screen turn is a negative angle here.
+        ctx.translateBy(x: turned.width / 2 - part.minX, y: turned.height / 2 - (turned.height - part.maxY))
         ctx.rotate(by: -CGFloat(n) * (.pi / 2))
-        ctx.draw(image, in: CGRect(x: -CGFloat(w) / 2, y: -CGFloat(h) / 2, width: CGFloat(w), height: CGFloat(h)))
+        ctx.draw(image, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
         return ctx.makeImage()
     }
 
     /// Rotate `image` by `steps` quarter-turns, then crop to `normalizedCrop`
-    /// (expressed in the rotated image's space). Cuts first, so that a turn
-    /// needs memory only for the part that is kept.
+    /// (expressed in the rotated image's space). A turn needs
+    /// memory only for the part that is kept.
     static func rotatedAndCropped(_ image: CGImage, steps: Int, normalizedCrop: CGRect) -> CGImage? {
-        let size = CGSize(width: image.width, height: image.height)
-        let cropRect = CropRotateMath.pixelCropRect(
-            normalized: normalizedCrop, in: CropRotateMath.rotatedPixelSize(size, steps: steps))
-        let part = CropRotateMath.beforeRotation(cropRect, steps: steps, size: size)
-        guard let kept = image.cropping(to: part) else { return nil }
-        return rotate(kept, steps: steps)
+        let n = CropRotateMath.normalizedSteps(steps)
+        let size = CropRotateMath.rotatedPixelSize(CGSize(width: image.width, height: image.height), steps: n)
+        let part = CropRotateMath.pixelCropRect(normalized: normalizedCrop, in: size)
+        if n == 0 { return image.cropping(to: part) }
+        // Not `cropping` and then a turn: Core Graphics draws the edge of a
+        // turned part from the wrong pixels.
+        return redraw(image, steps: n, keeping: part, in: outputColorSpace(for: image))
     }
 
     /// Encode `image` as JPEG bytes with its colour profile and `details`.
@@ -244,7 +236,9 @@ enum PhotoTransformRenderer {
         // A crop alone never went through `rotate`, so an unusual colour space
         // is converted here.
         let space = outputColorSpace(for: image)
-        guard let image = image.colorSpace == space ? image : redraw(image, steps: 0, in: space) else { return nil }
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        guard let image = image.colorSpace == space ? image
+                : redraw(image, steps: 0, keeping: whole, in: space) else { return nil }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(
             data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil
