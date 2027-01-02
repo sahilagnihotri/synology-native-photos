@@ -152,7 +152,7 @@ The main objects:
 | `Grid/GridAccessibility.swift` | Texts for VoiceOver | `GridAccessibility` |
 | `Grid/DateSectionHeaderView.swift`, `Grid/DateScrubberView.swift` | Header of a day, and the month shown while scrolling. A drag along it jumps to that time | `DateSectionHeaderView`, `DateScrubberView` |
 | `Grid/DeleteController.swift` | Delete, its confirmation, undo | `DeleteController`, `DeleteConfirmModifier` |
-| `Grid/PhotoDragExport.swift` | Drag of an original to the Finder, from the cache when it is there | `PhotoDragExport`, `PhotoExportPromiseDelegate`, `DragExportFailures` |
+| `Grid/PhotoDragExport.swift` | Drag of originals to the Finder, from the cache when they are there. The grid starts a drag only when all its photos are loaded, otherwise it says so and points to Save a Copy | `PhotoDragExport`, `PhotoExportPromiseDelegate`, `DragExportFailures` |
 | `Grid/ImportProgressView.swift` | Progress banner. `PhotoGridScreen`, the view that shows it, is not used by the app | `ImportProgressView`, `PhotoGridScreen` |
 | `Grid/EmptyLibraryView.swift` | Shown for an empty library | `EmptyLibraryView` |
 
