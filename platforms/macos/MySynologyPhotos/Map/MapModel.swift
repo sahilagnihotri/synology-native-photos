@@ -86,6 +86,14 @@ final class MapModel {
         hasLoaded = true
     }
 
+    /// What an open cluster shows after a delete, or nil when nothing is left
+    /// and the map comes back.
+    static func left(of photos: [Asset], without gone: [Int64]) -> [Asset]? {
+        let gone = Set(gone)
+        let left = photos.filter { !gone.contains($0.id) }
+        return left.isEmpty ? nil : left
+    }
+
     /// The photos of an open cluster that the library no longer has. Read after
     /// a sync, when the NAS did not say what a delete removed. Empty when the
     /// library cannot be read: then nothing is known to be gone.

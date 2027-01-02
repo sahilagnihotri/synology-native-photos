@@ -12,6 +12,13 @@ import PhotosCore
 struct MapModelTests {
     /// Builds an `Asset` with an optional coordinate via the full generated
     /// initializer, since the test fixture shim always defaults lat/lon to nil.
+    @Test func aDeleteLeavesTheOtherPhotosOfAnOpenClusterInOrder() {
+        let photos = [3, 1, 2].map { asset(id: $0, latitude: 1, longitude: 1) }
+        #expect(MapModel.left(of: photos, without: [1, 99])?.map(\.id) == [3, 2])
+        #expect(MapModel.left(of: photos, without: [])?.map(\.id) == [3, 1, 2])
+        #expect(MapModel.left(of: photos, without: [1, 2, 3]) == nil, "the map comes back")
+    }
+
     private func asset(id: Int64, latitude: Double?, longitude: Double?) -> Asset {
         Asset(
             id: id,

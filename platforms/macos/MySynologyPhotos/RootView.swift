@@ -1037,9 +1037,7 @@ struct LibraryView: View {
     /// the survivors; if nothing is left, returns to the map pins.
     private func pruneMapClusterAfterDelete(deletedIds: [Int64]) async {
         guard let current = mapClusterAssets else { return }
-        let deleted = Set(deletedIds)
-        let remaining = current.filter { !deleted.contains($0.id) }
-        guard !remaining.isEmpty else { closeMapCluster(); return }
+        guard let remaining = MapModel.left(of: current, without: deletedIds) else { closeMapCluster(); return }
         mapClusterAssets = remaining
         controller.clearSelection()
         await env.dataSource.setFixedAssets(space: env.spaceSelection.current, assets: remaining)
