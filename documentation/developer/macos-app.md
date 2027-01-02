@@ -96,7 +96,7 @@ The main objects:
 | `Session/SpaceToggle.swift` | Personal or shared space | `SpaceSelection` |
 | `Reachability/PathMonitor.swift` | Network state and choice of host. The app does not use it yet, only its tests do | `PathMonitor`, `HostSelector`, `PreferredHost` |
 | `Menu/LibraryCommands.swift` | Menu bar items and their shortcuts | `LibraryCommandActions`, `LibraryCommandAvailability`, `LibraryCommands` |
-| `Settings/CacheSettingsStore.swift`, `Settings/CacheSettingsView.swift` | Cache limits with their bounds, and the settings window | `CacheSizeDefaults`, `CacheSettingsStore`, `CacheSettingsModel`, `CacheSettingsView` |
+| `Settings/CacheSettingsStore.swift`, `Settings/CacheSettingsView.swift` | Cache limits with their bounds, and the settings window with theme, licenses and the note about a trusted device | `CacheSizeDefaults`, `CacheSettingsStore`, `CacheSettingsModel`, `CacheSettingsView` |
 | `About/AboutInfo.swift`, `About/AboutView.swift` | The About window and its versions | `AboutInfo`, `AboutView` |
 
 ### Sidebar, Discovery, Map, Trash
@@ -143,14 +143,14 @@ The main objects:
 | `Grid/WindowedDataSource.swift` | Rows by position, loaded in pages of 200 | `AssetItemID`, `WindowedDataSource` |
 | `Grid/PhotoGridController.swift` | The grid itself | `KeyHandlingCollectionView`, `PhotoGridController` |
 | `Grid/PhotoGridView.swift` | Puts the controller into SwiftUI | `PhotoGridView` |
-| `Grid/PhotoCellView.swift` | One cell: picture, selection ring, video badge | `PhotoCellView` |
+| `Grid/PhotoCellView.swift` | One cell: picture, selection ring and check mark, length of a video | `PhotoCellView` |
 | `Grid/PhotoSelectionModel.swift` | Click, Command click, Shift click, select all | `PhotoSelectionModel` |
 | `Grid/GridDateSections.swift` | Days of the library and conversion between a row and its place in a day | `GridSectionID`, `GridDateSections`, `DateSectionFormatter` |
 | `Grid/GridKeyAction.swift` | Which key does what | `GridKeyAction`, `GridKeyMapper`, `KeyCode` |
 | `Grid/GridNavigation.swift` | Which photo an arrow key reaches | `GridNavigation` |
-| `Grid/GridZoomModel.swift`, `Grid/ZoomSliderView.swift` | Thumbnail size, 60 to 320 points, and its slider | `GridZoomModel`, `ZoomSliderView` |
+| `Grid/GridZoomModel.swift`, `Grid/ZoomSliderView.swift` | Thumbnail size, 60 to 320 points, kept for the next start. Its slider, and a pinch on the grid | `GridZoomModel`, `ZoomSliderView` |
 | `Grid/GridAccessibility.swift` | Texts for VoiceOver | `GridAccessibility` |
-| `Grid/DateSectionHeaderView.swift`, `Grid/DateScrubberView.swift` | Header of a day, and the month shown while scrolling | `DateSectionHeaderView`, `DateScrubberView` |
+| `Grid/DateSectionHeaderView.swift`, `Grid/DateScrubberView.swift` | Header of a day, and the month shown while scrolling. A drag along it jumps to that time | `DateSectionHeaderView`, `DateScrubberView` |
 | `Grid/DeleteController.swift` | Delete, its confirmation, undo | `DeleteController`, `DeleteConfirmModifier` |
 | `Grid/PhotoDragExport.swift` | Drag of an original to the Finder, from the cache when it is there | `PhotoDragExport`, `PhotoExportPromiseDelegate`, `DragExportFailures` |
 | `Grid/ImportProgressView.swift` | Progress banner. `PhotoGridScreen`, the view that shows it, is not used by the app | `ImportProgressView`, `PhotoGridScreen` |
@@ -290,7 +290,7 @@ first, and download the original through the core only when it is not there. Mea
 thumbnail.
 
 A picture is decoded for the size of the screen. The large version is decoded only when the user zooms in. A
-video is downloaded completely before it plays, because no working streaming call was found on the NAS. Its
+video is downloaded completely before it plays (Retry after a failure), because no working streaming call was found on the NAS. Its
 copy gets a video extension, because AVFoundation needs one.
 
 ### Delete and undo
@@ -383,15 +383,22 @@ later, when the NAS has indexed it.
 | Approved certificates | Files in `~/Library/Application Support/SynologyNativePhotos/pins`. They are public data, not secrets |
 | Index | `~/Library/Application Support/SynologyNativePhotos/db` (SQLite, owned by the core) |
 | Thumbnails | `~/Library/Caches/SynologyNativePhotos/cache`, written by the core |
-| Originals | The folder `originals` in there, 4 GB by default, oldest use removed first |
+| Originals | The folder `originals` in there, 4 GB by default, oldest use removed first. The limit also counts what earlier starts left. Clear Cache removes them all |
 | Pictures in memory | 1 GB for originals by default, 128 MB for thumbnails |
 | Copies with a proper file name | The temporary folder, `MySynologyPhotosQuickLook`, up to 24 files |
 | Form values and cache limits | `UserDefaults`. Never a password, and never the "skip certificate check" choice |
 
 `SignOutController` signs out at the NAS, removes the session from the Keychain, empties the cache folder and
-the caches in memory, and returns to the form. It does not delete the index folder, the certificates or the
-device token.
+the caches in memory, and returns to the form. The core empties the index. The index folder, the certificates
+and the device token stay.
 If the Keychain refuses, the sign in screen says so (`AuthStateMachine.reset(problem:)`).
+
+An original is asked for through `OriginalImageCache`, never from the core directly: the core always writes the
+same file for the same photo, and the cache lets one download at a time write it. Its key, `OriginalKey`,
+holds the space, because the same number can be another photo in the other space.
+
+An action that the user cancels ends at once in the app, but a request on its way cannot be stopped.
+`ActionStatus.finishing` counts those, and the app says that the NAS is still finishing.
 
 A page of the grid that cannot be read sets `WindowedDataSource.pageError`. A bar above the grid shows it, and
 its Try Again calls `retryFailedPages`.
@@ -425,6 +432,8 @@ The order is: Rust library, bindings, xcframework, target `PhotosCore`, target `
 - **On every Xcode build** the target `PhotosCore` runs `scripts/macos/xcodegen/ensure-xcframework.sh`. It
   asks `xcframework-staleness.sh` whether anything in `core/`, the Cargo files, the toolchain file or the
   `Makefile` is newer than the library, and runs `make xcframework` if so.
+- **Licenses.** `scripts/macos/licenses.sh` puts the license texts of the core's libraries into the app before
+  it is signed. It stops the build when a library has no text.
 - **Commit hash.** `scripts/macos/xcodegen/generate-git-version.sh` writes
   `build/macos/Generated/GitVersion.swift` for the About window.
 

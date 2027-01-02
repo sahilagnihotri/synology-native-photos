@@ -164,7 +164,8 @@ sequenceDiagram
 - At the next start the app calls `restore_session`. It reads the API versions, then lists one photo to prove that the session still works. It returns `Valid` or `Expired`. A network error stays an error, so the app can keep the session and try later.
 - A code works once. So `login` first waits until no sync of another account holds the index (`wait_for_index`, up to 15 seconds), and only then sends it. The same account can sign in at any time.
 - If the NAS does not answer the question about versions within 5 seconds, sign in still works, with the versions written in the code. The question comes before the index changes to the new account. After that change nothing may wait until the new session is in place.
-- `bind_index_to_account` compares the address and user name with those of the index. For another account it empties the index and the file caches.
+- `bind_index_to_account` compares the address and user name with those of the index. For another account it empties the index and the file caches, with the same steps as a sign out.
+- A sign out empties the index too. It writes the file `index-clear-due` beside the database, clears the rows, the crawl position, the queued row removals and both file caches, and then removes the file. If a sync has the store at that moment, or something cannot be removed, the file stays and the clear is finished when the sync ends, at the next sign in or at the next start. Until then no sync starts and nobody signs in.
 
 ### First crawl and later reconciles
 
@@ -234,7 +235,7 @@ sequenceDiagram
 - `delete_assets_not_in` with an empty list removes nothing: a listing that brought nothing must not read as "every photo is gone".
 - An error page is never taken for a file. `body_kind` in `envelope.rs` looks at the `Content-Type` and at the first bytes. An empty original is refused too.
 - `thumbnail` reads its cache first. `download_original` does **not**: every call downloads again. Keeping originals is the job of the app. For Windows and Linux see `OriginalsStore.cs`.
-- The core has no size limit for these folders. It empties both at sign out and when the account changes.
+- The core has no size limit for these folders. It empties both at sign out and when the account changes. A download that ends after the sign out is refused (`keep_in_cache`), so no file of the old account comes back.
 - `video_playback_source` downloads the whole video and returns a local path. Streaming does not work, see section 8.
 
 ### Delete, undo and restore
@@ -429,7 +430,7 @@ Things to know:
 | Final deletes only inside the recycle bin | `ensure_recycle_photos_path`, called in `photoscore` and again in `recycle.rs`. `ensure_is_recycled_file` refuses folders |
 | A restore never overwrites | `restore_recycle_item_with_polling` looks for the name first |
 | A strange answer never empties the index | `sweep_is_plausible`, `PageGuard`, `skipped_ids` |
-| Accounts are never mixed | `bind_index_to_account`, the check in `run_with_store`, and the account check in `delete_assets` |
+| Accounts are never mixed | `bind_index_to_account`, `finish_index_clear` with its marker file, `ensure_signed_in` in a running sync, the check in `run_with_store`, and the account check in `delete_assets` |
 | Secrets stay out of errors and logs | `network_error` removes the URL. `Session` and `LoginData` have their own `Debug`. The login goes in the POST body |
 | Secrets go only to the approved server | `PinnedCertVerifier`. `build_client` follows no redirects |
 | Text from the NAS never becomes a path | `cache_digest` |
