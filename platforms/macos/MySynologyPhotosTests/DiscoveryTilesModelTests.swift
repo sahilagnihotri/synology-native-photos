@@ -102,6 +102,18 @@ struct DiscoveryTilesModelTests {
         #expect(model.tiles.map(\.id) == (3...501).map { Int64($0) })
     }
 
+    /// An open album takes its title and what can be done with it from here.
+    @Test func aFailedReloadKeepsTheTiles() async {
+        let fake = FakePhotosCore()
+        fake.liveAlbumsResult = .success([album(1)])
+        let model = DiscoveryTilesModel(client: PhotosCoreClient(core: fake), kind: .albums)
+        await model.load()
+        fake.liveAlbumsResult = .failure(.Network(message: "offline"))
+        await model.load()
+        #expect(model.tiles.map(\.id) == [1])
+        #expect(model.route == .failed(message: CoreError.Network(message: "offline").userMessage))
+    }
+
     /// The list loads again after a change, also while it is still loading.
     @Test func aSlowOlderAnswerDoesNotReplaceANewerOne() async {
         let fake = FakePhotosCore(), gate = Gate()

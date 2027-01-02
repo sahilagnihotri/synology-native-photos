@@ -46,7 +46,7 @@ final class DiscoveryTilesModel {
             route = fetched.isEmpty ? .empty : .tiles
         } catch {
             guard load == loads else { return }
-            tiles = []
+            // The tiles stay: an open album is looked up in them.
             route = .failed(message: Self.message(for: error))
         }
     }
