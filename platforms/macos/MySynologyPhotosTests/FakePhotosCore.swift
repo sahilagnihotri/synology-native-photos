@@ -26,6 +26,9 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     var thumbnailResultBySize: [ThumbnailSize: Result<ThumbnailData, CoreError>] = [:]
     var downloadResult: Result<String, CoreError> = .success("/tmp/original.jpg")
 
+    /// Answers `downloadOriginal` instead of `downloadResult`: space and unit id.
+    var onDownloadOriginal: ((Space, Int64) async throws -> String)?
+
     /// Result for `videoPlaybackSource`. Defaults to a plausible LocalFile
     /// payload so a test that never scripts it still gets something sensible.
     var videoPlaybackSourceResult: Result<VideoPlaybackSource, CoreError> = .success(
@@ -523,6 +526,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     func downloadOriginal(space: Space, unitId: Int64, cacheKey: String) async throws -> String {
         downloadOriginalCallCount += 1
         lastDownloadRequest = (space, unitId, cacheKey)
+        if let onDownloadOriginal { return try await onDownloadOriginal(space, unitId) }
         return try downloadResult.get()
     }
 

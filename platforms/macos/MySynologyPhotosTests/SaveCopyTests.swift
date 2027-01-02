@@ -18,9 +18,12 @@ final class SaveCopyTests {
 
     private func files(_ url: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted() }
     private func text(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
-    private func downloaded(_ asset: Asset) throws -> String {
-        let file = cache.appendingPathComponent("orig-\(asset.id)")
-        try "photo \(asset.id)".write(to: file, atomically: true, encoding: .utf8)
+    private func downloaded(_ asset: Asset) throws -> String { try downloaded(unitId: asset.unitId) }
+    /// As the core does it: always the same file for the same photo.
+    private func downloaded(unitId: Int64) throws -> String {
+        let digits = String(unitId, radix: 16)
+        let file = cache.appendingPathComponent("syno-orig-" + String(repeating: "0", count: 16 - digits.count) + digits)
+        try "photo \(unitId - 10_000)".write(to: file, atomically: true, encoding: .utf8)
         return file.path
     }
 
@@ -80,38 +83,47 @@ final class SaveCopyTests {
 
     private func controller(
         account: @escaping () -> Int = { 1 }, folder chosen: URL?? = nil,
-        download: ((Space, Asset) async throws -> String)? = nil
+        originals: OriginalImageCache? = nil,
+        download: ((Space, Int64) async throws -> String)? = nil
     ) -> SaveCopyController {
         let target = chosen ?? folder
+        let fake = FakePhotosCore()
+        fake.onDownloadOriginal = download ?? { _, unitId in try self.downloaded(unitId: unitId) }
         return SaveCopyController(
             status: ActionStatus(account: account), chooseFolder: { _ in target },
-            download: download ?? { _, asset in try self.downloaded(asset) })
+            originals: originals ?? self.originals(), client: PhotosCoreClient(core: fake))
+    }
+    private func originals(limit: Int = 1_000_000) -> OriginalImageCache {
+        OriginalImageCache(cacheDir: cache, ramLimitBytes: 1_000, diskLimitBytes: limit)
     }
 
-    @Test func savesEveryPhotoAndRemovesTheDownloads() async {
+    @Test func savesEveryPhotoAndDoesNotPileUpTheDownloads() async {
         var spaces: [Space] = []
-        let save = controller(download: { space, asset in spaces.append(space); return try self.downloaded(asset) })
+        let save = controller(originals: originals(limit: 8)) { space, unitId in
+            spaces.append(space)
+            return try self.downloaded(unitId: unitId)
+        }
         await save.save(in: .shared) { [testPhoto(1, space: .shared), testPhoto(2, space: .shared)] }
         #expect(text("a.jpg") == "photo 1")
         #expect(text("a (2).jpg") == "photo 2")
         #expect(spaces == [.shared, .shared])
-        #expect(files(cache).isEmpty)
+        #expect(files(cache).count == 1, "the limit has room for one")
         #expect(save.status.notice == "2 items saved to \"target\"")
         #expect(!save.status.isBusy)
     }
 
     @Test func noFolderDownloadsNothing() async {
         var downloads = 0
-        let save = controller(folder: .some(nil)) { _, asset in downloads += 1; return try self.downloaded(asset) }
+        let save = controller(folder: .some(nil)) { _, unitId in downloads += 1; return try self.downloaded(unitId: unitId) }
         await save.save(in: .personal) { [testPhoto(1)] }
         #expect(downloads == 0)
         #expect(save.status.notice == nil && save.status.errorMessage == nil)
     }
 
     @Test func aFailureSaysHowManyWereSaved() async {
-        let save = controller(download: { _, asset in
-            if asset.id == 2 { throw CoreError.Network(message: "dropped") }
-            return try self.downloaded(asset)
+        let save = controller(download: { _, unitId in
+            if unitId == testPhoto(2).unitId { throw CoreError.Network(message: "dropped") }
+            return try self.downloaded(unitId: unitId)
         })
         await save.save(in: .personal) { [testPhoto(1), testPhoto(2), testPhoto(3)] }
         #expect(save.status.errorMessage == "1 of 3 items were saved to \"target\". Network problem. dropped")
@@ -119,14 +131,12 @@ final class SaveCopyTests {
         #expect(save.status.notice == nil)
     }
 
-    @Test func cancelStopsAtOnceAndTheLateDownloadIsRemoved() async {
-        let gate = Gate()
-        var isBack = false
-        let save = controller(download: { _, asset in
+    @Test func cancelStopsAtOnceAndTheLateDownloadIsNotSaved() async {
+        let gate = Gate(), originals = originals()
+        let save = controller(originals: originals) { _, unitId in
             await gate.pass()
-            defer { isBack = true }
-            return try self.downloaded(asset)
-        })
+            return try self.downloaded(unitId: unitId)
+        }
         let run = Task { await save.save(in: .personal) { [testPhoto(1), testPhoto(2)] } }
         await waitUntil { gate.isWaiting && save.status.canCancel }
         #expect(save.status.working == "Saving 1 of 2...")
@@ -134,19 +144,68 @@ final class SaveCopyTests {
         await run.value
         #expect(save.status.notice == "Saving was cancelled.")
         gate.open()
-        await waitUntil { isBack && self.files(self.cache).isEmpty }
+        // It went to the cache, under the name of the cache.
+        await waitUntil { self.files(self.cache).count == 1 && !self.files(self.cache)[0].hasPrefix("syno") }
+        try? await Task.sleep(for: .milliseconds(50))
         #expect(files(folder).isEmpty)
     }
 
     @Test func aSignOutEndsItWithoutAWord() async {
         var account = 1, downloads = 0
-        let save = controller(account: { account }) { _, asset in
+        let save = controller(account: { account }) { _, unitId in
             downloads += 1
             account = 2
-            throw CoreError.Auth(message: "signed out \(asset.id)")
+            throw CoreError.Auth(message: "signed out \(unitId)")
         }
         await save.save(in: .personal) { [testPhoto(1), testPhoto(2)] }
         #expect(downloads == 1)
         #expect(save.status.notice == nil && save.status.errorMessage == nil)
+    }
+
+    // MARK: - Shared with the viewer
+
+    /// MAC-12: the viewer or a drag to the Finder reads the same original.
+    @Test func aCopyTakesNoFileAwayFromAnotherReader() async throws {
+        let originals = originals(), photo = testPhoto(1)
+        let save = controller(originals: originals)
+        let read = try await originals.withOriginal(
+            cacheKey: OriginalKey.of(photo, in: .personal), preferredFilename: "a.jpg",
+            download: { try self.downloaded(photo) }
+        ) { url in
+            await save.save(in: .personal) { [photo] }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        #expect(read == "photo 1")
+        #expect(text("a.jpg") == "photo 1")
+    }
+
+    /// The same when both begin at once, and under another name, as the viewer
+    /// does for the video of a Live Photo. The core has one file for both.
+    @Test func aCopyAndAnotherDownloadOfTheSameFileTakeTurns() async throws {
+        let originals = originals(), photo = testPhoto(1), gate = Gate()
+        var running = 0, most = 0
+        @MainActor func download() async throws -> String {
+            running += 1
+            most = max(most, running)
+            defer { running -= 1 }
+            let path = try self.downloaded(photo)
+            await gate.pass()
+            return path
+        }
+        let save = controller(originals: originals) { _, _ in try await download() }
+        let other = Task {
+            try await originals.withOriginal(
+                cacheKey: OriginalKey.of(photo, in: .shared), preferredFilename: "a.mov", download: { try await download() }
+            ) { try String(contentsOf: $0, encoding: .utf8) }
+        }
+        await waitUntil { gate.isWaiting }
+        let run = Task { await save.save(in: .personal) { [photo] } }
+        try await Task.sleep(for: .milliseconds(50))
+        gate.open()
+        #expect(try await other.value == "photo 1")
+        await run.value
+        #expect(save.status.errorMessage == nil)
+        #expect(text("a.jpg") == "photo 1")
+        #expect(most == 1)
     }
 }

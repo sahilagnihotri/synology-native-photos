@@ -443,6 +443,92 @@ struct OriginalImageCacheTests {
         #expect(counter.count == 1)
     }
 
+    // MARK: - Downloads of the core
+
+    /// What the core does: it writes to a file of its own in the same folder.
+    private func coreFile(in dir: URL, _ text: String, digit: Character = "a") throws -> String {
+        let file = dir.appendingPathComponent("syno-orig-" + String(repeating: digit, count: 16))
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        return file.path
+    }
+
+    @Test func aDownloadOfTheCoreIsMovedAndNotKeptTwice() async throws {
+        let dir = freshCacheDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_000_000)
+        let read = try await cache.withOriginal(
+            cacheKey: "k", preferredFilename: "x.jpg", download: { try self.coreFile(in: dir, "photo") }
+        ) { try String(contentsOf: $0, encoding: .utf8) }
+        #expect(read == "photo")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            == [OriginalDiskName.name(cacheKey: "k", preferredFilename: "x.jpg")])
+    }
+
+    /// A file with such a name in another folder is not the core's.
+    @Test func aFileElsewhereIsOnlyCopied() async throws {
+        let dir = freshCacheDir(), other = freshCacheDir()
+        defer { for d in [dir, other] { try? FileManager.default.removeItem(at: d) } }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 1_000_000)
+        let source = try coreFile(in: other, "photo")
+        try await cache.ingest(cacheKey: "k", preferredFilename: "x.jpg", sourcePath: source)
+        #expect(FileManager.default.fileExists(atPath: source))
+    }
+
+    /// Saving many photos must not push out what the user looked at, not even
+    /// while the copy is made.
+    @Test func aPassingFileGoesBeforeTheOnesTheUserLookedAt() async throws {
+        let dir = freshCacheDir()
+        let a = writeBytes(1000), b = writeBytes(1000)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [a, b] { try? FileManager.default.removeItem(atPath: p) }
+        }
+        let cache = OriginalImageCache(cacheDir: dir, ramLimitBytes: 1_000, diskLimitBytes: 2_500)
+        func has(_ key: String) async -> Bool {
+            await cache.cachedFileURL(cacheKey: key, preferredFilename: "x.jpg") != nil
+        }
+        for key in ["seen 1", "seen 2"] { try await cache.ingest(cacheKey: key, preferredFilename: "x.jpg", sourcePath: a) }
+        try await cache.withOriginal(cacheKey: "saved", preferredFilename: "x.jpg", isPassing: true, download: { b }) {
+            #expect(FileManager.default.fileExists(atPath: $0.path))
+        }
+        #expect(await has("seen 1"))
+        #expect(await has("seen 2"))
+        #expect(await !has("saved"))
+
+        // Once the user looks at it, it is like any other.
+        await cache.setDiskLimit(3_000)
+        try await cache.withOriginal(cacheKey: "saved", preferredFilename: "x.jpg", isPassing: true, download: { b }) { _ in }
+        try await cache.withOriginal(cacheKey: "saved", preferredFilename: "x.jpg", download: { b }) { _ in }
+        await cache.setDiskLimit(1_000)
+        #expect(await has("saved"))
+    }
+
+    /// Without a sign out in between: another account can have another photo
+    /// under the same key.
+    @Test func nothingOfAnotherSignInIsUsed() async throws {
+        final class Account: @unchecked Sendable { var number = 1 }
+        let dir = freshCacheDir(), account = Account()
+        let old = writePNG(width: 80, height: 60), new = writePNG(width: 40, height: 30)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for p in [old, new] { try? FileManager.default.removeItem(atPath: p) }
+        }
+        let cache = OriginalImageCache(
+            cacheDir: dir, ramLimitBytes: 100_000_000, diskLimitBytes: 100_000_000, account: { account.number })
+        // One that lands after the other sign in.
+        await #expect(throws: CancellationError.self) {
+            try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { account.number = 2; return old })
+        }
+        #expect(await cache.diskFileCount() == 0)
+        // One in memory. The core empties the folder when the account changes.
+        #expect(try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { new })?.size.width == 40)
+        account.number = 3
+        try FileManager.default.removeItem(at: dir)
+        let other = writePNG(width: 20, height: 10)
+        defer { try? FileManager.default.removeItem(atPath: other) }
+        #expect(try await cache.fullImage(cacheKey: "k", preferredFilename: "x.png", download: { other })?.size.width == 20)
+    }
+
     /// macOS may empty the Caches folder while the app runs.
     @Test func aFileThatVanishedIsDownloadedAgain() async throws {
         let dir = freshCacheDir()

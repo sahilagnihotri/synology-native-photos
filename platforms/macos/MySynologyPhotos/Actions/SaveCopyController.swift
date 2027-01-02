@@ -8,11 +8,36 @@ import PhotosCore
 final class SaveCopyController {
     let status: ActionStatus
     @ObservationIgnored private let chooseFolder: @MainActor (Int) async -> URL?
-    @ObservationIgnored private let download: (Space, Asset) async throws -> String
+    /// Runs the closure with the original on disk and keeps it there meanwhile.
+    @ObservationIgnored private let withOriginal: (Space, Asset, @escaping (URL) async throws -> URL) async throws -> URL
 
     /// - Parameters:
     ///   - chooseFolder: asks the user, for this many photos. Nil is a cancel.
-    ///   - download: gives the path of a file that this controller removes again.
+    ///   - originals: shared with the viewer and with drags to the Finder, so
+    ///     none of them takes a file away from another.
+    init(
+        status: ActionStatus,
+        chooseFolder: @escaping @MainActor (Int) async -> URL?,
+        originals: OriginalImageCache,
+        client: PhotosCoreClient
+    ) {
+        self.status = status
+        self.chooseFolder = chooseFolder
+        withOriginal = { space, asset, copy in
+            try await originals.withOriginal(
+                cacheKey: OriginalKey.of(asset, in: space),
+                // The names the viewer uses.
+                preferredFilename: asset.mediaKind == .video
+                    ? VideoTempFilename.derive(for: asset) : QuickLookFilename.derive(for: asset),
+                isPassing: true, expectedSize: asset.fileSize,
+                download: {
+                    // unit_id, not id: the download endpoint keys on unit_id.
+                    try await client.downloadOriginal(space: space, unitId: asset.unitId, cacheKey: asset.cacheKey)
+                }, copy)
+        }
+    }
+
+    /// Until `RootView` uses the one above.
     init(
         status: ActionStatus,
         chooseFolder: @escaping @MainActor (Int) async -> URL?,
@@ -20,7 +45,11 @@ final class SaveCopyController {
     ) {
         self.status = status
         self.chooseFolder = chooseFolder
-        self.download = download
+        withOriginal = { space, asset, copy in
+            let source = URL(fileURLWithPath: try await download(space, asset))
+            defer { try? FileManager.default.removeItem(at: source) }
+            return try await copy(source)
+        }
     }
 
     func save(in space: Space, photos: @escaping @MainActor () async -> [Asset]?) async {
@@ -54,15 +83,14 @@ final class SaveCopyController {
 
     private func saveOne(_ asset: Asset, in space: Space, to folder: URL) async -> Result<URL, Error> {
         do {
-            let source = URL(fileURLWithPath: try await download(space, asset))
-            // Thousands of originals would fill the disk a second time. Also
-            // after a cancel or a sign out, when nobody waits for it any more.
-            defer { try? FileManager.default.removeItem(at: source) }
-            try Task.checkCancellation()
-            let writing = Task.detached {
-                try CopyFile.write(source, to: folder, as: CopyFile.name(for: asset), isCancelled: { Task.isCancelled })
-            }
-            return .success(try await withTaskCancellationHandler { try await writing.value } onCancel: { writing.cancel() })
+            return .success(try await withOriginal(space, asset) { source in
+                // After a cancel nobody waits for it any more.
+                try Task.checkCancellation()
+                let writing = Task.detached {
+                    try CopyFile.write(source, to: folder, as: CopyFile.name(for: asset), isCancelled: { Task.isCancelled })
+                }
+                return try await withTaskCancellationHandler { try await writing.value } onCancel: { writing.cancel() }
+            })
         } catch { return .failure(error) }
     }
 }

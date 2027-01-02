@@ -43,12 +43,32 @@ enum OriginalDiskName {
         return "\(stableHash(cacheKey)).\(ext)"
     }
 
+    /// `syno-orig-` and 16 hex digits: what the core calls its downloads.
+    static func isOfTheCore(_ name: String) -> Bool {
+        name.wholeMatch(of: /syno-orig-[0-9a-f]{16}/) != nil
+    }
+
     private static func sanitizeExtension(_ raw: String) -> String {
         let cleaned = raw
             .replacingOccurrences(of: "/", with: "")
             .replacingOccurrences(of: ".", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? fallbackExtension : cleaned
+    }
+}
+
+/// The `cacheKey` of an original in `OriginalImageCache`. The same number can
+/// be another photo in the other space, so the space is part of it.
+enum OriginalKey {
+    /// `space` is the one the original is downloaded from.
+    static func of(_ asset: Asset, in space: Space) -> String {
+        "\(space == .personal ? "personal" : "shared")|\(asset.unitId)|\(asset.cacheKey)"
+    }
+
+    /// The part that the core names its file by, which knows no space.
+    static func withoutSpace(_ key: String) -> String {
+        for space in ["personal|", "shared|"] where key.hasPrefix(space) { return String(key.dropFirst(space.count)) }
+        return key
     }
 }
 
@@ -76,6 +96,11 @@ enum OriginalDiskName {
 /// `async` download closure whose `await` releases the actor, and a
 /// `Task.detached` decode) so a slow download or a large decode never blocks a
 /// lookup for a different asset.
+///
+/// The core downloads to a file of its own in the same directory, always the
+/// same one for the same photo. This cache takes that file over, so it is on
+/// disk once, and lets only one download at a time write it. So everybody who
+/// needs an original has to ask here and not the core.
 actor OriginalImageCache {
     /// Downsample target for a zoomed "full resolution" decode. A generous cap
     /// (8K) rather than truly unbounded: it is crisp well past 100% for this
@@ -103,6 +128,13 @@ actor OriginalImageCache {
     private var downloads: [String: Task<URL, Error>] = [:]
     /// How many tasks read each disk file now. Eviction leaves those alone.
     private var readers: [String: Int] = [:]
+    /// The last download of each file of the core, so the next one can wait.
+    private var handovers: [String: (id: Int, task: Task<Void, Never>)] = [:]
+    private var lastHandover = 0
+    /// Files that were only fetched to be copied somewhere. They go first.
+    private var passing: Set<String> = []
+    /// Changes at every sign in and sign out.
+    private let account: @Sendable () -> Int
     /// Counts the sign outs. Work that began before one belongs to the
     /// previous user and must leave nothing behind.
     private var generation = 0
@@ -124,7 +156,9 @@ actor OriginalImageCache {
     ///     dir in tests.
     ///   - ramLimitBytes: total decoded-byte budget for the RAM tier.
     ///   - diskLimitBytes: total byte budget for the disk tier.
-    init(cacheDir: URL, ramLimitBytes: Int, diskLimitBytes: Int) {
+    ///   - account: a number that changes at every sign in and sign out.
+    init(cacheDir: URL, ramLimitBytes: Int, diskLimitBytes: Int, account: @escaping @Sendable () -> Int = { 0 }) {
+        self.account = account
         self.cacheDir = cacheDir
         self.diskLimitBytes = max(0, diskLimitBytes)
         ram.totalCostLimit = max(0, ramLimitBytes)
@@ -202,11 +236,10 @@ actor OriginalImageCache {
         return url
     }
 
-    /// Copies the file at `sourcePath` into the disk tier under this
-    /// `cacheKey`'s name (atomically: copy to a temp in the same directory,
-    /// then rename), tracks it for byte-bounded eviction, and returns the
-    /// cached copy's URL. The source file is never touched or removed. Used by
-    /// the video path to cache a freshly downloaded movie by `cacheKey`.
+    /// Puts the file at `sourcePath` into the disk tier under this `cacheKey`'s
+    /// name in one step, tracks it for byte-bounded eviction, and returns its
+    /// URL there. A download of the core in the cache directory is moved, any
+    /// other file is copied and left alone.
     @discardableResult
     func ingest(cacheKey: String, preferredFilename: String, sourcePath: String) throws -> URL {
         ensureScanned()
@@ -220,9 +253,18 @@ actor OriginalImageCache {
     /// The file is not evicted while `body` runs. Requests for the same original
     /// share one download. Throws `CancellationError` when `clear()` came
     /// before the file was there.
+    ///
+    /// - Parameters:
+    ///   - isPassing: the file is only copied somewhere. If that needs a
+    ///     download, it is the first to be evicted, so saving many photos does
+    ///     not push out the ones the user looked at.
+    ///   - expectedSize: the size on the NAS. A cached file of another size is
+    ///     not trusted and downloaded again.
     func withOriginal<T>(
         cacheKey: String,
         preferredFilename: String,
+        isPassing: Bool = false,
+        expectedSize: UInt64? = nil,
         download: @escaping () async throws -> String,
         _ body: (URL) async throws -> T
     ) async throws -> T {
@@ -231,24 +273,36 @@ actor OriginalImageCache {
         beginReading(name)
         defer { endReading(name) }
         let started = generation
+        if !isPassing {
+            passing.remove(name)
+        } else if downloads[name] == nil, !fileManager.fileExists(atPath: cacheDir.appendingPathComponent(name).path) {
+            passing.insert(name)
+        }
         let url = try await fileURL(
-            name: name, cacheKey: cacheKey, preferredFilename: preferredFilename, download: download)
+            name: name, cacheKey: cacheKey, preferredFilename: preferredFilename,
+            expectedSize: expectedSize, download: download)
         guard started == generation else { throw CancellationError() }
         return try await body(url)
     }
 
     private func fileURL(
-        name: String, cacheKey: String, preferredFilename: String,
+        name: String, cacheKey: String, preferredFilename: String, expectedSize: UInt64?,
         download: @escaping () async throws -> String
     ) async throws -> URL {
-        if let url = cachedFileURL(cacheKey: cacheKey, preferredFilename: preferredFilename) { return url }
+        if let url = cachedFileURL(cacheKey: cacheKey, preferredFilename: preferredFilename),
+           expectedSize == nil || expectedSize == UInt64(Self.fileSize(fileManager, atPath: url.path)) { return url }
         if let running = downloads[name] { return try await running.value }
 
-        let started = generation
+        let started = generation, startedAs = account()
+        let file = OriginalKey.withoutSpace(cacheKey)
+        // Also one from before a sign out: it may still write that file.
+        let before = handovers[file]?.task
         let task = Task {
             defer { if started == generation { downloads[name] = nil } }
+            await before?.value
+            guard started == generation, startedAs == account() else { throw CancellationError() }
             let source = try await download()
-            guard started == generation else {
+            guard started == generation, startedAs == account() else {
                 // Sign out already emptied the core's folder, where this landed.
                 try? fileManager.removeItem(atPath: source)
                 throw CancellationError()
@@ -256,6 +310,12 @@ actor OriginalImageCache {
             return try ingest(cacheKey: cacheKey, preferredFilename: preferredFilename, sourcePath: source)
         }
         downloads[name] = task
+        lastHandover += 1
+        let id = lastHandover
+        handovers[file] = (id, Task {
+            _ = await task.result
+            if handovers[file]?.id == id { handovers[file] = nil }
+        })
         return try await task.value
     }
 
@@ -301,6 +361,7 @@ actor OriginalImageCache {
         ensureScanned()
         for name in diskOrder where !(keepingWhatLoads && readers[name] != nil) {
             forget(name)
+            passing.remove(name)
             try? fileManager.removeItem(at: cacheDir.appendingPathComponent(name))
         }
     }
@@ -308,7 +369,7 @@ actor OriginalImageCache {
     // MARK: - Internals
 
     private func ramKey(cacheKey: String, maxPixel: Int) -> NSString {
-        "\(cacheKey)|\(maxPixel)" as NSString
+        "\(account())|\(cacheKey)|\(maxPixel)" as NSString
     }
 
     /// Decodes `url` downsampled to `maxPixel` off the actor and wraps it as an
@@ -323,31 +384,42 @@ actor OriginalImageCache {
         return (image, cg.bytesPerRow * cg.height)
     }
 
-    /// Atomically places the bytes at `sourcePath` at `destination` inside the
-    /// cache dir: copy to a temp sibling, remove any stale entry, rename into
-    /// place, then record its size and run eviction. Copying (not reading into
-    /// memory) keeps a large original from doubling in RAM during ingest.
+    /// Places the bytes at `sourcePath` at `destination` inside the cache dir in
+    /// one step, replacing a stale entry, then records its size and runs
+    /// eviction. Copying (not reading into memory) keeps a large original from
+    /// doubling in RAM during ingest.
     private func writeIntoCache(sourcePath: String, name: String, destination: URL) throws {
         // The cache directory can be removed out from under this actor by
         // `SignOutController`'s wipe of the account cache dir; recreate it
         // (idempotent) so the first ingest after a re-login does not fail.
         try? fileManager.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        let temp = cacheDir.appendingPathComponent(".ingest-\(UUID().uuidString)")
-        try? fileManager.removeItem(at: temp)
-        try fileManager.copyItem(atPath: sourcePath, toPath: temp.path)
-        // Replaces in one step: a task that opens the name meanwhile gets the
-        // old file or the new one, never none.
-        guard rename(temp.path, destination.path) == 0 else {
-            let code = errno
-            try? fileManager.removeItem(at: temp)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        if isDownloadOfTheCore(sourcePath) {
+            // Complete: the core gives it this name only after the last byte.
+            try Self.replace(destination, with: sourcePath)
+        } else {
+            let temp = cacheDir.appendingPathComponent(".ingest-\(UUID().uuidString)")
+            defer { try? fileManager.removeItem(at: temp) }
+            try fileManager.copyItem(atPath: sourcePath, toPath: temp.path)
+            try Self.replace(destination, with: temp.path)
         }
         forget(name)
         let size = Self.fileSize(fileManager, atPath: destination.path)
         diskSizes[name] = size
         diskTotal += size
-        diskOrder.append(name)
+        diskOrder.insert(name, at: passing.contains(name) ? 0 : diskOrder.count)
         evictIfNeeded()
+    }
+
+    /// In one step: a task that opens the name meanwhile gets the old file or
+    /// the new one, never none.
+    private static func replace(_ destination: URL, with path: String) throws {
+        guard rename(path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private func isDownloadOfTheCore(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        return url.deletingLastPathComponent().path == cacheDir.standardizedFileURL.path
+            && OriginalDiskName.isOfTheCore(url.lastPathComponent)
     }
 
     /// On-disk byte size of the file at `path`, or 0 if it cannot be read.
@@ -375,6 +447,7 @@ actor OriginalImageCache {
 
     /// Moves `name` to the most-recently-used end of the LRU order.
     private func touch(_ name: String) {
+        guard !passing.contains(name) else { return }
         guard let idx = diskOrder.firstIndex(of: name) else {
             diskOrder.append(name)
             return
@@ -400,13 +473,17 @@ actor OriginalImageCache {
     /// passed over and goes when its last reader is done.
     private func evictIfNeeded() {
         var i = 0
-        while diskTotal > diskLimitBytes, i < diskOrder.count - 1 {
+        // One that is only passing goes soon, so nothing else has to for it.
+        var leaving = 0
+        while diskTotal - leaving > diskLimitBytes, i < diskOrder.count - 1 {
             let victim = diskOrder[i]
             guard readers[victim] == nil else {
+                if passing.contains(victim) { leaving += diskSizes[victim] ?? 0 }
                 i += 1
                 continue
             }
             forget(victim)
+            passing.remove(victim)
             try? fileManager.removeItem(at: cacheDir.appendingPathComponent(victim))
         }
     }
