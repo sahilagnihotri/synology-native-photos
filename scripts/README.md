@@ -47,7 +47,9 @@ scripts/windows/check-core.sh  # cross check the core for x86_64-pc-windows-msvc
 ```
 
 ```powershell
-pwsh scripts/ci/ci.ps1 core    # the same core stages on Windows
+pwsh scripts/ci/ci.ps1            # core, C# bindings, app tests, UI test
+pwsh scripts/ci/ci.ps1 core       # core stages only
+pwsh scripts/ci/ci.ps1 windows    # Windows app stages only
 ```
 
 The exit code is the gate. The GitHub workflow is manual only and just calls these.
@@ -58,9 +60,11 @@ The exit code is the gate. The GitHub workflow is manual only and just calls the
 scripts/
   shared/common.sh           shared bash helpers (colored output, version checks, verify accumulator)
   shared/test-core.sh        cargo test for the Rust core (any platform)
+  shared/audit-deps.sh       known security problems in the libraries, run before a release
   macos/setup.sh             macOS dev setup + doctor mode
   macos/test-app.sh          xcodebuild unit tests for the macOS app
   macos/ffi-smoke.sh         Swift to Rust FFI smoke test against the built xcframework
+  macos/licenses.sh          license texts of the libraries, run by every Mac build
   macos/xcodegen/            Xcode build phase helpers (xcframework self heal, GitVersion)
   macos/package/             dmg installer packaging
   windows/setup.ps1          Windows toolchain setup, see documentation/platforms/windows.md for the rest
