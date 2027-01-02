@@ -13,3 +13,15 @@
   show it, asked of mac-session.
 * Not tested: Shift click with the mouse, as a test cannot set `NSApp.currentEvent`
   (MAC-10). The same call after Shift and an arrow key is tested.
+
+## MAC-9: tile size, length of a video, count
+
+* `GridZoomModel(defaults:)` keeps the size in `UserDefaults` under `grid.itemSize`. The
+  grid controller owns the model (`controller.zoom`). RootView has to pass the store in.
+* A video tile shows "0:12" beside the play symbol, VoiceOver says it too.
+* `WindowedDataSource.countText`: "1 item", "1,200 items", "200+ items", same words as
+  Windows. Windows also says "about 499 items" for a moment while an album loads again;
+  left out here, as the Mac replaces the count with the first page.
+* Found: `AssetInfoFormatter.videoDuration` ends the app for a length such as "inf" or
+  "1e300" (seen in a test run). The grid checks before it calls it, the info panel does
+  not. Told mac-viewer.

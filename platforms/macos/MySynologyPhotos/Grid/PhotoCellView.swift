@@ -19,11 +19,10 @@ final class PhotoCellView: NSCollectionViewItem {
     /// Photos' own selection treatment (a rounded highlight border rather
     /// than a filled overlay, so the thumbnail itself stays fully visible).
     private let selectionRing = CALayer()
-    /// Small play-badge shown in the bottom-leading corner of a video cell's
-    /// thumbnail, matching Photos' own grid convention for indicating a cell
-    /// plays back rather than just displaying a still image. Hidden by
-    /// default; `configure` shows it only for `MediaKind.video` assets.
-    private let playBadge = NSImageView()
+    /// Shown in the bottom-trailing corner of a video: a play symbol and the
+    /// length, on a dark shade so that it is readable on any picture.
+    private let videoBadge = NSStackView()
+    private let lengthLabel = NSTextField(labelWithString: "")
     private static let ringInset: CGFloat = 3
     private static let cornerRadius: CGFloat = 6
 
@@ -70,7 +69,9 @@ final class PhotoCellView: NSCollectionViewItem {
     /// for the same reason as `displayedImage`: production code never reads
     /// this, only tests asserting `configure` shows/hides it correctly for
     /// video vs non-video assets.
-    var isShowingPlayBadge: Bool { !playBadge.isHidden }
+    var isShowingPlayBadge: Bool { !videoBadge.isHidden }
+    /// For tests, as above.
+    var displayedLength: String { lengthLabel.isHidden ? "" : lengthLabel.stringValue }
 
     override func loadView() {
         let container = NSView()
@@ -94,16 +95,31 @@ final class PhotoCellView: NSCollectionViewItem {
         selectionRing.isHidden = true
         container.layer?.addSublayer(selectionRing)
 
-        playBadge.translatesAutoresizingMaskIntoConstraints = false
-        playBadge.image = NSImage(systemSymbolName: "play.circle.fill", accessibilityDescription: "Video")
-        playBadge.contentTintColor = .white
-        playBadge.symbolConfiguration = .init(pointSize: 14, weight: .semibold)
-        playBadge.isHidden = true
-        playBadge.setAccessibilityIdentifier("grid.cell.playbadge")
-        container.addSubview(playBadge)
+        let play = NSImageView()
+        play.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        play.contentTintColor = .white
+        play.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        // The label of the cell says both.
+        play.setAccessibilityElement(false)
+        lengthLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        lengthLabel.textColor = .white
+        lengthLabel.lineBreakMode = .byTruncatingTail
+        lengthLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        lengthLabel.setAccessibilityElement(false)
+        videoBadge.setViews([play, lengthLabel], in: .leading)
+        videoBadge.spacing = 3
+        videoBadge.edgeInsets = NSEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+        videoBadge.wantsLayer = true
+        videoBadge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        videoBadge.layer?.cornerRadius = 4
+        videoBadge.translatesAutoresizingMaskIntoConstraints = false
+        videoBadge.isHidden = true
+        videoBadge.setAccessibilityIdentifier("grid.cell.playbadge")
+        container.addSubview(videoBadge)
         NSLayoutConstraint.activate([
-            playBadge.trailingAnchor.constraint(equalTo: thumbView.trailingAnchor, constant: -6),
-            playBadge.bottomAnchor.constraint(equalTo: thumbView.bottomAnchor, constant: -6),
+            videoBadge.trailingAnchor.constraint(equalTo: thumbView.trailingAnchor, constant: -5),
+            videoBadge.bottomAnchor.constraint(equalTo: thumbView.bottomAnchor, constant: -5),
+            videoBadge.leadingAnchor.constraint(greaterThanOrEqualTo: thumbView.leadingAnchor, constant: 5),
         ])
 
         self.view = container
@@ -144,7 +160,7 @@ final class PhotoCellView: NSCollectionViewItem {
         view.setAccessibilityLabel(nil)
         displayedKey = nil
         selectionRing.isHidden = true
-        playBadge.isHidden = true
+        videoBadge.isHidden = true
     }
 
     /// Binds this cell to `asset` and kicks off its thumbnail load.
@@ -179,7 +195,10 @@ final class PhotoCellView: NSCollectionViewItem {
 
         representedAssetId = asset.id
         view.setAccessibilityIdentifier("grid.cell.\(asset.id)")
-        playBadge.isHidden = asset.mediaKind != .video
+        videoBadge.isHidden = asset.mediaKind != .video
+        let length = GridAccessibility.videoLength(asset)
+        lengthLabel.stringValue = length ?? ""
+        lengthLabel.isHidden = length == nil
         loadTask?.cancel()
 
         if let cached = cache.peekMemory(key) {

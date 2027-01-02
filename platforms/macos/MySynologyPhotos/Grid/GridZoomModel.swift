@@ -22,15 +22,24 @@ final class GridZoomModel {
     nonisolated static let maxItemSize: CGFloat = 320
     nonisolated static let defaultItemSize: CGFloat = 160
 
-    private(set) var itemSize: CGFloat
+    nonisolated static let storageKey = "grid.itemSize"
 
-    init(itemSize: CGFloat = GridZoomModel.defaultItemSize) {
-        self.itemSize = GridZoomModel.clamp(itemSize)
+    private(set) var itemSize: CGFloat
+    /// Where the size is kept between launches, or nil to forget it.
+    @ObservationIgnored private let defaults: UserDefaults?
+
+    init(itemSize: CGFloat = GridZoomModel.defaultItemSize, defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        let stored = defaults?.object(forKey: Self.storageKey) as? Double
+        self.itemSize = GridZoomModel.clamp(stored.map { CGFloat($0) } ?? itemSize)
     }
 
     /// Sets `itemSize` to `value`, clamped to `[minItemSize, maxItemSize]`.
     func set(_ value: CGFloat) {
-        itemSize = Self.clamp(value)
+        let size = Self.clamp(value)
+        guard size != itemSize else { return }
+        itemSize = size
+        defaults?.set(Double(size), forKey: Self.storageKey)
     }
 
     /// Nudges `itemSize` by `delta` (positive grows, negative shrinks),
@@ -42,6 +51,7 @@ final class GridZoomModel {
     /// Pure clamp, extracted for testing without touching the
     /// `@Observable` instance.
     nonisolated static func clamp(_ value: CGFloat) -> CGFloat {
-        min(max(value, minItemSize), maxItemSize)
+        guard value.isFinite else { return defaultItemSize }
+        return min(max(value, minItemSize), maxItemSize)
     }
 }

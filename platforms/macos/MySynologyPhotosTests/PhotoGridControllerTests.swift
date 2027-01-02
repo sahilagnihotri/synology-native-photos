@@ -86,6 +86,39 @@ struct PhotoGridControllerTests {
         #expect(!cell.isShowingPlayBadge)
     }
 
+    @Test func aVideoTileShowsItsLengthWhenItIsKnown() {
+        let cell = PhotoCellView()
+        _ = cell.view
+        let cache = ThumbnailCache(client: PhotosCoreClient(core: FakePhotosCore()))
+        var video = videoAsset(1)
+        video.duration = "83400"
+        cell.configure(asset: video, space: .personal, cache: cache)
+        #expect(cell.displayedLength == "1:23")
+        cell.configure(asset: videoAsset(2), space: .personal, cache: cache)
+        #expect(cell.displayedLength == "")
+        #expect(cell.isShowingPlayBadge)
+        var photo = asset(3)
+        photo.duration = "83400"
+        cell.configure(asset: photo, space: .personal, cache: cache)
+        #expect(cell.displayedLength == "")
+    }
+
+    /// The grid starts with the remembered size, and the slider and the grid
+    /// share one model.
+    @Test func theGridUsesTheSizeOfItsZoomModel() throws {
+        let client = PhotosCoreClient(core: FakePhotosCore())
+        let zoom = GridZoomModel(itemSize: 220)
+        let controller = PhotoGridController(
+            dataSource: WindowedDataSource(client: client, space: .personal),
+            cache: ThumbnailCache(client: client), client: client, zoom: zoom)
+        _ = controller.view
+        let layout = try #require(controller.collectionView.collectionViewLayout as? NSCollectionViewFlowLayout)
+        #expect(layout.itemSize.width == 220)
+        controller.applyZoom(itemSize: 100)
+        #expect(layout.itemSize.width == 100)
+        #expect(zoom.itemSize == 100)
+    }
+
     /// `prepareForReuse` must always hide the badge, so a cell reused from a
     /// video cell for a not-yet-configured state never shows a stale badge.
     @Test func prepareForReuseHidesPlayBadge() {

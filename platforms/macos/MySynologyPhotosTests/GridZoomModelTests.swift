@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MySynologyPhotos
 
@@ -46,6 +47,23 @@ struct GridZoomModelTests {
         let small = GridZoomModel(itemSize: GridZoomModel.minItemSize)
         small.step(by: -50)
         #expect(small.itemSize == GridZoomModel.minItemSize)
+    }
+
+    /// MAC-9. In its own store, never in the one of the app.
+    @Test func theSizeIsRememberedAndAWrongOneIsClamped() throws {
+        let name = "GridZoomModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        GridZoomModel(defaults: defaults).set(220)
+        #expect(GridZoomModel(defaults: defaults).itemSize == 220)
+        defaults.set(5.0, forKey: GridZoomModel.storageKey)
+        #expect(GridZoomModel(defaults: defaults).itemSize == GridZoomModel.minItemSize)
+        defaults.set("big", forKey: GridZoomModel.storageKey)
+        #expect(GridZoomModel(defaults: defaults).itemSize == GridZoomModel.defaultItemSize)
+    }
+
+    @Test func aSizeThatIsNoNumberIsTheDefault() {
+        #expect(GridZoomModel.clamp(.nan) == GridZoomModel.defaultItemSize)
     }
 
     @Test func clampIsPureAndMatchesBounds() {

@@ -275,7 +275,16 @@ final class WindowedDataSource {
     }
 
     /// A live source had its last page.
-    @ObservationIgnored private var isAtEnd = false
+    private var isAtEnd = false
+
+    /// The number of photos for the user, which claims no more than is known:
+    /// "499 items" or "200+ items". `nil` while nothing is known.
+    var countText: String? {
+        guard isReady else { return nil }
+        // The last place of a live list stands for what may follow.
+        if isLive, !isAtEnd, totalCount > 0 { return "\((totalCount - 1).formatted())+ items" }
+        return totalCount == 1 ? "1 item" : "\(totalCount.formatted()) items"
+    }
 
     /// Whether `reload(keeping:moved:)` works for the current source.
     var canReloadInPlace: Bool { !isLive }

@@ -22,6 +22,13 @@ struct GridAccessibilityTests {
                 .hasPrefix("Video, "))
     }
 
+    @Test(arguments: [("12000", ", 0:12"), ("", ".jpg"), ("0", ".jpg"), ("inf", ".jpg"), ("nan", ".jpg"), ("1e300", ".jpg")])
+    func videoLabelSaysTheLengthWhenItIsKnown(raw: String, end: String) {
+        var video = asset(kind: .video, takenAt: nov25)
+        video.duration = raw
+        #expect(GridAccessibility.cellLabel(asset: video, isSelected: false).hasSuffix(end))
+    }
+
     @Test func selectedStateIsAppended() {
         #expect(GridAccessibility.cellLabel(asset: asset(kind: .photo, takenAt: nov25), isSelected: true)
                 .hasSuffix(", selected"))

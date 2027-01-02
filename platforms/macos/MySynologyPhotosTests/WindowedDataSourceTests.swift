@@ -852,6 +852,23 @@ struct WindowedDataSourceTests {
         #expect(ds.dateSections == nil)
     }
 
+    // MARK: - Count for the user
+
+    @Test(arguments: [(1, "1 item"), (0, "0 items"), (1200, "\(1200.formatted()) items")])
+    func aLibraryKnowsItsCount(count: Int, text: String) async {
+        let (ds, _) = await library(count)
+        #expect(ds.countText == text)
+    }
+
+    @Test func anAlbumClaimsNoMoreThanIsKnown() async {
+        let (ds, _) = await album(15)
+        #expect(ds.countText == "10+ items")
+        await ds.loadWindow(offset: 10, limit: 10)
+        #expect(ds.countText == "15 items")
+        await ds.setSearch("dog")
+        #expect(ds.countText == nil)
+    }
+
     /// The user selected all after the last look at the places.
     @Test func aReloadInPlaceStartsOverWhenTheWholeListIsWantedTooLate() async {
         let (ds, _) = await library(100)

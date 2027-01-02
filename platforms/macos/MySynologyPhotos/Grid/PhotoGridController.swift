@@ -61,6 +61,8 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// mutate NAS state; the grid's own reads all go through `dataSource`.
     private let client: PhotosCoreClient
     private let originalCache: OriginalImageCache?
+    /// The size of the tiles, for the toolbar slider too.
+    let zoom: GridZoomModel
     let collectionView = KeyHandlingCollectionView()
     private var diffable: NSCollectionViewDiffableDataSource<GridSectionID, AssetItemID>?
     /// Small, fixed inter-item gap, matching Photos' tight justified grid.
@@ -220,8 +222,9 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// Without `originalCache` a drag to Finder always downloads.
     init(
         dataSource: WindowedDataSource, cache: ThumbnailCache, client: PhotosCoreClient,
-        originalCache: OriginalImageCache? = nil
+        originalCache: OriginalImageCache? = nil, zoom: GridZoomModel? = nil
     ) {
+        self.zoom = zoom ?? GridZoomModel()
         self.dataSource = dataSource
         self.cache = cache
         self.client = client
@@ -237,7 +240,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     override func loadView() {
         let scroll = NSScrollView()
         let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: GridZoomModel.defaultItemSize, height: GridZoomModel.defaultItemSize)
+        layout.itemSize = NSSize(width: zoom.itemSize, height: zoom.itemSize)
         layout.minimumInteritemSpacing = Self.interItemGap
         layout.minimumLineSpacing = Self.interItemGap
         // Day headers stay pinned to the top of the viewport as their section
@@ -593,6 +596,7 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
     /// slider resizes thumbnails live, no reload needed since identity and
     /// image content are unaffected by size).
     func applyZoom(itemSize: CGFloat) {
+        zoom.set(itemSize)
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         let clamped = GridZoomModel.clamp(itemSize)
         guard layout.itemSize.width != clamped else { return }
