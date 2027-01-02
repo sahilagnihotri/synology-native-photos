@@ -1,3 +1,8 @@
+mod common;
+
+use common::{
+    bin_page, bin_thumbnail, delete_of, exactly, name_page, restore_of, user_home, TOKEN,
+};
 use mockito::Matcher;
 use models::{CoreError, RecycleBinStatus};
 use synology_api::recycle::{
@@ -17,10 +22,10 @@ fn transport_for(server: &mockito::ServerGuard) -> Transport {
     .expect("transport builds")
 }
 
-// A File Station folder listing is a GET (like browse), so these mocks match
-// on the query string. The mutating calls (CopyMove/Delete/reindex) POST a
-// form body, so those match on body via UrlEncoded (which decodes for us, so a
-// path's slashes/`#` never have to be matched in their percent-encoded form).
+// Every mock takes only the exact request (see `common`), with the SynoToken.
+// Only a trap that must never be reached takes anything. A request that no mock
+// takes is answered with a 501, which is an error as well, so a test that
+// expects an error also asserts that its mock was asked.
 
 // --- list_recycle_photos ------------------------------------------------
 
@@ -32,11 +37,8 @@ fn mock_list_folder(
 ) -> mockito::Mock {
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("method".into(), "list".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder_path.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page(folder_path, 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(body)
@@ -49,11 +51,8 @@ async fn list_recycle_photos_walks_recursively_and_sorts_newest_first() {
     // Root holds one subfolder; the header must ride on the read call too.
     let _root = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_header("X-SYNO-TOKEN", "TOK")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), "/home/#recycle/Photos".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page("/home/#recycle/Photos", 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
@@ -73,7 +72,7 @@ async fn list_recycle_photos_walks_recursively_and_sorts_newest_first() {
     );
 
     let t = transport_for(&server);
-    let items = list_recycle_photos(&t, "SID", Some("TOK"), 0, 50)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .expect("list ok");
 
@@ -110,7 +109,7 @@ async fn list_recycle_photos_applies_offset_and_limit() {
 
     let t = transport_for(&server);
     // Sorted newest-first is A(300), B(200), C(100); offset 1 limit 1 -> [B].
-    let items = list_recycle_photos(&t, "SID", None, 1, 1)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 1, 1)
         .await
         .expect("list ok");
     assert_eq!(items.len(), 1);
@@ -128,7 +127,7 @@ async fn list_recycle_photos_returns_empty_when_root_absent() {
         r#"{"success":false,"error":{"code":408}}"#,
     );
     let t = transport_for(&server);
-    let items = list_recycle_photos(&t, "SID", None, 0, 50)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .expect("absent root is empty, not an error");
     assert!(items.is_empty());
@@ -147,7 +146,7 @@ async fn list_recycle_photos_propagates_auth_and_file_errors() {
             &format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#),
         );
         let t = transport_for(&server);
-        let err = list_recycle_photos(&t, "SID", None, 0, 50)
+        let err = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
             .await
             .unwrap_err();
         if want_auth {
@@ -161,6 +160,7 @@ async fn list_recycle_photos_propagates_auth_and_file_errors() {
                 "code {code} must surface as a file error, got {err:?}"
             );
         }
+        _root.assert_async().await;
     }
 }
 
@@ -172,16 +172,18 @@ async fn list_recycle_photos_root_5xx_is_an_error_not_an_empty_bin() {
     let mut server = mockito::Server::new_async().await;
     let _root = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page("/home/#recycle/Photos", 0))
         .with_status(503)
         .with_body("Service Unavailable")
         .create();
     let t = transport_for(&server);
-    let result = list_recycle_photos(&t, "SID", None, 0, 50).await;
+    let result = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50).await;
     assert!(
         result.is_err(),
         "a 5xx must not read as empty, got {result:?}"
     );
+    _root.assert_async().await;
 }
 
 #[tokio::test]
@@ -199,7 +201,7 @@ async fn list_recycle_photos_root_network_error_is_an_error_not_an_empty_bin() {
         allow_untrusted_tls: false,
     })
     .expect("transport builds");
-    let err = list_recycle_photos(&t, "SID", None, 0, 50)
+    let err = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .unwrap_err();
     assert!(
@@ -217,11 +219,12 @@ async fn list_recycle_photos_root_permission_error_propagates() {
         r#"{"success":false,"error":{"code":407}}"#,
     );
     let t = transport_for(&server);
-    let result = list_recycle_photos(&t, "SID", None, 0, 50).await;
+    let result = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50).await;
     assert!(
         result.is_err(),
         "a permission error at the root must not read as empty, got {result:?}"
     );
+    _root.assert_async().await;
 }
 
 #[tokio::test]
@@ -234,7 +237,7 @@ async fn list_recycle_photos_skips_a_subfolder_that_answers_408() {
         r#"{"success":false,"error":{"code":408}}"#,
     );
     let t = transport_for(&server);
-    let items = list_recycle_photos(&t, "SID", None, 0, 50)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .expect("a vanished subfolder is skipped");
     assert!(items.is_empty());
@@ -246,21 +249,20 @@ async fn list_recycle_photos_subfolder_network_error_propagates() {
     let _root = mock_list_folder(&mut server, "/home/#recycle/Photos", ROOT_WITH_SUBFOLDER);
     let _sub = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "folder_path".into(),
-            "/home/#recycle/Photos/sub".into(),
-        ))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page("/home/#recycle/Photos/sub", 0))
         .with_status(200)
         .with_chunked_body(|_| Err(std::io::Error::other("connection reset")))
         .create();
     let t = transport_for(&server);
-    let err = list_recycle_photos(&t, "SID", None, 0, 50)
+    let err = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .unwrap_err();
     assert!(
         matches!(err, CoreError::Network { .. }),
         "a network error in a subfolder must surface, got {err:?}"
     );
+    _sub.assert_async().await;
 }
 
 /// Same for a subfolder: only 407 and 408 are skipped there; an ended
@@ -276,7 +278,7 @@ async fn list_recycle_photos_subfolder_auth_and_file_errors_propagate() {
             &format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#),
         );
         let t = transport_for(&server);
-        let err = list_recycle_photos(&t, "SID", None, 0, 50)
+        let err = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
             .await
             .unwrap_err();
         if want_auth {
@@ -287,6 +289,7 @@ async fn list_recycle_photos_subfolder_auth_and_file_errors_propagate() {
                 "code {code}: got {err:?}"
             );
         }
+        _sub.assert_async().await;
     }
 }
 
@@ -300,7 +303,7 @@ fn fast_polling() -> TaskPolling {
     }
 }
 
-/// Mock a `SYNO.FileStation.List` of `folder` holding files named `names`.
+/// Mock the search for a name in `folder`, which holds files named `names`.
 async fn mock_folder_files(
     server: &mut mockito::ServerGuard,
     folder: &str,
@@ -312,10 +315,8 @@ async fn mock_folder_files(
         .collect();
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(name_page(folder, 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(format!(
@@ -335,24 +336,13 @@ async fn restore_recycle_item_moves_file_to_its_original_parent() {
     let _src = mock_folder_files(&mut server, "/home/#recycle/Photos/Trip/2020/05", &[]).await;
     let _move = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_header("X-SYNO-TOKEN", "TOK")
-        .match_body(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.CopyMove".into()),
-            Matcher::UrlEncoded("method".into(), "start".into()),
-            Matcher::UrlEncoded("version".into(), "3".into()),
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of(
+            "IMG_0001.JPG",
+            "/home/#recycle/Photos/Trip/2020/05",
             // Derived destination: the mirrored original parent directory.
-            Matcher::UrlEncoded(
-                "dest_folder_path".into(),
-                "/home/Photos/Trip/2020/05".into(),
-            ),
-            Matcher::UrlEncoded("overwrite".into(), "false".into()),
-            // Must be a MOVE, not a copy, so the file leaves #recycle.
-            Matcher::UrlEncoded("remove_src".into(), "true".into()),
-            Matcher::UrlEncoded(
-                "path".into(),
-                r#"["/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG"]"#.into(),
-            ),
-        ]))
+            "/home/Photos/Trip/2020/05",
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"data":{"taskid":"FileStation_task_1"}}"#)
@@ -364,7 +354,7 @@ async fn restore_recycle_item_moves_file_to_its_original_parent() {
     restore_recycle_item(
         &t,
         "SID",
-        Some("TOK"),
+        Some(TOKEN),
         "/home/#recycle/Photos/Trip/2020/05/IMG_0001.JPG",
     )
     .await
@@ -388,7 +378,7 @@ async fn restore_recycle_item_refuses_when_the_destination_already_has_that_name
     let err = restore_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/iPhone/IMG_1.JPG",
         fast_polling(),
     )
@@ -406,7 +396,12 @@ async fn restore_recycle_item_reports_failure_when_the_file_never_leaves_the_rec
     let _src = mock_folder_files(&mut server, "/home/#recycle/Photos/iPhone", &["IMG_1.JPG"]).await;
     let _move = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of(
+            "IMG_1.JPG",
+            "/home/#recycle/Photos/iPhone",
+            "/home/Photos/iPhone",
+        ))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .expect(1)
@@ -416,7 +411,7 @@ async fn restore_recycle_item_reports_failure_when_the_file_never_leaves_the_rec
     let err = restore_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/iPhone/IMG_1.JPG",
         fast_polling(),
     )
@@ -435,17 +430,20 @@ async fn restore_recycle_item_treats_a_vanished_recycle_folder_as_done() {
     let _dest = mock_folder_files(&mut server, "/home/Photos/iPhone", &[]).await;
     let _src = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "folder_path".into(),
-            "/home/#recycle/Photos/iPhone".into(),
-        ))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(name_page("/home/#recycle/Photos/iPhone", 0))
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":408}}"#)
         .create_async()
         .await;
     let _move = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of(
+            "IMG_1.JPG",
+            "/home/#recycle/Photos/iPhone",
+            "/home/Photos/iPhone",
+        ))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .create_async()
@@ -454,12 +452,13 @@ async fn restore_recycle_item_treats_a_vanished_recycle_folder_as_done() {
     restore_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/iPhone/IMG_1.JPG",
         fast_polling(),
     )
     .await
     .expect("restore ok");
+    _move.assert_async().await;
 }
 
 #[tokio::test]
@@ -468,19 +467,21 @@ async fn restore_recycle_item_fails_closed_on_a_server_error() {
     let _dest = mock_folder_files(&mut server, "/home/Photos", &[]).await;
     let _move = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("method=start".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of("a.jpg", "/home/#recycle/Photos", "/home/Photos"))
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":400}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg")
+    let err = restore_recycle_item(&t, "SID", Some(TOKEN), "/home/#recycle/Photos/a.jpg")
         .await
         .unwrap_err();
     assert!(
         matches!(err, CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
     );
+    _move.assert_async().await;
 }
 
 #[tokio::test]
@@ -495,7 +496,7 @@ async fn restore_recycle_item_refuses_a_non_recycle_path_without_any_network_cal
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = restore_recycle_item(&t, "SID", None, "/home/Photos/not-in-recycle.jpg")
+    let err = restore_recycle_item(&t, "SID", Some(TOKEN), "/home/Photos/not-in-recycle.jpg")
         .await
         .unwrap_err();
     assert!(
@@ -507,18 +508,15 @@ async fn restore_recycle_item_refuses_a_non_recycle_path_without_any_network_cal
 
 // --- delete_recycle_item ------------------------------------------------
 
-/// Answer exactly ONE recycle folder listing with `name` present as a file:
-/// the is-a-file check that delete runs before it writes. Create it before
-/// any other listing mock for the folder, so later listings (the poll that
-/// confirms the file is gone) fall through to those.
+/// Answer the is-a-file check that delete runs before it writes, once, with
+/// `name` present as a file. The poll that confirms the file is gone asks in
+/// another way (`name_page`).
 async fn listed_once_before_delete(server: &mut mockito::ServerGuard, name: &str) -> mockito::Mock {
     let folder = "/home/#recycle/Photos";
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page(folder, 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(format!(
@@ -536,13 +534,8 @@ async fn delete_recycle_item_sends_filestation_delete() {
     let _src = mock_folder_files(&mut server, "/home/#recycle/Photos", &["b.jpg"]).await;
     let _del = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_header("X-SYNO-TOKEN", "TOK")
-        .match_body(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.Delete".into()),
-            Matcher::UrlEncoded("method".into(), "start".into()),
-            Matcher::UrlEncoded("version".into(), "2".into()),
-            Matcher::UrlEncoded("path".into(), r#"["/home/#recycle/Photos/a.jpg"]"#.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"data":{"taskid":"FileStation_task_2"}}"#)
@@ -551,7 +544,7 @@ async fn delete_recycle_item_sends_filestation_delete() {
         .await;
 
     let t = transport_for(&server);
-    delete_recycle_item(&t, "SID", Some("TOK"), "/home/#recycle/Photos/a.jpg")
+    delete_recycle_item(&t, "SID", Some(TOKEN), "/home/#recycle/Photos/a.jpg")
         .await
         .expect("delete ok");
     _del.assert_async().await;
@@ -560,10 +553,12 @@ async fn delete_recycle_item_sends_filestation_delete() {
 #[tokio::test]
 async fn delete_recycle_item_reports_failure_when_the_file_is_still_there() {
     let mut server = mockito::Server::new_async().await;
+    let _pre = listed_once_before_delete(&mut server, "a.jpg").await;
     let _src = mock_folder_files(&mut server, "/home/#recycle/Photos", &["a.jpg"]).await;
     let _del = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .create_async()
@@ -572,7 +567,7 @@ async fn delete_recycle_item_reports_failure_when_the_file_is_still_there() {
     let err = delete_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/a.jpg",
         fast_polling(),
     )
@@ -582,6 +577,7 @@ async fn delete_recycle_item_reports_failure_when_the_file_is_still_there() {
         err.to_string().contains("still in the recycle bin"),
         "got {err:?}"
     );
+    _del.assert_async().await;
 }
 
 #[tokio::test]
@@ -605,7 +601,9 @@ async fn delete_recycle_item_refuses_paths_outside_the_recycle_bin_without_any_n
         "/home/#recycle/other/a.jpg",
         "/volume1/homes/me/Photos/a.jpg",
     ] {
-        let err = delete_recycle_item(&t, "SID", None, bad).await.unwrap_err();
+        let err = delete_recycle_item(&t, "SID", Some(TOKEN), bad)
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, CoreError::UnexpectedResponse { .. }),
             "{bad}: got {err:?}"
@@ -625,9 +623,14 @@ async fn restore_recycle_item_refuses_a_traversal_out_of_the_recycle_bin() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/../../Photos/a.jpg")
-        .await
-        .unwrap_err();
+    let err = restore_recycle_item(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/../../Photos/a.jpg",
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(err, CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
@@ -641,13 +644,14 @@ async fn delete_recycle_item_fails_closed_on_a_server_error() {
     let _pre = listed_once_before_delete(&mut server, "a.jpg").await;
     let _del = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":401}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = delete_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg")
+    let err = delete_recycle_item(&t, "SID", Some(TOKEN), "/home/#recycle/Photos/a.jpg")
         .await
         .unwrap_err();
     // REV-F2: File Station 401 is "unknown error", not a login failure.
@@ -655,6 +659,7 @@ async fn delete_recycle_item_fails_closed_on_a_server_error() {
         matches!(err, CoreError::UnexpectedResponse { .. }),
         "got {err:?}"
     );
+    _del.assert_async().await;
 }
 
 // --- recycle_thumbnail --------------------------------------------------
@@ -665,12 +670,8 @@ async fn recycle_thumbnail_returns_image_bytes() {
     let payload = b"THUMB-BYTES".to_vec();
     let _thumb = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.Thumb".into()),
-            Matcher::UrlEncoded("method".into(), "get".into()),
-            Matcher::UrlEncoded("path".into(), "/home/#recycle/Photos/a.jpg".into()),
-            Matcher::UrlEncoded("size".into(), "small".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_thumbnail("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_header("content-type", "image/jpeg")
         .with_body(payload.clone())
@@ -678,9 +679,15 @@ async fn recycle_thumbnail_returns_image_bytes() {
         .await;
 
     let t = transport_for(&server);
-    let bytes = recycle_thumbnail(&t, "SID", None, "/home/#recycle/Photos/a.jpg", "small")
-        .await
-        .expect("thumb ok");
+    let bytes = recycle_thumbnail(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        "small",
+    )
+    .await
+    .expect("thumb ok");
     assert_eq!(bytes, payload);
 }
 
@@ -689,33 +696,48 @@ async fn recycle_thumbnail_json_error_maps_to_core_error() {
     let mut server = mockito::Server::new_async().await;
     let _thumb = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_thumbnail("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":401}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = recycle_thumbnail(&t, "SID", None, "/home/#recycle/Photos/a.jpg", "small")
-        .await
-        .unwrap_err();
+    let err = recycle_thumbnail(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        "small",
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(err, CoreError::UnexpectedResponse { .. }),
         "a JSON error must not be returned as image bytes, got {err:?}"
     );
+    _thumb.assert_async().await;
 }
 
 // --- trigger_reindex ----------------------------------------------------
+
+fn reindex() -> Matcher {
+    exactly(&[
+        ("api", "SYNO.Foto.Index"),
+        ("version", "1"),
+        ("method", "reindex"),
+        ("_sid", "SID"),
+    ])
+}
 
 #[tokio::test]
 async fn trigger_reindex_calls_foto_index() {
     let mut server = mockito::Server::new_async().await;
     let _reindex = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Foto.Index".into()),
-            Matcher::UrlEncoded("method".into(), "reindex".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(reindex())
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true}"#)
@@ -723,7 +745,7 @@ async fn trigger_reindex_calls_foto_index() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    trigger_reindex(&t, "SID", Some("TOK"))
+    trigger_reindex(&t, "SID", Some(TOKEN))
         .await
         .expect("reindex ok");
     _reindex.assert_async().await;
@@ -734,13 +756,14 @@ async fn trigger_reindex_fails_closed_on_a_server_error() {
     let mut server = mockito::Server::new_async().await;
     let _reindex = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("method=reindex".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(reindex())
         .with_status(200)
         .with_body(r#"{"success":false,"error":{"code":400}}"#)
         .create_async()
         .await;
     let t = transport_for(&server);
-    let err = trigger_reindex(&t, "SID", None).await.unwrap_err();
+    let err = trigger_reindex(&t, "SID", Some(TOKEN)).await.unwrap_err();
     assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
 }
 
@@ -751,13 +774,8 @@ async fn trigger_reindex_fails_closed_on_a_server_error() {
 async fn mock_user_home(server: &mut mockito::ServerGuard, body: &str) -> mockito::Mock {
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_header("X-SYNO-TOKEN", "TOK")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.Core.User.Home".into()),
-            Matcher::UrlEncoded("version".into(), "1".into()),
-            Matcher::UrlEncoded("method".into(), "get".into()),
-            Matcher::UrlEncoded("_sid".into(), "SID".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(user_home())
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(body)
@@ -777,7 +795,7 @@ async fn recycle_bin_status_reads_enabled() {
     .await;
     let t = transport_for(&server);
     assert_eq!(
-        recycle_bin_status(&t, "SID", Some("TOK")).await.unwrap(),
+        recycle_bin_status(&t, "SID", Some(TOKEN)).await.unwrap(),
         RecycleBinStatus::Enabled
     );
     m.assert_async().await;
@@ -793,7 +811,7 @@ async fn recycle_bin_status_reads_disabled() {
     .await;
     let t = transport_for(&server);
     assert_eq!(
-        recycle_bin_status(&t, "SID", Some("TOK")).await.unwrap(),
+        recycle_bin_status(&t, "SID", Some(TOKEN)).await.unwrap(),
         RecycleBinStatus::Disabled
     );
 }
@@ -804,9 +822,10 @@ async fn recycle_bin_status_is_unknown_when_the_field_is_missing() {
     let _m = mock_user_home(&mut server, r#"{"data":{"enable":true},"success":true}"#).await;
     let t = transport_for(&server);
     assert_eq!(
-        recycle_bin_status(&t, "SID", Some("TOK")).await.unwrap(),
+        recycle_bin_status(&t, "SID", Some(TOKEN)).await.unwrap(),
         RecycleBinStatus::Unknown
     );
+    _m.assert_async().await;
 }
 
 #[tokio::test]
@@ -817,9 +836,10 @@ async fn recycle_bin_status_is_unknown_on_a_permission_error() {
     let _m = mock_user_home(&mut server, r#"{"success":false,"error":{"code":105}}"#).await;
     let t = transport_for(&server);
     assert_eq!(
-        recycle_bin_status(&t, "SID", Some("TOK")).await.unwrap(),
+        recycle_bin_status(&t, "SID", Some(TOKEN)).await.unwrap(),
         RecycleBinStatus::Unknown
     );
+    _m.assert_async().await;
 }
 
 #[tokio::test]
@@ -827,7 +847,7 @@ async fn recycle_bin_status_propagates_an_auth_error() {
     let mut server = mockito::Server::new_async().await;
     let _m = mock_user_home(&mut server, r#"{"success":false,"error":{"code":400}}"#).await;
     let t = transport_for(&server);
-    let err = recycle_bin_status(&t, "SID", Some("TOK"))
+    let err = recycle_bin_status(&t, "SID", Some(TOKEN))
         .await
         .unwrap_err();
     assert!(matches!(err, CoreError::Auth { .. }), "got {err:?}");
@@ -838,7 +858,7 @@ async fn recycle_bin_status_propagates_an_otp_error() {
     let mut server = mockito::Server::new_async().await;
     let _m = mock_user_home(&mut server, r#"{"success":false,"error":{"code":403}}"#).await;
     let t = transport_for(&server);
-    let err = recycle_bin_status(&t, "SID", Some("TOK"))
+    let err = recycle_bin_status(&t, "SID", Some(TOKEN))
         .await
         .unwrap_err();
     assert!(matches!(err, CoreError::OtpRequired), "got {err:?}");
@@ -869,20 +889,21 @@ async fn list_recycle_photos_stops_when_paging_makes_no_progress() {
     let root = "/home/#recycle/Photos";
     let m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), root.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(Matcher::AnyOf(
+            (0..3).map(|page| bin_page(root, page * 1000)).collect(),
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(full_page_body(root, 0))
+        .expect_at_least(2)
         .expect_at_most(3)
         .create_async()
         .await;
     let t = transport_for(&server);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        list_recycle_photos(&t, "SID", None, 0, 50),
+        list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50),
     )
     .await
     .expect("the listing must not hang");
@@ -898,13 +919,14 @@ async fn restore_precheck_stops_when_paging_makes_no_progress() {
     let dest = "/home/Photos";
     let list = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), dest.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(Matcher::AnyOf(
+            (0..3).map(|page| name_page(dest, page * 1000)).collect(),
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(full_page_body(dest, 0))
+        .expect_at_least(2)
         .expect_at_most(3)
         .create_async()
         .await;
@@ -922,7 +944,7 @@ async fn restore_precheck_stops_when_paging_makes_no_progress() {
         restore_recycle_item_with_polling(
             &t,
             "SID",
-            None,
+            Some(TOKEN),
             "/home/#recycle/Photos/a.jpg",
             TaskPolling {
                 attempts: 1,
@@ -949,11 +971,8 @@ async fn restore_precheck_stops_at_the_page_cap() {
         pages.push(
             server
                 .mock("GET", "/webapi/entry.cgi")
-                .match_query(Matcher::AllOf(vec![
-                    Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-                    Matcher::UrlEncoded("folder_path".into(), dest.into()),
-                    Matcher::UrlEncoded("offset".into(), (page * 1000).to_string()),
-                ]))
+                .match_header("X-SYNO-TOKEN", TOKEN)
+                .match_query(name_page(dest, page * 1000))
                 .with_status(200)
                 .with_header("content-type", "application/json")
                 .with_body(full_page_body(dest, page * 1000))
@@ -975,7 +994,7 @@ async fn restore_precheck_stops_at_the_page_cap() {
         restore_recycle_item_with_polling(
             &t,
             "SID",
-            None,
+            Some(TOKEN),
             "/home/#recycle/Photos/a.jpg",
             TaskPolling {
                 attempts: 1,
@@ -989,6 +1008,9 @@ async fn restore_precheck_stops_at_the_page_cap() {
         result.is_err(),
         "the precheck must fail closed at the page cap"
     );
+    for page in &pages[..32] {
+        page.assert_async().await;
+    }
     assert!(
         !pages[39].matched_async().await,
         "paging must stop before the 40th page"
@@ -1026,11 +1048,8 @@ async fn list_recycle_photos_keeps_the_newest_deletion_past_the_file_cap() {
         b_pages.push(
             server
                 .mock("GET", "/webapi/entry.cgi")
-                .match_query(Matcher::AllOf(vec![
-                    Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-                    Matcher::UrlEncoded("folder_path".into(), b.into()),
-                    Matcher::UrlEncoded("offset".into(), (page * 1000).to_string()),
-                ]))
+                .match_header("X-SYNO-TOKEN", TOKEN)
+                .match_query(bin_page(b, page * 1000))
                 .with_status(200)
                 .with_header("content-type", "application/json")
                 .with_body(body)
@@ -1048,7 +1067,7 @@ async fn list_recycle_photos_keeps_the_newest_deletion_past_the_file_cap() {
         ),
     );
     let t = transport_for(&server);
-    let items = list_recycle_photos(&t, "SID", None, 0, 50)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50)
         .await
         .expect("listing ok");
     assert_eq!(items.len(), 50);
@@ -1069,7 +1088,7 @@ async fn walk(folders: &[(&str, &str)]) -> models::RecycleBinContents {
         .iter()
         .map(|(path, body)| mock_list_folder(&mut server, path, body))
         .collect();
-    walk_recycle_photos(&transport_for(&server), "SID", None)
+    walk_recycle_photos(&transport_for(&server), "SID", Some(TOKEN))
         .await
         .expect("walk ok")
 }
@@ -1158,10 +1177,8 @@ async fn a_bin_that_lists_fewer_entries_than_it_counts_is_not_complete() {
             mocks.push(
                 server
                     .mock("GET", "/webapi/entry.cgi")
-                    .match_query(Matcher::UrlEncoded(
-                        "offset".into(),
-                        (page * 1000).to_string(),
-                    ))
+                    .match_header("X-SYNO-TOKEN", TOKEN)
+                    .match_query(bin_page(root, page * 1000))
                     .with_body(format!(
                         r#"{{"success":true,"data":{{"total":{},"files":[{}]}}}}"#,
                         totals[page],
@@ -1171,7 +1188,7 @@ async fn a_bin_that_lists_fewer_entries_than_it_counts_is_not_complete() {
                     .await,
             );
         }
-        let bin = walk_recycle_photos(&transport_for(&server), "SID", None)
+        let bin = walk_recycle_photos(&transport_for(&server), "SID", Some(TOKEN))
             .await
             .expect("walk ok");
         assert_eq!(bin.complete, complete, "{entries:?} of {totals:?}");
@@ -1217,16 +1234,14 @@ async fn a_bin_with_more_files_than_are_kept_is_not_complete() {
             mocks.push(
                 server
                     .mock("GET", "/webapi/entry.cgi")
-                    .match_query(Matcher::UrlEncoded(
-                        "offset".into(),
-                        (page * 1000).to_string(),
-                    ))
+                    .match_header("X-SYNO-TOKEN", TOKEN)
+                    .match_query(bin_page(root, page * 1000))
                     .with_body(fs_list(&names.join(",")))
                     .create_async()
                     .await,
             );
         }
-        let bin = walk_recycle_photos(&transport_for(&server), "SID", None)
+        let bin = walk_recycle_photos(&transport_for(&server), "SID", Some(TOKEN))
             .await
             .expect("walk ok");
         assert_eq!(bin.complete, complete, "{files} files");
@@ -1240,10 +1255,8 @@ async fn a_bin_with_more_files_than_are_kept_is_not_complete() {
 async fn failing_recycle_listing(server: &mut mockito::ServerGuard, status: usize, body: &str) {
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), "/home/#recycle/Photos".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(name_page("/home/#recycle/Photos", 0))
         .with_status(status)
         .with_header("content-type", "application/json")
         .with_body(body)
@@ -1258,7 +1271,8 @@ async fn restore_timeout_after_failed_polls_names_the_poll_error() {
     failing_recycle_listing(&mut server, 200, "not json at all").await;
     let _mv = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of("a.jpg", "/home/#recycle/Photos", "/home/Photos"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .create_async()
@@ -1267,7 +1281,7 @@ async fn restore_timeout_after_failed_polls_names_the_poll_error() {
     let err = restore_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/a.jpg",
         fast_polling(),
     )
@@ -1283,6 +1297,7 @@ async fn restore_timeout_after_failed_polls_names_the_poll_error() {
         msg.contains("parse"),
         "the poll error should be named: {msg}"
     );
+    _mv.assert_async().await;
 }
 
 #[tokio::test]
@@ -1292,7 +1307,8 @@ async fn delete_timeout_after_failed_polls_names_the_poll_error() {
     failing_recycle_listing(&mut server, 503, "Service Unavailable").await;
     let _del = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .create_async()
@@ -1301,7 +1317,7 @@ async fn delete_timeout_after_failed_polls_names_the_poll_error() {
     let err = delete_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/a.jpg",
         fast_polling(),
     )
@@ -1310,6 +1326,7 @@ async fn delete_timeout_after_failed_polls_names_the_poll_error() {
     let msg = err.to_string();
     assert!(!msg.contains("still in the recycle bin"), "{msg}");
     assert!(msg.contains("could not confirm"), "{msg}");
+    _del.assert_async().await;
 }
 
 // --- VF-2: the in-loop trim keeps the newest ------------------------------
@@ -1332,11 +1349,8 @@ async fn list_recycle_photos_in_loop_trim_keeps_the_newest_of_a_huge_folder() {
         pages.push(
             server
                 .mock("GET", "/webapi/entry.cgi")
-                .match_query(Matcher::AllOf(vec![
-                    Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-                    Matcher::UrlEncoded("folder_path".into(), root.into()),
-                    Matcher::UrlEncoded("offset".into(), (page * 1000).to_string()),
-                ]))
+                .match_header("X-SYNO-TOKEN", TOKEN)
+                .match_query(bin_page(root, page * 1000))
                 .with_status(200)
                 .with_header("content-type", "application/json")
                 .with_body(body)
@@ -1347,7 +1361,7 @@ async fn list_recycle_photos_in_loop_trim_keeps_the_newest_of_a_huge_folder() {
     }
     let t = transport_for(&server);
     let started = std::time::Instant::now();
-    let items = list_recycle_photos(&t, "SID", None, 0, 10_000)
+    let items = list_recycle_photos(&t, "SID", Some(TOKEN), 0, 10_000)
         .await
         .expect("listing ok");
     eprintln!(

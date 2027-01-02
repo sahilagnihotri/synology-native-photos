@@ -6,6 +6,9 @@
 //! one-time code"). Only the common session codes 106, 107 and 119 stay
 //! `Auth`. All traffic goes to a localhost mock server.
 
+mod common;
+
+use common::{bin_page, bin_thumbnail, delete_of, exactly, name_page, restore_of, TOKEN};
 use mockito::Matcher;
 use models::CoreError;
 use synology_api::recycle::{
@@ -31,22 +34,25 @@ fn fast() -> TaskPolling {
     }
 }
 
+/// The restore that every test here asks for.
+fn restore_a_jpg() -> Matcher {
+    restore_of("a.jpg", "/home/#recycle/Photos", "/home/Photos")
+}
+
 fn fs_error(code: i64) -> String {
     format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#)
 }
 
 async fn list_mock(
     server: &mut mockito::ServerGuard,
-    folder: &str,
+    query: Matcher,
     body: &str,
     hits: Option<usize>,
 ) -> mockito::Mock {
     let mut m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(query)
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(body);
@@ -76,20 +82,22 @@ async fn a_refused_restore_move_is_a_file_error() {
         let mut server = mockito::Server::new_async().await;
         let _dest = list_mock(
             &mut server,
-            "/home/Photos",
+            name_page("/home/Photos", 0),
             r#"{"success":true,"data":{"files":[]}}"#,
             None,
         )
         .await;
         let _mv = server
             .mock("POST", "/webapi/entry.cgi")
-            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .match_header("X-SYNO-TOKEN", TOKEN)
+            .match_body(restore_a_jpg())
             .with_status(200)
             .with_body(fs_error(code))
             .create_async()
             .await;
         let t = transport_for(&server);
-        let result = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg").await;
+        let result =
+            restore_recycle_item(&t, "SID", Some(TOKEN), "/home/#recycle/Photos/a.jpg").await;
         assert_file_error(&result, code);
     }
 }
@@ -103,15 +111,22 @@ async fn a_restore_poll_file_error_keeps_the_uncertain_wording() {
         let mut server = mockito::Server::new_async().await;
         let _dest = list_mock(
             &mut server,
-            "/home/Photos",
+            name_page("/home/Photos", 0),
             r#"{"success":true,"data":{"files":[]}}"#,
             None,
         )
         .await;
-        let _poll = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(code), None).await;
+        let _poll = list_mock(
+            &mut server,
+            name_page("/home/#recycle/Photos", 0),
+            &fs_error(code),
+            None,
+        )
+        .await;
         let mv = server
             .mock("POST", "/webapi/entry.cgi")
-            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .match_header("X-SYNO-TOKEN", TOKEN)
+            .match_body(restore_a_jpg())
             .with_status(200)
             .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
             .expect(1)
@@ -121,7 +136,7 @@ async fn a_restore_poll_file_error_keeps_the_uncertain_wording() {
         let result = restore_recycle_item_with_polling(
             &t,
             "SID",
-            None,
+            Some(TOKEN),
             "/home/#recycle/Photos/a.jpg",
             fast(),
         )
@@ -148,17 +163,18 @@ async fn a_delete_poll_file_error_keeps_the_uncertain_wording() {
         let folder = "/home/#recycle/Photos";
         let _pre = list_mock(
             &mut server,
-            folder,
+            bin_page(folder, 0),
             &format!(
                 r#"{{"success":true,"data":{{"files":[{{"isdir":false,"name":"a.jpg","path":"{folder}/a.jpg"}}]}}}}"#
             ),
             Some(1),
         )
         .await;
-        let _poll = list_mock(&mut server, folder, &fs_error(code), None).await;
+        let _poll = list_mock(&mut server, name_page(folder, 0), &fs_error(code), None).await;
         let del = server
             .mock("POST", "/webapi/entry.cgi")
-            .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+            .match_header("X-SYNO-TOKEN", TOKEN)
+            .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
             .with_status(200)
             .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
             .expect(1)
@@ -168,7 +184,7 @@ async fn a_delete_poll_file_error_keeps_the_uncertain_wording() {
         let result = delete_recycle_item_with_polling(
             &t,
             "SID",
-            None,
+            Some(TOKEN),
             "/home/#recycle/Photos/a.jpg",
             fast(),
         )
@@ -191,7 +207,13 @@ async fn a_delete_poll_file_error_keeps_the_uncertain_wording() {
 #[tokio::test]
 async fn a_delete_precheck_file_error_refuses_without_a_login_prompt() {
     let mut server = mockito::Server::new_async().await;
-    let _pre = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(403), None).await;
+    let pre = list_mock(
+        &mut server,
+        bin_page("/home/#recycle/Photos", 0),
+        &fs_error(403),
+        None,
+    )
+    .await;
     let del = server
         .mock("POST", "/webapi/entry.cgi")
         .match_body(Matcher::Any)
@@ -201,10 +223,16 @@ async fn a_delete_precheck_file_error_refuses_without_a_login_prompt() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", fast())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        fast(),
+    )
+    .await;
     assert_file_error(&result, 403);
+    pre.assert_async().await;
     del.assert_async().await;
 }
 
@@ -214,9 +242,16 @@ async fn a_delete_precheck_file_error_refuses_without_a_login_prompt() {
 async fn a_recycle_listing_file_error_is_a_file_error() {
     for code in [400, 404] {
         let mut server = mockito::Server::new_async().await;
-        let _root = list_mock(&mut server, "/home/#recycle/Photos", &fs_error(code), None).await;
+        let _root = list_mock(
+            &mut server,
+            bin_page("/home/#recycle/Photos", 0),
+            &fs_error(code),
+            None,
+        )
+        .await;
         let t = transport_for(&server);
-        let result = synology_api::recycle::list_recycle_photos(&t, "SID", None, 0, 50).await;
+        let result =
+            synology_api::recycle::list_recycle_photos(&t, "SID", Some(TOKEN), 0, 50).await;
         assert_file_error(&result, code);
     }
 }
@@ -227,18 +262,34 @@ async fn a_recycle_thumbnail_file_error_is_a_file_error() {
     let mut server = mockito::Server::new_async().await;
     let _thumb = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::UrlEncoded(
-            "api".into(),
-            "SYNO.FileStation.Thumb".into(),
-        ))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_thumbnail("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(fs_error(404))
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result = recycle_thumbnail(&t, "SID", None, "/home/#recycle/Photos/a.jpg", "small").await;
+    let result = recycle_thumbnail(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        "small",
+    )
+    .await;
     assert_file_error(&result, 404);
+}
+
+/// A multipart form of exactly these fields, and then the file `a.jpg`.
+fn upload_form(fields: &[(&str, &str)]) -> Matcher {
+    let parts: String = fields
+        .iter()
+        .map(|(name, value)| format!("--[^\r\n]+\r\n[^\r\n]*name=\"{name}\"\r\n\r\n{value}\r\n"))
+        .collect();
+    Matcher::Regex(format!(
+        "^{parts}--[^\r\n]+\r\n[^\r\n]*name=\"file\"; filename=\"a.jpg\"\r\n"
+    ))
 }
 
 /// An upload refused by File Station (for example a name clash or a bad
@@ -248,8 +299,16 @@ async fn a_refused_upload_is_a_file_error() {
     let mut server = mockito::Server::new_async().await;
     let _up = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
-        .match_body(Matcher::Regex("SYNO.FileStation.Upload".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(exactly(&[("_sid", "SID"), ("SynoToken", TOKEN)]))
+        .match_body(upload_form(&[
+            ("api", "SYNO.FileStation.Upload"),
+            ("version", "2"),
+            ("method", "upload"),
+            ("path", "/home/Photos/Edited"),
+            ("create_parents", "true"),
+            ("overwrite", "false"),
+        ]))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(fs_error(401))
@@ -259,7 +318,7 @@ async fn a_refused_upload_is_a_file_error() {
     let result = synology_api::upload::upload_file(
         &t,
         "SID",
-        Some("TK"),
+        Some(TOKEN),
         "/home/Photos/Edited",
         "a.jpg",
         b"x",
@@ -275,20 +334,22 @@ async fn session_codes_on_a_file_station_call_stay_auth() {
         let mut server = mockito::Server::new_async().await;
         let _dest = list_mock(
             &mut server,
-            "/home/Photos",
+            name_page("/home/Photos", 0),
             r#"{"success":true,"data":{"files":[]}}"#,
             None,
         )
         .await;
         let _mv = server
             .mock("POST", "/webapi/entry.cgi")
-            .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+            .match_header("X-SYNO-TOKEN", TOKEN)
+            .match_body(restore_a_jpg())
             .with_status(200)
             .with_body(fs_error(code))
             .create_async()
             .await;
         let t = transport_for(&server);
-        let result = restore_recycle_item(&t, "SID", None, "/home/#recycle/Photos/a.jpg").await;
+        let result =
+            restore_recycle_item(&t, "SID", Some(TOKEN), "/home/#recycle/Photos/a.jpg").await;
         assert!(
             matches!(result, Err(CoreError::Auth { .. })),
             "code {code}: got {result:?}"
@@ -324,19 +385,24 @@ fn assert_uncertain(result: Result<(), CoreError>, code: i64) {
 async fn a_restore_poll_gives_up_after_the_same_file_error_five_times() {
     let mut server = mockito::Server::new_async().await;
     let empty = r#"{"success":true,"data":{"files":[]}}"#;
-    let _dest = list_mock(&mut server, "/home/Photos", empty, None).await;
+    let _dest = list_mock(&mut server, name_page("/home/Photos", 0), empty, None).await;
     let poll = list_mock(
         &mut server,
-        "/home/#recycle/Photos",
+        name_page("/home/#recycle/Photos", 0),
         &fs_error(403),
         Some(5),
     )
     .await;
-    let mv = queue_mock(&mut server, "SYNO.FileStation.CopyMove").await;
+    let mv = queue_mock(&mut server, restore_a_jpg()).await;
     let t = transport_for(&server);
-    let result =
-        restore_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
-            .await;
+    let result = restore_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        long(),
+    )
+    .await;
     assert_uncertain(result, 403);
     poll.assert_async().await;
     mv.assert_async().await;
@@ -347,13 +413,18 @@ async fn a_restore_poll_gives_up_after_the_same_file_error_five_times() {
 async fn a_delete_poll_gives_up_after_the_same_file_error_five_times() {
     let mut server = mockito::Server::new_async().await;
     let folder = "/home/#recycle/Photos";
-    let _pre = list_mock(&mut server, folder, A_JPG_LISTED, Some(1)).await;
-    let poll = list_mock(&mut server, folder, &fs_error(400), Some(5)).await;
-    let del = queue_mock(&mut server, "SYNO.FileStation.Delete").await;
+    let _pre = list_mock(&mut server, bin_page(folder, 0), A_JPG_LISTED, Some(1)).await;
+    let poll = list_mock(&mut server, name_page(folder, 0), &fs_error(400), Some(5)).await;
+    let del = queue_mock(&mut server, delete_of("/home/#recycle/Photos/a.jpg")).await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        long(),
+    )
+    .await;
     assert_uncertain(result, 400);
     poll.assert_async().await;
     del.assert_async().await;
@@ -367,7 +438,7 @@ async fn a_restore_poll_keeps_retrying_when_the_file_errors_are_not_in_a_row() {
     let mut server = mockito::Server::new_async().await;
     let folder = "/home/#recycle/Photos";
     let empty = r#"{"success":true,"data":{"files":[]}}"#;
-    let _dest = list_mock(&mut server, "/home/Photos", empty, None).await;
+    let _dest = list_mock(&mut server, name_page("/home/Photos", 0), empty, None).await;
     let mut polls = Vec::new();
     // Served in this order: a mock answers until its expected hits are used.
     for (body, hits) in [
@@ -379,13 +450,19 @@ async fn a_restore_poll_keeps_retrying_when_the_file_errors_are_not_in_a_row() {
         (fs_error(400), 4),
         (empty.to_string(), 1),
     ] {
-        polls.push(list_mock(&mut server, folder, &body, Some(hits)).await);
+        polls.push(list_mock(&mut server, name_page(folder, 0), &body, Some(hits)).await);
     }
-    let mv = queue_mock(&mut server, "SYNO.FileStation.CopyMove").await;
+    let mv = queue_mock(&mut server, restore_a_jpg()).await;
     let t = transport_for(&server);
-    restore_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", long())
-        .await
-        .expect("errors that do not repeat in a row are retried");
+    restore_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        long(),
+    )
+    .await
+    .expect("errors that do not repeat in a row are retried");
     for poll in polls {
         poll.assert_async().await;
     }
@@ -395,10 +472,11 @@ async fn a_restore_poll_keeps_retrying_when_the_file_errors_are_not_in_a_row() {
 const A_JPG_LISTED: &str = r##"{"success":true,"data":{"files":[{"isdir":false,"name":"a.jpg","path":"/home/#recycle/Photos/a.jpg"}]}}"##;
 
 /// A File Station write that is accepted once and answers with a task id.
-async fn queue_mock(server: &mut mockito::ServerGuard, api: &str) -> mockito::Mock {
+async fn queue_mock(server: &mut mockito::ServerGuard, form: Matcher) -> mockito::Mock {
     server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex(api.into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(form)
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .expect(1)

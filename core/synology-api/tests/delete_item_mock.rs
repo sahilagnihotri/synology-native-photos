@@ -1,3 +1,6 @@
+mod common;
+
+use common::exactly;
 use mockito::Matcher;
 use models::{CoreError, Space};
 use synology_api::delete_item::permanent_delete;
@@ -13,18 +16,24 @@ fn transport_for(server: &mockito::ServerGuard) -> Transport {
     .expect("transport builds")
 }
 
+/// The delete of exactly these ids, and nothing else in the request.
+fn delete_of(api: &str, ids: &str) -> Matcher {
+    exactly(&[
+        ("api", api),
+        ("version", "7"),
+        ("method", "delete"),
+        ("id", ids),
+        ("_sid", "SID"),
+    ])
+}
+
 #[tokio::test]
 async fn permanent_delete_bare_success_is_ok() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::AllOf(vec![
-            Matcher::Regex("api=SYNO.Foto.Browse.Item".into()),
-            Matcher::Regex("method=delete".into()),
-            // id=[73412] url-encodes to id=%5B73412%5D
-            Matcher::Regex("id=%5B73412%5D".into()),
-            Matcher::Regex("version=7".into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", "TOK")
+        .match_body(delete_of("SYNO.Foto.Browse.Item", "[73412]"))
         .with_status(200)
         .with_header("content-type", "application/json")
         // The verified real-NAS shape: bare success, NO data field.
@@ -44,6 +53,7 @@ async fn permanent_delete_sends_syno_token_header() {
     let _m = server
         .mock("POST", "/webapi/entry.cgi")
         .match_header("X-SYNO-TOKEN", "TOK123")
+        .match_body(delete_of("SYNO.Foto.Browse.Item", "[1,2,3]"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true}"#)
@@ -61,6 +71,7 @@ async fn permanent_delete_maps_failure_to_core_error() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("POST", "/webapi/entry.cgi")
+        .match_body(delete_of("SYNO.Foto.Browse.Item", "[1]"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":400}}"#)
@@ -78,7 +89,7 @@ async fn permanent_delete_shared_uses_fototeam_namespace() {
     let mut server = mockito::Server::new_async().await;
     let _m = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("api=SYNO.FotoTeam.Browse.Item".into()))
+        .match_body(delete_of("SYNO.FotoTeam.Browse.Item", "[1]"))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true}"#)

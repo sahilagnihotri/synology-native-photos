@@ -39,3 +39,84 @@ pub fn page(
     params.extend_from_slice(filters);
     exactly(&params)
 }
+
+/// The SynoToken of every call in the recycle bin tests. DSM refuses a call
+/// that comes without it (error 119), so their mocks all ask for the header.
+pub const TOKEN: &str = "TOK";
+
+/// One page of the listing that reads the recycle bin. The check that comes
+/// before a permanent delete uses it too.
+pub fn bin_page(folder: &str, offset: usize) -> Matcher {
+    exactly(&[
+        ("api", "SYNO.FileStation.List"),
+        ("version", "2"),
+        ("method", "list"),
+        ("folder_path", folder),
+        ("additional", r#"["size","time","real_path"]"#),
+        ("offset", &offset.to_string()),
+        ("limit", "1000"),
+        ("_sid", "SID"),
+    ])
+}
+
+/// One page of the listing that only looks for a name: in the destination
+/// before a restore, and in the bin to see whether a file is gone.
+pub fn name_page(folder: &str, offset: usize) -> Matcher {
+    exactly(&[
+        ("api", "SYNO.FileStation.List"),
+        ("version", "2"),
+        ("method", "list"),
+        ("folder_path", folder),
+        ("offset", &offset.to_string()),
+        ("limit", "1000"),
+        ("_sid", "SID"),
+    ])
+}
+
+/// The move that restores `file` of the recycle folder `from` into `to`. A
+/// move and not a copy, and never over another file.
+pub fn restore_of(file: &str, from: &str, to: &str) -> Matcher {
+    exactly(&[
+        ("api", "SYNO.FileStation.CopyMove"),
+        ("version", "3"),
+        ("method", "start"),
+        ("path", &format!(r#"["{from}/{file}"]"#)),
+        ("dest_folder_path", to),
+        ("overwrite", "false"),
+        ("remove_src", "true"),
+        ("_sid", "SID"),
+    ])
+}
+
+/// The permanent delete of exactly the one file `path`.
+pub fn delete_of(path: &str) -> Matcher {
+    exactly(&[
+        ("api", "SYNO.FileStation.Delete"),
+        ("version", "2"),
+        ("method", "start"),
+        ("path", &format!(r#"["{path}"]"#)),
+        ("_sid", "SID"),
+    ])
+}
+
+/// The small thumbnail of a file in the recycle bin.
+pub fn bin_thumbnail(path: &str) -> Matcher {
+    exactly(&[
+        ("api", "SYNO.FileStation.Thumb"),
+        ("version", "2"),
+        ("method", "get"),
+        ("path", path),
+        ("size", "small"),
+        ("_sid", "SID"),
+    ])
+}
+
+/// The question whether the recycle bin of the user homes is on.
+pub fn user_home() -> Matcher {
+    exactly(&[
+        ("api", "SYNO.Core.User.Home"),
+        ("version", "1"),
+        ("method", "get"),
+        ("_sid", "SID"),
+    ])
+}

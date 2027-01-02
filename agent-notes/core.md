@@ -12,3 +12,10 @@
 ## Doc comments of exported functions are part of the bindings
 
 A changed doc comment on an exported function changes its UniFFI checksum (`sign_out`: 35240 became 24730). An app with the old bindings then refuses to start the core. So the new behaviour is described inside the function for now. At the next change of the bindings, replace the doc comment of `sign_out`.
+
+## R1-12: the mock tests check what is sent
+
+- The mocks in `recycle`, `recycle_guard`, `file_station_codes`, `session_expiry`, `redirect` and `delete_item` now demand the exact parameters (one more or one less fails), and all but the redirect mocks also the `X-SYNO-TOKEN` header. `Matcher::Any` is left only in traps that must never be hit (`expect(0)`).
+- An unmatched request gets a 501 from mockito, which is also an error. So a test that expects an error must also assert that its mock was hit, or it passes for the wrong reason. Those tests do that now.
+- Seen failing: 17 changes of the sent parameters in a copy (restore that overwrites, copies or goes to another folder, a delete with an extra parameter, a missing `_sid` or token, wrong versions, an upload that overwrites and more). All were caught.
+- No defect in the source was found by this.

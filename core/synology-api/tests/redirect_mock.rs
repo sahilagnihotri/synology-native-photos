@@ -4,6 +4,9 @@
 //! servers: the "NAS" that answers with a redirect and an "evil" server that
 //! must receive nothing.
 
+mod common;
+
+use common::exactly;
 use models::{Connection, CoreError, Space};
 use synology_api::transport::Transport;
 
@@ -17,22 +20,49 @@ fn transport_for(server: &mockito::ServerGuard) -> Transport {
     .expect("transport builds")
 }
 
-async fn redirecting_nas(status: usize, evil: &mockito::ServerGuard) -> mockito::ServerGuard {
+/// A NAS that answers exactly one request, `method` with `params`, with a
+/// redirect to `evil`. Asserting the mock proves that the request went out, and
+/// that the error is the refused redirect and not an answer of the mock server
+/// to some other request.
+async fn redirecting_nas(
+    status: usize,
+    evil: &mockito::ServerGuard,
+    method: &str,
+    params: &[(&str, &str)],
+) -> (mockito::ServerGuard, mockito::Mock) {
     let mut nas = mockito::Server::new_async().await;
-    nas.mock("POST", "/webapi/entry.cgi")
-        .match_query(mockito::Matcher::Any)
+    let mock = nas.mock(method, "/webapi/entry.cgi");
+    let mock = if method == "GET" {
+        mock.match_query(exactly(params))
+    } else {
+        mock.match_body(exactly(params))
+    };
+    let mock = mock
         .with_status(status)
         .with_header("Location", &format!("{}/steal", evil.url()))
+        .expect(1)
         .create_async()
         .await;
-    nas.mock("GET", "/webapi/entry.cgi")
-        .match_query(mockito::Matcher::Any)
-        .with_status(status)
-        .with_header("Location", &format!("{}/steal", evil.url()))
-        .create_async()
-        .await;
-    nas
+    (nas, mock)
 }
+
+/// What the app calls this device in a sign in.
+const DEVICE: &str = if cfg!(windows) {
+    "synology-native-photos-windows"
+} else if cfg!(target_os = "macos") {
+    "synology-native-photos-mac"
+} else {
+    "synology-native-photos-linux"
+};
+
+/// The delete that two tests here send.
+const DELETE: [(&str, &str); 5] = [
+    ("api", "SYNO.Foto.Browse.Item"),
+    ("version", "7"),
+    ("method", "delete"),
+    ("id", "[1]"),
+    ("_sid", "SECRETSID"),
+];
 
 /// Traps for both methods: a 301 or 302 turns a POST into a GET, while a
 /// 307 or 308 keeps the POST. Either reaching the evil server is a leak.
@@ -66,7 +96,24 @@ async fn evil_trap(evil: &mut mockito::ServerGuard) -> Trap {
 async fn login_does_not_follow_a_307_to_another_origin() {
     let mut evil = mockito::Server::new_async().await;
     let trap = evil_trap(&mut evil).await;
-    let nas = redirecting_nas(307, &evil).await;
+    let (nas, sent) = redirecting_nas(
+        307,
+        &evil,
+        "POST",
+        &[
+            ("api", "SYNO.API.Auth"),
+            ("version", "3"),
+            ("method", "login"),
+            ("account", "photouser"),
+            ("passwd", "hunter2"),
+            ("format", "sid"),
+            ("enable_syno_token", "yes"),
+            ("otp_code", "123456"),
+            ("enable_device_token", "yes"),
+            ("device_name", DEVICE),
+        ],
+    )
+    .await;
     let t = transport_for(&nas);
     let result = synology_api::login(&t, "photouser", "hunter2", Some("123456"), None).await;
     assert!(
@@ -82,6 +129,7 @@ async fn login_does_not_follow_a_307_to_another_origin() {
         !msg.contains("hunter2"),
         "error must not echo the password: {msg}"
     );
+    sent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -89,7 +137,7 @@ async fn login_does_not_follow_a_307_to_another_origin() {
 async fn permanent_delete_does_not_follow_a_308_to_another_origin() {
     let mut evil = mockito::Server::new_async().await;
     let trap = evil_trap(&mut evil).await;
-    let nas = redirecting_nas(308, &evil).await;
+    let (nas, sent) = redirecting_nas(308, &evil, "POST", &DELETE).await;
     let t = transport_for(&nas);
     let result =
         synology_api::permanent_delete(&t, "SECRETSID", Space::Personal, &[1], 7, Some("TOK"))
@@ -98,6 +146,7 @@ async fn permanent_delete_does_not_follow_a_308_to_another_origin() {
         matches!(result, Err(CoreError::Network { .. })),
         "delete must fail on a redirect, got {result:?}"
     );
+    sent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -105,7 +154,20 @@ async fn permanent_delete_does_not_follow_a_308_to_another_origin() {
 async fn download_get_does_not_follow_a_302_to_another_origin() {
     let mut evil = mockito::Server::new_async().await;
     let trap = evil_trap(&mut evil).await;
-    let nas = redirecting_nas(302, &evil).await;
+    let (nas, sent) = redirecting_nas(
+        302,
+        &evil,
+        "GET",
+        &[
+            ("api", "SYNO.Foto.Download"),
+            ("version", "2"),
+            ("method", "download"),
+            ("unit_id", "[101]"),
+            ("cache_key", "ck"),
+            ("_sid", "SECRETSID"),
+        ],
+    )
+    .await;
     let t = transport_for(&nas);
     let result = synology_api::download_original(
         &t,
@@ -119,6 +181,7 @@ async fn download_get_does_not_follow_a_302_to_another_origin() {
     )
     .await;
     assert!(result.is_err(), "download must fail on a redirect");
+    sent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -160,14 +223,25 @@ async fn pinned_client_does_not_follow_a_redirect() {
     let response = format!(
         "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{evil_addr}/steal\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     );
+    let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = received.clone();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let acceptor = acceptor.clone();
+            let requests = requests.clone();
             let response = response.clone();
             tokio::spawn(async move {
                 if let Ok(mut tls) = acceptor.accept(stream).await {
+                    let mut request = String::new();
                     let mut buf = [0u8; 4096];
-                    let _ = tls.read(&mut buf).await;
+                    // `_sid` comes last. The body can arrive after the head.
+                    while !request.contains("_sid=") {
+                        match tls.read(&mut buf).await {
+                            Ok(n) if n > 0 => request += &String::from_utf8_lossy(&buf[..n]),
+                            _ => break,
+                        }
+                    }
+                    requests.lock().unwrap().push(request);
                     let _ = tls.write_all(response.as_bytes()).await;
                     let _ = tls.shutdown().await;
                 }
@@ -189,6 +263,17 @@ async fn pinned_client_does_not_follow_a_redirect() {
         matches!(result, Err(CoreError::Network { .. })),
         "pinned delete must fail on a redirect, got {result:?}"
     );
+    {
+        let requests = received.lock().unwrap();
+        assert_eq!(requests.len(), 1, "sent once, over the pinned connection");
+        for (name, value) in [
+            ("method", "delete"),
+            ("id", "%5B1%5D"),
+            ("_sid", "SECRETSID"),
+        ] {
+            assert!(requests[0].contains(&format!("{name}={value}")), "{name}");
+        }
+    }
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(
         evil_hits.load(Ordering::SeqCst),

@@ -4,6 +4,9 @@
 //! not to a generic `UnexpectedResponse`. All traffic goes to a localhost
 //! mock server.
 
+mod common;
+
+use common::{bin_page, delete_of, name_page, restore_of, user_home, TOKEN};
 use mockito::Matcher;
 use models::{CoreError, RecycleBinStatus};
 use synology_api::recycle::{recycle_bin_status, restore_recycle_item_with_polling, TaskPolling};
@@ -36,14 +39,15 @@ async fn recycle_bin_status_surfaces_an_expired_session() {
         let mut server = mockito::Server::new_async().await;
         let _m = server
             .mock("GET", "/webapi/entry.cgi")
-            .match_query(Matcher::Any)
+            .match_header("X-SYNO-TOKEN", TOKEN)
+            .match_query(user_home())
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(format!(r#"{{"success":false,"error":{{"code":{code}}}}}"#))
             .create_async()
             .await;
         let t = transport_for(&server);
-        let result = recycle_bin_status(&t, "SID", Some("TOK")).await;
+        let result = recycle_bin_status(&t, "SID", Some(TOKEN)).await;
         assert!(
             matches!(result, Err(CoreError::Auth { .. })),
             "code {code}: an expired session is not an unknown bin state, got {result:?}"
@@ -60,7 +64,8 @@ async fn restore_with_an_expired_session_is_auth_and_moves_nothing() {
     let mut server = mockito::Server::new_async().await;
     let _list = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(name_page("/home/Photos", 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":false,"error":{"code":119}}"#)
@@ -78,7 +83,7 @@ async fn restore_with_an_expired_session_is_auth_and_moves_nothing() {
     let result = restore_recycle_item_with_polling(
         &t,
         "SID",
-        Some("TOK"),
+        Some(TOKEN),
         "/home/#recycle/Photos/a.jpg",
         TaskPolling {
             attempts: 2,
@@ -97,16 +102,14 @@ async fn restore_with_an_expired_session_is_auth_and_moves_nothing() {
 /// times at most (`None` for no limit).
 async fn list_mock(
     server: &mut mockito::ServerGuard,
-    folder: &str,
+    query: Matcher,
     body: &str,
     hits: Option<usize>,
 ) -> mockito::Mock {
     let mut m = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(query)
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(body);
@@ -131,30 +134,36 @@ async fn restore_poll_hit_by_an_expired_session_keeps_the_uncertain_wording() {
     let mut server = mockito::Server::new_async().await;
     let _dest = list_mock(
         &mut server,
-        "/home/Photos",
+        name_page("/home/Photos", 0),
         r#"{"success":true,"data":{"files":[]}}"#,
         None,
     )
     .await;
     let _poll = list_mock(
         &mut server,
-        "/home/#recycle/Photos",
+        name_page("/home/#recycle/Photos", 0),
         r#"{"success":false,"error":{"code":119}}"#,
         None,
     )
     .await;
     let mv = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.CopyMove".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of("a.jpg", "/home/#recycle/Photos", "/home/Photos"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .expect(1)
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result =
-        restore_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", fast())
-            .await;
+    let result = restore_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        fast(),
+    )
+    .await;
     match result {
         Err(CoreError::Auth { message }) => {
             assert!(
@@ -178,11 +187,9 @@ async fn restore_poll_hit_by_an_expired_session_keeps_the_uncertain_wording() {
 async fn delete_poll_hit_by_an_expired_session_keeps_the_uncertain_wording() {
     let mut server = mockito::Server::new_async().await;
     let folder = "/home/#recycle/Photos";
-    // Created first so the precheck listing is answered by it once; the
-    // polls then fall through to the 119 mock.
     let _pre = list_mock(
         &mut server,
-        folder,
+        bin_page(folder, 0),
         &format!(
             r#"{{"success":true,"data":{{"files":[{{"isdir":false,"name":"a.jpg","path":"{folder}/a.jpg"}}]}}}}"#
         ),
@@ -191,14 +198,15 @@ async fn delete_poll_hit_by_an_expired_session_keeps_the_uncertain_wording() {
     .await;
     let _poll = list_mock(
         &mut server,
-        folder,
+        name_page(folder, 0),
         r#"{"success":false,"error":{"code":119}}"#,
         None,
     )
     .await;
     let del = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::Regex("SYNO.FileStation.Delete".into()))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(delete_of("/home/#recycle/Photos/a.jpg"))
         .with_status(200)
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
         .expect(1)
@@ -208,7 +216,7 @@ async fn delete_poll_hit_by_an_expired_session_keeps_the_uncertain_wording() {
     let result = synology_api::recycle::delete_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/a.jpg",
         fast(),
     )

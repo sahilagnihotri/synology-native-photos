@@ -3,6 +3,9 @@
 //! here goes to a localhost mock server, and every destructive call is a mock
 //! with `expect(0)` that fails the test if it is reached.
 
+mod common;
+
+use common::{bin_page, bin_thumbnail, name_page, restore_of, TOKEN};
 use mockito::Matcher;
 use models::CoreError;
 use synology_api::recycle::{
@@ -127,10 +130,8 @@ async fn list_parent(
 ) -> mockito::Mock {
     server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.List".into()),
-            Matcher::UrlEncoded("folder_path".into(), folder.into()),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_page(folder, 0))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(format!(
@@ -156,9 +157,14 @@ async fn delete_refuses_a_bare_recycle_folder_without_any_write() {
     .await;
     let trap = delete_trap(&mut server).await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/iPhone", fast())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/iPhone",
+        fast(),
+    )
+    .await;
     match &result {
         Err(CoreError::UnexpectedResponse { message }) => {
             assert!(message.contains("it is a folder"), "{message}")
@@ -181,13 +187,19 @@ async fn delete_refuses_a_folder_whose_name_looks_like_a_file() {
     .await;
     let trap = delete_trap(&mut server).await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/2016.09", fast())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/2016.09",
+        fast(),
+    )
+    .await;
     assert!(
         matches!(result, Err(CoreError::UnexpectedResponse { .. })),
         "got {result:?}"
     );
+    _parent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -203,10 +215,16 @@ async fn delete_refuses_an_entry_it_cannot_find() {
     .await;
     let trap = delete_trap(&mut server).await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", fast())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        fast(),
+    )
+    .await;
     assert!(result.is_err(), "got {result:?}");
+    _parent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -215,7 +233,11 @@ async fn restore_sends_a_path_with_a_comma_as_one_json_element() {
     let mut server = mockito::Server::new_async().await;
     let _any_list = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(Matcher::AnyOf(vec![
+            name_page("/home/Photos/Paris, France", 0),
+            name_page("/home/#recycle/Photos/Paris, France", 0),
+        ]))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"data":{"files":[]}}"#)
@@ -224,14 +246,12 @@ async fn restore_sends_a_path_with_a_comma_as_one_json_element() {
     let path = "/home/#recycle/Photos/Paris, France/a.jpg";
     let mv = server
         .mock("POST", "/webapi/entry.cgi")
-        .match_body(Matcher::AllOf(vec![
-            Matcher::UrlEncoded("api".into(), "SYNO.FileStation.CopyMove".into()),
-            Matcher::UrlEncoded("path".into(), format!(r#"["{path}"]"#)),
-            Matcher::UrlEncoded(
-                "dest_folder_path".into(),
-                "/home/Photos/Paris, France".into(),
-            ),
-        ]))
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_body(restore_of(
+            "a.jpg",
+            "/home/#recycle/Photos/Paris, France",
+            "/home/Photos/Paris, France",
+        ))
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"success":true,"data":{"taskid":"t"}}"#)
@@ -239,7 +259,7 @@ async fn restore_sends_a_path_with_a_comma_as_one_json_element() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result = restore_recycle_item_with_polling(&t, "SID", None, path, fast()).await;
+    let result = restore_recycle_item_with_polling(&t, "SID", Some(TOKEN), path, fast()).await;
     assert!(result.is_ok(), "got {result:?}");
     mv.assert_async().await;
 }
@@ -257,7 +277,7 @@ async fn recycle_thumbnail_refuses_a_comma_because_its_path_is_not_json() {
     let result = recycle_thumbnail(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/Paris, France/a.jpg",
         "small",
     )
@@ -279,7 +299,7 @@ async fn recycle_thumbnail_refuses_a_path_outside_the_bin() {
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result = recycle_thumbnail(&t, "SID", None, "/home/Photos/a.jpg", "small").await;
+    let result = recycle_thumbnail(&t, "SID", Some(TOKEN), "/home/Photos/a.jpg", "small").await;
     assert!(
         matches!(result, Err(CoreError::UnexpectedResponse { .. })),
         "got {result:?}"
@@ -310,7 +330,7 @@ async fn delete_checks_the_entry_in_its_own_parent_folder() {
     let result = delete_recycle_item_with_polling(
         &t,
         "SID",
-        None,
+        Some(TOKEN),
         "/home/#recycle/Photos/sub/a.jpg",
         fast(),
     )
@@ -335,10 +355,16 @@ async fn delete_refuses_an_entry_whose_listing_omits_isdir() {
     .await;
     let trap = delete_trap(&mut server).await;
     let t = transport_for(&server);
-    let result =
-        delete_recycle_item_with_polling(&t, "SID", None, "/home/#recycle/Photos/a.jpg", fast())
-            .await;
+    let result = delete_recycle_item_with_polling(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        fast(),
+    )
+    .await;
     assert!(result.is_err(), "got {result:?}");
+    _parent.assert_async().await;
     trap.assert_async().await;
 }
 
@@ -348,13 +374,22 @@ async fn recycle_thumbnail_treats_a_non_2xx_reply_as_an_error() {
     let mut server = mockito::Server::new_async().await;
     let _get = server
         .mock("GET", "/webapi/entry.cgi")
-        .match_query(Matcher::Any)
+        .match_header("X-SYNO-TOKEN", TOKEN)
+        .match_query(bin_thumbnail("/home/#recycle/Photos/a.jpg"))
         .with_status(503)
         .with_header("content-type", "text/plain")
         .with_body("Service Unavailable")
         .create_async()
         .await;
     let t = transport_for(&server);
-    let result = recycle_thumbnail(&t, "SID", None, "/home/#recycle/Photos/a.jpg", "small").await;
+    let result = recycle_thumbnail(
+        &t,
+        "SID",
+        Some(TOKEN),
+        "/home/#recycle/Photos/a.jpg",
+        "small",
+    )
+    .await;
     assert!(result.is_err(), "got {result:?}");
+    _get.assert_async().await;
 }
