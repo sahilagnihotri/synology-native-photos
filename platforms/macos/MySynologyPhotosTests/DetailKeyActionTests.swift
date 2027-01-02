@@ -207,6 +207,30 @@ struct DetailViewerKeyTests {
         #expect(window.firstResponder === view)
     }
 
+    /// The search field stays in reach while a photo is open.
+    @Test func theViewerLeavesTheKeysToATextThatIsBeingEdited() async throws {
+        let viewer = try await ViewerHarness.photos(2)
+        defer { viewer.close() }
+        try await viewer.wait { viewer.window.firstResponder is KeyCatcherView }
+        let field = NSTextField(string: "beach")
+        field.frame = CGRect(x: 0, y: 0, width: 100, height: 22)
+        viewer.window.contentView?.superview?.addSubview(field)
+        #expect(viewer.window.makeFirstResponder(field))
+        try #require(viewer.window.firstResponder is NSText)
+        let catcher = try #require(viewer.find(KeyCatcherView.self))
+        // Another photo updates the view, which then asks for the keys.
+        viewer.shown.index = 1
+        catcher.takeKeys()
+        try await viewer.settle()
+        #expect(viewer.window.firstResponder is NSText)
+        #expect(field.currentEditor() != nil)
+
+        // Once the text is done, the next request gets them.
+        viewer.window.makeFirstResponder(nil)
+        catcher.takeKeys()
+        try await viewer.wait { viewer.window.firstResponder === catcher }
+    }
+
     @Test func spaceClosesAPhotoButNotWhileItIsStillHeld() async throws {
         let viewer = try await ViewerHarness.photos(1)
         defer { viewer.close() }

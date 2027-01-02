@@ -47,3 +47,7 @@
 ## Odd data from the NAS
 
 - `Int(_:)` of "inf" or "1e300" ends the app. The video length and frame rate are now hidden when they are impossible. The file size had the same trap above `Int64.max`.
+
+## The viewer and the search field
+
+- The viewer no longer takes the keys from a text that is being edited. Left open: while the search field keeps the focus, the viewer keys do nothing until the field lets go and the viewer updates again.

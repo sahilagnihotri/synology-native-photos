@@ -1067,9 +1067,11 @@ final class KeyCatcherView: NSView {
         if window != nil { takeKeys() }
     }
 
+    /// Not from a text that is being edited, such as the search field: Backspace
+    /// there would ask to delete the photo on screen.
     func takeKeys() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window, window.firstResponder !== self else { return }
+            guard let self, let window, window.firstResponder !== self, !(window.firstResponder is NSText) else { return }
             window.makeFirstResponder(self)
         }
     }
