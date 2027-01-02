@@ -384,7 +384,12 @@ struct LibraryView: View {
             // modal. The grid (`content`) stays mounted underneath the whole
             // time, so returning from a photo is instant with no re-query.
             ZStack {
-                content
+                VStack(spacing: 0) {
+                    if isLibraryGridRoute, activeFilter == nil, let message = env.crawl.refreshFailure {
+                        SyncFailedBanner(message: message) { await syncLibrary() }
+                    }
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 if detailIndex != nil {
                     detailViewer
                         .transition(.opacity)
@@ -709,6 +714,7 @@ struct LibraryView: View {
                 MapDestinationView(
                     client: env.client,
                     space: env.spaceSelection.current,
+                    syncs: env.crawl.syncs,
                     onOpenCluster: { assets in openMapCluster(assets) })
             }
         }
@@ -858,7 +864,7 @@ struct LibraryView: View {
         }
         if let drilledInCollection, drilledInCollection != .favorites,
            let tile = tilesModel?.tiles.first(where: { $0.collection == drilledInCollection }) {
-            return tile.displayName.isEmpty ? currentSpaceRoute.title : tile.displayName
+            return tile.title
         }
         return currentSpaceRoute.title
     }
@@ -1572,6 +1578,22 @@ struct FilterEmptyView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("quickfilter.empty")
+    }
+}
+
+/// Over a library that is imported and could not be brought up to date.
+private struct SyncFailedBanner: View {
+    let message: String
+    let onRetry: () async -> Void
+
+    var body: some View {
+        HStack {
+            Label("Could not check for changes. \(message)", systemImage: "exclamationmark.triangle")
+            Button("Try Again") { Task { await onRetry() } }
+                .accessibilityIdentifier("library.syncfailed.tryagain")
+        }
+        .padding(8)
+        .accessibilityIdentifier("library.syncfailed")
     }
 }
 
