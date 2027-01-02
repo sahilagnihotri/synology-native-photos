@@ -6,11 +6,8 @@ import PhotosCore
 /// Finder, kept free of `NSFilePromiseProvider` so it is directly testable.
 ///
 /// This never re-derives the original bytes' actual format by inspecting
-/// content: it trusts `QuickLookFilename.derive(for:)` (already shipped for
-/// the QuickLook preview path, see `Detail/DetailQuickLookView.swift`) for
-/// the filename, the exact same source of truth the viewer itself uses, so
-/// a dragged-out file and the one QuickLook previewed always agree on name
-/// and extension.
+/// content. The name is the one Save a Copy uses, `CopyFile.name(for:)`, which
+/// never lets a name from the NAS end in something macOS would run.
 enum PhotoDragExport {
     /// The Uniform Type Identifier `NSFilePromiseProvider` needs, derived
     /// from the filename's own extension.
@@ -20,14 +17,14 @@ enum PhotoDragExport {
     /// system UTI still comes back as a synthesized `dyn.*` placeholder
     /// identifier (verified: it still conforms to `.data`, so it is a
     /// perfectly usable, if opaque, UTI). This is normalized to the plain
-    /// `public.data` identifier for an unrecognized/exotic extension (e.g.
-    /// some RAW variants) so the pasteboard advertises a stable, standard
+    /// `public.data` identifier for an extension this Mac does not know (e.g.
+    /// some video containers) so the pasteboard advertises a stable, standard
     /// type rather than a one-off synthesized identifier; the actual
     /// filename and extension Finder ends up writing are controlled
     /// entirely by `fileNameForType` below, not by this UTI, so this
     /// normalization never affects what file the user actually gets.
     static func fileType(for asset: Asset) -> String {
-        let filename = QuickLookFilename.derive(for: asset)
+        let filename = CopyFile.name(for: asset)
         let ext = (filename as NSString).pathExtension
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else {
             return UTType.data.identifier
@@ -75,7 +72,7 @@ final class PhotoExportPromiseDelegate: NSObject, NSFilePromiseProviderDelegate 
     }
 
     func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-        QuickLookFilename.derive(for: asset)
+        CopyFile.name(for: asset)
     }
 
     func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {

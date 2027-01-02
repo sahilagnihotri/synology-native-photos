@@ -27,17 +27,24 @@ struct PhotoDragExportTests {
         #expect(PhotoDragExport.fileType(for: asset(filename: "clip.mov", mediaKind: .video)) == UTType.quickTimeMovie.identifier)
     }
 
-    @Test func fileTypeFallsBackToGenericDataForAnUnrecognizedExtension() {
-        // "xyzabc" has no registered system UTI. UTType(filenameExtension:)
-        // would otherwise hand back an opaque synthesized `dyn.*`
-        // identifier for it; this normalizes that case to the standard
-        // public.data identifier instead.
-        let type = PhotoDragExport.fileType(for: asset(filename: "weird.xyzabc"))
-        #expect(type == UTType.data.identifier)
+    /// macOS picks a program by the extension, and the name comes from the NAS.
+    @Test(arguments: [
+        ("x.command", MediaKind.photo, "x.jpg", UTType.jpeg),
+        ("x.app", .photo, "x.jpg", .jpeg),
+        ("weird.xyzabc", .photo, "weird.jpg", .jpeg),
+        ("x.command", .video, "x.mov", .quickTimeMovie),
+        ("x.terminal", .unknown, "x.jpg", .jpeg),
+    ])
+    func aNameThatMacOSWouldRunIsNotDraggedOut(raw: String, kind: MediaKind, name: String, type: UTType) {
+        let asset = asset(filename: raw, mediaKind: kind)
+        let provider = PhotoExportPromiseDelegate.provider(
+            for: asset, space: .personal, client: PhotosCoreClient(core: FakePhotosCore()), originalCache: nil)
+        #expect(provider.fileType == type.identifier, "the type belongs to the same name")
+        #expect(provider.delegate?.filePromiseProvider(provider, fileNameForType: provider.fileType) == name)
     }
 
     @Test func fileTypeFallsBackWhenTheAssetsOwnFilenameHasNoExtensionAtAll() {
-        // No extension at all: QuickLookFilename.derive supplies a
+        // No extension at all: CopyFile.name supplies a
         // mediaKind-based fallback extension (jpg for photo), which IS
         // recognized, so this should resolve to jpeg, not the generic
         // data fallback.
