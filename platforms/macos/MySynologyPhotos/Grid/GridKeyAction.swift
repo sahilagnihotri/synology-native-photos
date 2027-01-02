@@ -26,6 +26,9 @@ enum GridKeyAction: Equatable {
     /// Cmd-Z: undo the most recent delete, bringing the just-deleted photos
     /// back from the recycle bin.
     case undoDelete
+    /// Home and End scroll and leave the selection alone, as in Finder.
+    case scrollToTop
+    case scrollToBottom
 }
 
 enum GridKeyMapper {
@@ -68,6 +71,8 @@ enum GridKeyMapper {
         // Cmd-Shift-Z (redo, which is not implemented) falls through rather
         // than being misread as another undo.
         case KeyCode.z where command && !shift: return .undoDelete
+        case KeyCode.home where !shift: return .scrollToTop
+        case KeyCode.end where !shift: return .scrollToBottom
         default: return nil
         }
     }
@@ -88,6 +93,9 @@ enum KeyCode {
     static let rightArrow: UInt16 = 0x7C
     static let downArrow: UInt16 = 0x7D
     static let upArrow: UInt16 = 0x7E
+    /// Also Fn with the left and the right arrow.
+    static let home: UInt16 = 0x73
+    static let end: UInt16 = 0x77
     static let a: UInt16 = 0x00
     /// The "Z" key, used by the grid's Cmd-Z undo-delete.
     static let z: UInt16 = 0x06

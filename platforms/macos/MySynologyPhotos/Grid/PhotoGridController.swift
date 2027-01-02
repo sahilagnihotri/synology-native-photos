@@ -424,6 +424,14 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
             onUndoDelete?()
             return true
 
+        case .scrollToTop:
+            scroll(toFraction: 0)
+            return true
+
+        case .scrollToBottom:
+            scroll(toFraction: 1)
+            return true
+
         case .toggleQuickLook:
             guard let index = currentIndex() else { return true }
             onToggleQuickLook?(index)
@@ -602,6 +610,21 @@ final class PhotoGridController: NSViewController, NSCollectionViewPrefetching, 
         guard layout.itemSize.width != clamped else { return }
         layout.itemSize = NSSize(width: clamped, height: clamped)
         layout.invalidateLayout()
+    }
+
+    /// The scroll offsets of the top and of the bottom of the list.
+    private func scrollRange(in scroll: NSScrollView) -> (top: CGFloat, bottom: CGFloat) {
+        let insets = scroll.contentInsets
+        let bottom = collectionView.frame.height + insets.bottom - scroll.contentView.bounds.height
+        return (-insets.top, max(bottom, -insets.top))
+    }
+
+    /// 0 is the top of the list, 1 is the bottom.
+    private func scroll(toFraction fraction: CGFloat) {
+        guard let scroll = scrollView else { return }
+        let (top, bottom) = scrollRange(in: scroll)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: top + min(max(fraction, 0), 1) * (bottom - top)))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Recovers the grid's scroll geometry after the shared controller's view

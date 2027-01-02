@@ -25,3 +25,9 @@
 * Found: `AssetInfoFormatter.videoDuration` ends the app for a length such as "inf" or
   "1e300" (seen in a test run). The grid checks before it calls it, the info panel does
   not. Told mac-viewer.
+
+## Home and End (UX review 13)
+
+* Home (Fn and the left arrow) scrolls to the top, End to the bottom. The selection stays,
+  as in Finder. Windows moves the selection with these keys, each follows its system.
+* `controller.perform(.scrollToTop)` can be used for a menu item.

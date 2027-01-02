@@ -106,6 +106,49 @@ struct PhotoGridSectioningTests {
         #expect(controller.selection.selected == [2]) // first item of day B
     }
 
+    // MARK: - Scrolling
+
+    /// 40 days with 10 photos each, newest first, in a window of 600 by 400.
+    private func tallController() async -> (PhotoGridController, NSWindow) {
+        let first: Int64 = 1_480_032_000
+        let (controller, _) = await makeSpaceController((0..<400).map {
+            asset($0 + 1, takenAt: first - ($0 / 10) * 86_400 + 500 - $0 % 10)
+        })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = controller.view
+        controller.view.layoutSubtreeIfNeeded()
+        return (controller, window)
+    }
+
+    private func offset(_ controller: PhotoGridController) -> CGFloat {
+        controller.collectionView.enclosingScrollView!.contentView.bounds.origin.y
+    }
+
+    @Test func endAndHomeScrollAndKeepTheSelection() async {
+        let (controller, window) = await tallController()
+        defer { window.close() }
+        controller.selection.click(5)
+        #expect(controller.handleKey(keyEvent(KeyCode.end)))
+        let height = controller.collectionView.frame.height
+        #expect(height > 4000)
+        #expect(abs(offset(controller) - (height - 400)) < 1)
+        #expect(controller.selection.selected == [5])
+        #expect(controller.handleKey(keyEvent(KeyCode.home)))
+        #expect(offset(controller) == 0)
+        #expect(controller.selection.selected == [5])
+    }
+
+    /// A list that fits has nowhere to go.
+    @Test func endInAShortListStaysAtTheTop() async {
+        let (controller, _) = await makeSpaceController(threeDayFixture())
+        controller.view.frame = NSRect(x: 0, y: 0, width: 600, height: 2000)
+        controller.view.layoutSubtreeIfNeeded()
+        controller.perform(.scrollToBottom)
+        #expect(offset(controller) == 0)
+    }
+
     /// Select-all spans every section, and the resolved ids cover all six rows
     /// in grid order across the section boundaries.
     @Test func selectAllSpansEverySection() async {

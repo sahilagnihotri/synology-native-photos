@@ -67,6 +67,13 @@ struct GridKeyActionTests {
         #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.delete, command: true)) == .delete)
     }
 
+    @Test func homeAndEndScrollButNotWithShift() {
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.home)) == .scrollToTop)
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.end)) == .scrollToBottom)
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.home, shift: true)) == nil)
+        #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.end, shift: true)) == nil)
+    }
+
     @Test func cmdAMapsToSelectAllButPlainADoesNot() {
         #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.a, command: true)) == .selectAll)
         #expect(GridKeyMapper.action(for: event(keyCode: KeyCode.a, command: false)) == nil)
