@@ -63,6 +63,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
     /// Overrides `fetchRecentlyDeleted` entirely when set (e.g. to simulate a
     /// load failure), taking precedence over `recentlyDeleted`.
     var fetchRecentlyDeletedResult: Result<[RecycleItem], CoreError>?
+    /// Runs inside `fetchRecentlyDeleted`, before it answers.
+    var onFetchRecentlyDeleted: (@MainActor () async -> Void)?
 
     /// When set, `login` only succeeds (skipping the `OtpRequired` path)
     /// when the caller's `deviceToken` exactly matches this value; any
@@ -544,6 +546,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func fetchRecentlyDeleted(offset: UInt32, limit: UInt32) async throws -> [RecycleItem] {
         fetchRecentlyDeletedCallCount += 1
+        await onFetchRecentlyDeleted?()
         if let fetchRecentlyDeletedResult {
             return try window(try fetchRecentlyDeletedResult.get(), offset: offset, limit: limit)
         }

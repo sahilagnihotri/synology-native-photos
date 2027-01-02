@@ -18,7 +18,12 @@ struct RecentlyDeletedView: View {
     /// in the main grid without the user having to trigger it themselves.
     let onLibraryShouldRefresh: () async -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+    private static let spacing: CGFloat = 12
+    private let columns = [GridItem(.adaptive(minimum: RecycleItemCell.side), spacing: spacing)]
+    /// Where the keyboard is.
+    @State private var cursor: String?
+    @State private var columnCount = 1
+    @FocusState private var isGridFocused: Bool
 
     var body: some View {
         VStack(spacing: 8) {
@@ -32,11 +37,9 @@ struct RecentlyDeletedView: View {
             }
             content
         }
-        .task {
-            // Load once on first appearance; re-entering the view reuses what
-            // is already loaded (the explicit Refresh button re-fetches).
-            if !model.hasLoaded { await model.load() }
-        }
+        // Every time, so what was deleted meanwhile is there. Not in `.task`:
+        // leaving the view must not stop it halfway.
+        .onAppear { Task { await model.load() } }
         .emptyRecycleBinConfirm(model)
         .alert(
             "Recently Deleted",
@@ -57,7 +60,7 @@ struct RecentlyDeletedView: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             if model.selectedCount > 0 {
-                Text("\(model.selectedCount) selected")
+                Text("\(model.selectedCount.formatted()) of \(model.items.count.formatted()) selected")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("recentlydeleted.selectioncount")
                 Button {
@@ -65,18 +68,26 @@ struct RecentlyDeletedView: View {
                 } label: {
                     Label("Restore", systemImage: "arrow.uturn.backward")
                 }
+                .disabled(model.isBusy)
                 .accessibilityIdentifier("recentlydeleted.restore")
                 Button(role: .destructive) { model.requestEmpty() } label: {
                     Label("Delete Permanently", systemImage: "trash.slash")
                 }
+                .disabled(model.isBusy)
                 .accessibilityIdentifier("recentlydeleted.deletepermanently")
+            } else if model.isTruncated {
+                Text("The newest \(model.items.count.formatted()) items").foregroundStyle(.secondary)
             }
             Spacer()
+            if model.isBusy, model.hasLoaded {
+                ProgressView().controlSize(.small).accessibilityLabel("Working")
+            }
             Button {
                 Task { await model.load() }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .disabled(model.isBusy)
             .accessibilityIdentifier("recentlydeleted.refresh")
         }
         .padding(.horizontal, 12)
@@ -90,40 +101,106 @@ struct RecentlyDeletedView: View {
             ProgressView("Loading...")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("recentlydeleted.progressview")
+        } else if model.items.isEmpty, let error = model.loadError {
+            RecentlyDeletedFailedView(message: error) { await model.load() }
         } else if model.items.isEmpty {
             RecentlyDeletedEmptyView()
         } else {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(model.items, id: \.recyclePath) { item in
-                        RecycleItemCell(
-                            item: item,
-                            isSelected: model.isSelected(item.recyclePath),
-                            client: client
-                        )
-                        .onTapGesture { model.toggle(item.recyclePath) }
-                        // Right-click a recycle-bin entry for its two actions,
-                        // routed through the same model methods the action bar
-                        // uses. A right click on an unselected entry selects
-                        // just that entry, so the action targets what was clicked.
-                        .contextMenu {
-                            Button {
-                                Task { await model.restoreFromContextMenu(item.recyclePath) { await onLibraryShouldRefresh() } }
-                            } label: {
-                                Label("Restore", systemImage: "arrow.uturn.backward")
-                            }
-                            Button(role: .destructive) {
-                                model.requestEmptyFromContextMenu(item.recyclePath)
-                            } label: {
-                                Label("Delete Permanently", systemImage: "trash.slash")
-                            }
+            if let error = model.loadError {
+                HStack {
+                    Label("This list may be out of date. \(error)", systemImage: "exclamationmark.triangle")
+                    Button("Try Again") { Task { await model.load() } }.disabled(model.isBusy)
+                }
+                .accessibilityIdentifier("recentlydeleted.stale")
+            }
+            ScrollViewReader { scroller in
+                grid.onMoveCommand { direction in
+                    let move: RecentlyDeletedModel.Move
+                    switch direction {
+                    case .left: move = .left
+                    case .right: move = .right
+                    case .up: move = .up
+                    case .down: move = .down
+                    @unknown default: return
+                    }
+                    cursor = model.neighbor(of: cursor, move, columns: columnCount)
+                    if let cursor { scroller.scrollTo(cursor) }
+                }
+            }
+        }
+    }
+
+    /// Arrow keys move, Space selects, Command A selects all, Escape none.
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(model.items, id: \.recyclePath) { item in
+                    RecycleItemCell(
+                        item: item,
+                        isSelected: model.isSelected(item.recyclePath),
+                        hasCursor: isGridFocused && cursor == item.recyclePath,
+                        client: client
+                    )
+                    .onTapGesture {
+                        cursor = item.recyclePath
+                        isGridFocused = true
+                        model.toggle(item.recyclePath)
+                    }
+                    .accessibilityAction { model.toggle(item.recyclePath) }
+                    // Right-click a recycle-bin entry for its two actions,
+                    // routed through the same model methods the action bar
+                    // uses. A right click on an unselected entry selects
+                    // just that entry, so the action targets what was clicked.
+                    .contextMenu {
+                        Button {
+                            Task { await model.restoreFromContextMenu(item.recyclePath) { await onLibraryShouldRefresh() } }
+                        } label: {
+                            Label("Restore", systemImage: "arrow.uturn.backward")
                         }
+                        .disabled(model.isBusy)
+                        Button(role: .destructive) {
+                            model.requestEmptyFromContextMenu(item.recyclePath)
+                        } label: {
+                            Label("Delete Permanently", systemImage: "trash.slash")
+                        }
+                        .disabled(model.isBusy)
                     }
                 }
-                .padding(12)
             }
-            .accessibilityIdentifier("recentlydeleted.grid")
+            .padding(Self.spacing)
         }
+        .onGeometryChange(for: Int.self) { proxy in
+            max(1, Int((proxy.size.width - Self.spacing) / (RecycleItemCell.side + Self.spacing)))
+        } action: { columnCount = $0 }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isGridFocused)
+        .onKeyPress(.space) {
+            guard let cursor, model.items.contains(where: { $0.recyclePath == cursor }) else { return .ignored }
+            model.toggle(cursor)
+            return .handled
+        }
+        .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAll() }
+        .onExitCommand { model.selection = [] }
+        .accessibilityIdentifier("recentlydeleted.grid")
+    }
+}
+
+/// A bin that cannot be read is not an empty one.
+private struct RecentlyDeletedFailedView: View {
+    let message: String
+    let onRetry: () async -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Could Not Load Recently Deleted", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") { Task { await onRetry() } }
+                .accessibilityIdentifier("recentlydeleted.tryagain")
+        }
+        .accessibilityIdentifier("recentlydeleted.failed")
     }
 }
 
@@ -134,12 +211,13 @@ struct RecentlyDeletedView: View {
 struct RecycleItemCell: View {
     let item: RecycleItem
     let isSelected: Bool
+    let hasCursor: Bool
     let client: PhotosCoreClient
 
     @State private var image: NSImage?
     @State private var didFail = false
 
-    private static let side: CGFloat = 150
+    static let side: CGFloat = 150
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -176,7 +254,14 @@ struct RecycleItemCell: View {
                 .foregroundStyle(.secondary)
                 .frame(width: Self.side, alignment: .leading)
         }
+        .overlay {
+            if hasCursor { RoundedRectangle(cornerRadius: 8).strokeBorder(.secondary, lineWidth: 1).padding(-4) }
+        }
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.mediaKind == .video ? "Video \(item.filename)" : item.filename)
+        .accessibilityValue("Deleted \(Self.deletedDateText(item.deletedAt))")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("recentlydeleted.cell")
         .task(id: item.recyclePath) { await loadThumbnail() }
     }

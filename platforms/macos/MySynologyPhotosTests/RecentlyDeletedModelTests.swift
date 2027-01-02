@@ -38,7 +38,106 @@ struct RecentlyDeletedModelTests {
         let (model, fake) = makeModel([])
         fake.fetchRecentlyDeletedResult = .failure(.Auth(message: "expired"))
         await model.load()
-        #expect(model.errorMessage != nil)
+        #expect(model.loadError == CoreError.Auth(message: "expired").userMessage)
+        #expect(!model.isBusy)
+    }
+
+    @Test func aFailedReloadKeepsTheListAndTheNextOneClearsTheError() async {
+        let (model, fake) = makeModel([item("a")])
+        await model.load()
+        fake.fetchRecentlyDeletedResult = .failure(.Network(message: "off"))
+        await model.load()
+        #expect(model.items.count == 1 && model.loadError != nil)
+        fake.fetchRecentlyDeletedResult = nil
+        await model.load()
+        #expect(model.loadError == nil)
+    }
+
+    /// The view asks for a load each time it opens, also while one runs.
+    @Test func aLoadAskedForMeanwhileReadsTheBinOnceMore() async {
+        let (model, fake) = makeModel([item("a")])
+        let gate = Gate()
+        fake.onFetchRecentlyDeleted = { await gate.pass() }
+        let first = Task { await model.load() }
+        await waitUntil { gate.isWaiting }
+        await model.load()
+        gate.open()
+        await first.value
+        #expect(fake.fetchRecentlyDeletedCallCount == 2)
+        #expect(!model.isBusy)
+    }
+
+    @Test func actionsAreOffWhileTheListLoads() async {
+        let (model, fake) = makeModel([item("a")])
+        await model.load()
+        model.selection = ["a"]
+        let gate = Gate()
+        fake.onFetchRecentlyDeleted = { await gate.pass() }
+        let load = Task { await model.load() }
+        await waitUntil { gate.isWaiting }
+        #expect(model.isBusy)
+        model.requestEmpty()
+        #expect(!model.isShowingEmptyConfirm)
+        // Opens the gate by itself, so a restore that does run cannot hang here.
+        gate.open()
+        await model.restoreSelected()
+        #expect(fake.restoreRecentlyDeletedCallCount == 0)
+        await load.value
+    }
+
+    /// The user already said yes, so that delete waits for the load.
+    @Test func aConfirmedDeleteWaitsForTheLoadBehindTheQuestion() async {
+        let (model, fake) = makeModel([item("a")])
+        await model.load()
+        model.selection = ["a"]
+        model.requestEmpty()
+        let gate = Gate()
+        fake.onFetchRecentlyDeleted = { await gate.pass() }
+        let load = Task { await model.load() }
+        await waitUntil { gate.isWaiting }
+        let confirm = Task { await model.confirmEmpty() }
+        await waitUntil { !model.isShowingEmptyConfirm }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(fake.emptyRecentlyDeletedCallCount == 0)
+        gate.open()
+        await load.value
+        await confirm.value
+        #expect(fake.lastEmptyRecentlyDeletedPaths == ["a"])
+    }
+
+    /// The same path can be a file of the next account.
+    @Test func aQuestionOfOneAccountDeletesNothingForTheNext() async {
+        let fake = FakePhotosCore(), client = PhotosCoreClient(core: fake)
+        fake.recentlyDeleted = [item("a")]
+        let model = RecentlyDeletedModel(client: client)
+        await model.load()
+        model.selection = ["a"]
+        model.requestEmpty()
+        client.sessionWatch.advance()
+        await model.confirmEmpty()
+        #expect(fake.emptyRecentlyDeletedCallCount == 0)
+    }
+
+    @Test func aListOfTheLastAccountIsNotShown() async {
+        let fake = FakePhotosCore(), client = PhotosCoreClient(core: fake)
+        fake.recentlyDeleted = [item("a")]
+        fake.onFetchRecentlyDeleted = { client.sessionWatch.advance() }
+        let model = RecentlyDeletedModel(client: client)
+        await model.load()
+        #expect(model.items.isEmpty && !model.isBusy)
+    }
+
+    @Test func arrowKeysStayInTheGrid() async {
+        let (model, _) = makeModel(["a", "b", "c", "d", "e"].map { item($0) })
+        await model.load()
+        #expect(model.neighbor(of: nil, .down, columns: 3) == "a")
+        #expect(model.neighbor(of: "a", .right, columns: 3) == "b")
+        #expect(model.neighbor(of: "a", .left, columns: 3) == "a")
+        #expect(model.neighbor(of: "b", .down, columns: 3) == "e")
+        #expect(model.neighbor(of: "c", .down, columns: 3) == "c")
+        #expect(model.neighbor(of: "e", .up, columns: 3) == "b")
+        model.selectAll()
+        #expect(model.selectedCount == 5)
     }
 
     @Test func loadDropsSelectionForVanishedPaths() async {

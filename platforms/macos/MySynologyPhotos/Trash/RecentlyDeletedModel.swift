@@ -35,15 +35,22 @@ final class RecentlyDeletedModel {
     /// loaded yet" (show a spinner) apart from "loaded and genuinely empty"
     /// (show the empty state).
     private(set) var hasLoaded = false
-    private(set) var isLoading = false
+    /// A load or an action runs. Only one does at a time.
+    private(set) var isBusy = false
+    /// Why the list could not be read. What was read before stays on screen.
+    private(set) var loadError: String?
+    /// The bin may hold more than one load reads.
+    var isTruncated: Bool { items.count >= maxItems }
+    @ObservationIgnored private var loadAgain = false
+    /// Callers that wait until nothing runs.
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
 
     /// The selected entries, by `recyclePath`. A plain set the view toggles;
     /// `selectedPaths` reads it back in display order for a deterministic
     /// argument list to the core.
     var selection: Set<String> = []
 
-    /// Surfaced to the view when a load or action throws. Nil while there is
-    /// nothing to report.
+    /// Why an action failed. Nil while there is nothing to report.
     var errorMessage: String?
 
     // MARK: - Permanent-delete (empty) confirm state
@@ -53,6 +60,9 @@ final class RecentlyDeletedModel {
     var isShowingEmptyConfirm = false
     private(set) var pendingEmptyPaths: [String] = []
     var pendingEmptyCount: Int { pendingEmptyPaths.count }
+    /// The sign in the question belongs to: the same path can be a file of the
+    /// next account.
+    @ObservationIgnored private var pendingEpoch = 0
 
     init(client: PhotosCoreClient, pageSize: UInt32 = 200, maxItems: Int = 10_000) {
         self.client = client
@@ -73,27 +83,65 @@ final class RecentlyDeletedModel {
 
     /// (Re)loads the whole recycle bin, paging until a short page. Drops any
     /// selection whose entry is no longer present (e.g. it was restored or
-    /// permanently deleted on another client since the last load).
+    /// permanently deleted on another client since the last load). While
+    /// something else runs, the bin is read once more at the end of that.
     func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            var collected: [RecycleItem] = []
-            var offset: UInt32 = 0
-            while true {
-                let page = try await client.fetchRecentlyDeleted(offset: offset, limit: pageSize)
-                collected.append(contentsOf: page)
-                if page.count < Int(pageSize) { break }
-                if collected.count >= maxItems { break }
-                offset += pageSize
-            }
-            items = collected
-            errorMessage = nil
-            selection.formIntersection(Set(items.map(\.recyclePath)))
-        } catch {
-            errorMessage = (error as? CoreError)?.userMessage ?? "Could not load Recently Deleted."
+        guard !isBusy else {
+            loadAgain = true
+            return
         }
-        hasLoaded = true
+        isBusy = true
+        await readAndFinish(in: client.sessionWatch.epoch)
+    }
+
+    /// Reads the bin and ends the turn.
+    private func readAndFinish(in epoch: Int) async {
+        repeat {
+            loadAgain = false
+            do {
+                let read = try await readAll()
+                guard epoch == client.sessionWatch.epoch else { break }
+                items = read
+                loadError = nil
+                selection.formIntersection(Set(items.map(\.recyclePath)))
+            } catch {
+                guard epoch == client.sessionWatch.epoch else { break }
+                loadError = (error as? CoreError)?.userMessage ?? "Could not load Recently Deleted."
+            }
+            hasLoaded = true
+        } while loadAgain
+        loadAgain = false
+        isBusy = false
+        let callers = waiting
+        waiting = []
+        callers.forEach { $0.resume() }
+    }
+
+    private func readAll() async throws -> [RecycleItem] {
+        var collected: [RecycleItem] = []
+        while collected.count < maxItems {
+            let page = try await client.fetchRecentlyDeleted(offset: UInt32(collected.count), limit: pageSize)
+            collected.append(contentsOf: page)
+            if page.count < Int(pageSize) { break }
+        }
+        return collected
+    }
+
+    /// Runs an action, then reads the bin again whatever happened: the core
+    /// stops at the first failing path, after earlier ones already went, and a
+    /// retry must not send those again. False when the user signed out.
+    private func run(_ paths: [String], failed: String, _ action: () async throws -> Void) async -> Bool {
+        let epoch = client.sessionWatch.epoch
+        isBusy = true
+        errorMessage = nil
+        do {
+            try await action()
+            selection.subtract(paths)
+        } catch {
+            if epoch == client.sessionWatch.epoch { errorMessage = (error as? CoreError)?.userMessage ?? failed }
+        }
+        await readAndFinish(in: epoch)
+        return epoch == client.sessionWatch.epoch
     }
 
     // MARK: - Selection
@@ -107,7 +155,26 @@ final class RecentlyDeletedModel {
         }
     }
 
+    func selectAll() { selection = Set(items.map(\.recyclePath)) }
+
     func isSelected(_ recyclePath: String) -> Bool { selection.contains(recyclePath) }
+
+    enum Move { case left, right, up, down }
+
+    /// Where an arrow key goes in a grid with this many columns. Starts at the
+    /// first entry, and stays when there is nothing in that direction.
+    func neighbor(of recyclePath: String?, _ move: Move, columns: Int) -> String? {
+        guard let recyclePath, let at = items.firstIndex(where: { $0.recyclePath == recyclePath }) else {
+            return items.first?.recyclePath
+        }
+        let step = switch move {
+        case .left: -1
+        case .right: 1
+        case .up: -columns
+        case .down: columns
+        }
+        return items.indices.contains(at + step) ? items[at + step].recyclePath : recyclePath
+    }
 
     /// Prepares the selection for a context menu action on `recyclePath`,
     /// matching the Finder and Apple Photos: a right click on a selected entry
@@ -120,6 +187,7 @@ final class RecentlyDeletedModel {
     /// Context menu Restore on `recyclePath`: targets that entry (or the whole
     /// selection if it is part of it), then restores.
     func restoreFromContextMenu(_ recyclePath: String, onDone: () async -> Void = {}) async {
+        guard !isBusy else { return }
         selectForContextMenu(recyclePath)
         await restoreSelected(onDone: onDone)
     }
@@ -127,33 +195,23 @@ final class RecentlyDeletedModel {
     /// Context menu Delete Permanently on `recyclePath`: same targeting, then
     /// raises the usual confirm (never deletes directly).
     func requestEmptyFromContextMenu(_ recyclePath: String) {
+        guard !isBusy else { return }
         selectForContextMenu(recyclePath)
         requestEmpty()
     }
 
     // MARK: - Restore (no confirm: fully reversible, non-destructive)
 
-    /// Restores the selected entries back into the library, reloads the
-    /// recycle bin so the restored rows leave it, then runs `onDone` (the
-    /// library refresh) on success. A no-op on an empty selection.
+    /// Restores the selected entries back into the library, then runs `onDone`
+    /// (the library refresh), also after an error: some may have come back. A
+    /// no-op on an empty selection.
     func restoreSelected(onDone: () async -> Void = {}) async {
         let paths = selectedPaths
-        guard !paths.isEmpty else { return }
-        do {
+        guard !paths.isEmpty, !isBusy else { return }
+        let isCurrent = await run(paths, failed: "Could not restore the selected items.") {
             try await client.restoreRecentlyDeleted(recyclePaths: paths)
-            selection.removeAll()
-            await load()
-            await onDone()
-        } catch {
-            let message = (error as? CoreError)?.userMessage ?? "Could not restore the selected items."
-            // The core stops at the first failing path, after earlier ones
-            // already moved. Reload so those rows leave the list (a retry must
-            // not resend them), and refresh the library for the ones that
-            // came back. `load` clears the message, so set it afterwards.
-            await load()
-            await onDone()
-            errorMessage = message
         }
+        if isCurrent { await onDone() }
     }
 
     // MARK: - Permanent delete (gated, always confirmed)
@@ -162,8 +220,9 @@ final class RecentlyDeletedModel {
     /// confirm. Does NOT call the core. A no-op on an empty selection.
     func requestEmpty() {
         let paths = selectedPaths
-        guard !paths.isEmpty else { return }
+        guard !paths.isEmpty, !isBusy else { return }
         pendingEmptyPaths = paths
+        pendingEpoch = client.sessionWatch.epoch
         isShowingEmptyConfirm = true
     }
 
@@ -171,19 +230,16 @@ final class RecentlyDeletedModel {
     /// `emptyRecentlyDeleted`. Clears the confirm, deletes, then reloads the
     /// recycle bin so the removed rows disappear.
     func confirmEmpty() async {
-        let paths = pendingEmptyPaths
+        let paths = pendingEmptyPaths, epoch = pendingEpoch
         isShowingEmptyConfirm = false
         pendingEmptyPaths = []
         guard !paths.isEmpty else { return }
-        do {
+        // The list can load again behind the question. The user said yes, so
+        // the delete waits for that.
+        while isBusy { await withCheckedContinuation { waiting.append($0) } }
+        guard epoch == client.sessionWatch.epoch else { return }
+        _ = await run(paths, failed: "Could not permanently delete the selected items.") {
             try await client.emptyRecentlyDeleted(recyclePaths: paths)
-            selection.removeAll()
-            await load()
-        } catch {
-            let message = (error as? CoreError)?.userMessage ?? "Could not permanently delete the selected items."
-            // Partial progress: rows already deleted must leave the list.
-            await load()
-            errorMessage = message
         }
     }
 
