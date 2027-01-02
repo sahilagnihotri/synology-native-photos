@@ -84,6 +84,10 @@ Found in the second round of 2027-01-02 (notes in `agent-notes/`):
   square crop can be one pixel off when the long side is over 8192 pixels. Retry on a
   broken video reads the same cached file again. Not checked: whether Clear Cache can
   disturb a video that plays. `PhotoEditorView.init(asset:)` can go if nobody uses it.
+- [ ] MAC-34 (low, text only): when a filtered Select All is refused because a sync runs
+  (`76763f2`), the app says that the list changed. Better: "A sync is running, so nothing
+  was done. Wait until the sync is done, then select again." `ActionStatus.load` needs a
+  message that `RootView` can set while `client.indexWatch.mark` is nil.
 - [ ] MAC-33 (after 1.1.0): swipe between photos in the viewer and the larger info panel are
   written and wait in the scratch folder of the session (stages `s6` and `s7`). Their
   tests were not seen failing. Also missing: a dial to straighten a photo.
