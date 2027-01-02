@@ -219,4 +219,20 @@ struct CrawlProgressModelTests {
         #expect(fake.reconcileDeltaCallCount == 1)
         #expect(model.failure == nil)
     }
+
+    @Test func aSharedSpaceThatIsOffSaysSo() async {
+        for (space, text, isOff) in [
+            (Space.shared, "browse failed with error code 801", true),
+            (.shared, "browse failed with error code 105", false),
+            (.personal, "browse failed with error code 801", false),
+        ] {
+            let fake = FakePhotosCore()
+            fake.crawlFinal[space] = progress(space, 9, complete: true)
+            let model = CrawlProgressModel(client: PhotosCoreClient(core: fake))
+            await model.startCrawl(space: space)
+            fake.reconcileResult = .failure(.UnexpectedResponse(message: text))
+            await model.reconcile(space: space)
+            #expect(model.refreshFailure?.hasPrefix("Shared Space is turned off on your NAS") == isOff)
+        }
+    }
 }

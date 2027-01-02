@@ -139,7 +139,7 @@ final class CrawlProgressModel {
             apply(progress)
             failure = nil
         case .failure(let error):
-            failure = Self.message(for: error)
+            failure = Self.message(for: error, space: space)
         }
     }
 
@@ -158,7 +158,7 @@ final class CrawlProgressModel {
         } catch {
             guard isShown(space, epoch) else { return }
             isComplete = false
-            failure = Self.message(for: error)
+            failure = Self.message(for: error, space: space)
         }
     }
 
@@ -200,7 +200,14 @@ final class CrawlProgressModel {
     /// anything sensitive, see `CoreError+Swift.swift`); falls back to a
     /// generic message for anything else so nothing internal ever reaches
     /// the screen.
-    private static func message(for error: Error) -> String {
+    ///
+    /// Synology Photos answers 801 to every Shared Space call while that space
+    /// is off or closed to this user. Same text as on Windows.
+    private static func message(for error: Error, space: Space) -> String {
+        if space == .shared, case CoreError.UnexpectedResponse(let message) = error, message.hasSuffix(" 801") {
+            return "Shared Space is turned off on your NAS, or your account has no access to it. "
+                + "An administrator can turn it on in Synology Photos, under Settings, Shared Space."
+        }
         if let coreError = error as? CoreError { return coreError.userMessage }
         return "Could not load your library."
     }
