@@ -171,6 +171,61 @@ struct PhotoEditorModelTests {
         #expect(quit(model, firstButton: false) == (.terminateNow, ["Keep Editing"]))
     }
 
+    /// After a lost session the editor is not on screen, but Quit would still
+    /// drop its edits. Nothing else may wait for it.
+    @Test func quittingAlsoAsksForAnEditorThatIsNotOnScreen() async {
+        // Set only without an `await`: other tests look at it too.
+        let before = EditorQuitGuard.keptEditors
+        let (untouched, _) = makeModel()
+        untouched.setSourceImage(makeImage())
+        EditorQuitGuard.keptEditors = { [untouched] }
+        #expect(quit(nil, firstButton: true) == (.terminateNow, []))
+        let (edited, _) = makeModel()
+        edited.setSourceImage(makeImage())
+        edited.rotateRight()
+        EditorQuitGuard.keptEditors = { [untouched, edited] }
+        #expect(quit(nil, firstButton: true) == (.terminateCancel, ["Keep Editing"]))
+        #expect(quit(untouched, firstButton: false) == (.terminateNow, ["Keep Editing"]))
+
+        let open = EditorQuitGuard.openEditor
+        EditorQuitGuard.openEditor = nil
+        #expect(EditorQuitGuard.mayCloseEditor())
+        EditorQuitGuard.openEditor = open
+        #expect(!edited.isAskingToDiscard)
+
+        EditorQuitGuard.keptEditors = before
+
+        var reply: NSApplication.TerminateReply?
+        _ = await duringASave { saving in
+            EditorQuitGuard.keptEditors = { [saving] }
+            reply = self.quit(nil, firstButton: false).reply
+            EditorQuitGuard.keptEditors = before
+        }
+        #expect(reply == .terminateCancel)
+    }
+
+    /// Another sign in while the photo is still being rendered: it must not
+    /// land in that account, and the edits stay.
+    @Test func anEditIsNotUploadedAfterAnotherSignIn() async {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        let model = PhotoEditorModel(
+            asset: makeAsset(filename: "sunset.HEIC"), space: .personal, client: client,
+            originalCache: OriginalImageCache(
+                cacheDir: FileManager.default.temporaryDirectory.appendingPathComponent("editor-unused"),
+                ramLimitBytes: 0, diskLimitBytes: 0),
+            render: { _, _, _ in
+                client.sessionWatch.advance()
+                return Data([1])
+            })
+        model.setSourceImage(makeImage())
+        model.rotateRight()
+        await model.save { }
+        #expect(fake.saveEditedPhotoCallCount == 0)
+        #expect(model.saveFailureMessage != nil)
+        #expect(model.hasUnsavedEdits)
+    }
+
     /// The test host is the real app, so this is its real delegate.
     @Test func theAppUsesTheQuitGuard() {
         #expect(EditorQuitGuard.isInstalled)
@@ -536,6 +591,48 @@ struct PhotoEditorSourceLoadTests {
             == ["Free", "Original", "Square", "4:3", "3:2", "16:9", "3:4", "2:3", "9:16"])
     }
 
+    /// The editor comes back after a sign in, with its edits. Another load
+    /// could fail, and would look like a failed save.
+    @MainActor
+    @Test func anEditorShownAgainDoesNotLoadItsPhotoAgain() async throws {
+        let src = FileManager.default.temporaryDirectory.appendingPathComponent("editor-again-\(UUID()).png")
+        let dest = try #require(CGImageDestinationCreateWithURL(
+            src as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try pixelImage(Array(repeating: Array(repeating: 255, count: 64), count: 48)), nil)
+        #expect(CGImageDestinationFinalize(dest))
+        let (model, fake, cache, dir) = editor(asset(), src: src.path)
+        let before = EditorQuitGuard.openEditor
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+            EditorQuitGuard.openEditor = before
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: src)
+        }
+        await model.load()
+        model.rotateRight()
+        await cache.clear()
+        fake.downloadResult = .failure(.Network(message: "gone"))
+        let host = NSHostingView(rootView: PhotoEditorView(model: model, onClose: {}, onSaved: {}))
+        window.contentView = host
+        window.orderFront(nil)
+        // The photo is drawn only after the view is done with loading.
+        func isShown() -> Bool {
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh * 2 / 5)
+            return (color?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.5
+        }
+        await waitUntil { isShown() }
+        #expect(isShown())
+        #expect(model.state == .ready)
+        #expect(model.rotationSteps == 1)
+        #expect(fake.downloadOriginalCallCount == 1)
+    }
+
     /// The real editor in a window: an arrow key on a corner keeps the shape.
     @MainActor
     @Test func theFrameOnScreenKeepsItsShape() async throws {
@@ -745,10 +842,10 @@ struct PhotoEditorSourceLoadTests {
                 return (color?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.5
             }
         }
-        for _ in 0..<500 where sides() != [false, true] { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { sides() == [false, true] }
         #expect(sides() == [false, true])
         model.flip()
-        for _ in 0..<500 where sides() != [true, false] { try await Task.sleep(for: .milliseconds(10)) }
+        await waitUntil { sides() == [true, false] }
         #expect(sides() == [true, false])
     }
 

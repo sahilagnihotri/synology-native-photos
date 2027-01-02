@@ -249,9 +249,10 @@ struct PhotoEditorView: View {
 
     // MARK: - Loading + preview
 
-    /// Opens the photo, first time or again after a failure.
+    /// Opens the photo, first time or again after a failure. An editor that is
+    /// back after a sign in has its photo already.
     private func load() async {
-        await model.load()
+        if model.sourceImage == nil { await model.load() }
         await updatePreview()
     }
 

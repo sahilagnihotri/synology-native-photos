@@ -214,9 +214,11 @@ final class PhotoEditorModel {
         guard canEdit else { return }
         state = .saving
         let filename = Self.editedFilename(originalFilename: asset.filename, date: now())
+        // Another account may have signed in by the time the photo is rendered.
+        let epoch = client.sessionWatch.epoch
         do {
             let jpeg = try await (render ?? renderOriginal)(rotationSteps, isFlipped, normalizedCrop)
-            try await client.saveEditedPhoto(filename: filename, jpeg: jpeg)
+            try await client.saveEditedPhoto(filename: filename, jpeg: jpeg, epoch: epoch)
             state = .saved
             await onSaved()
         } catch {
@@ -270,13 +272,17 @@ final class PhotoEditorModel {
     }
 }
 
-/// Asks before Quit drops the edits of an open editor.
+/// Asks before Quit drops the edits of an editor.
 @MainActor
 final class EditorQuitGuard: NSObject, NSApplicationDelegate {
     /// The editor on screen, if any.
     static weak var openEditor: PhotoEditorModel?
 
-    /// For whatever would take the editor away. False while it saves, and when
+    /// Editors that are not on screen now, but whose edits still exist.
+    static var keptEditors: () -> [PhotoEditorModel] = { [] }
+
+    /// For whatever would take the editor away. Only the one on screen counts,
+    /// because no other could show its question. False while it saves, and when
     /// it has unsaved edits, which then raises its question.
     static func mayCloseEditor() -> Bool { openEditor?.requestClose() ?? true }
 
@@ -297,12 +303,14 @@ final class EditorQuitGuard: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let editor = Self.openEditor else { return .terminateNow }
+        let editors = [Self.openEditor].compactMap { $0 } + Self.keptEditors()
+        guard let editor = editors.first(where: { $0.state == .saving || $0.hasUnsavedEdits }) else {
+            return .terminateNow
+        }
         if editor.state == .saving {
             _ = ask("The edited photo is still being saved.", "Quit again when it is done.", ["OK"])
             return .terminateCancel
         }
-        guard editor.hasUnsavedEdits else { return .terminateNow }
         let keep = ask(
             "Quit without saving your changes?", PhotoEditorModel.discardText, ["Keep Editing", "Discard and Quit"])
         return keep ? .terminateCancel : .terminateNow

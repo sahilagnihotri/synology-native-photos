@@ -104,6 +104,11 @@ struct AssetInfoFormatterTests {
         #expect(!(text ?? "").isEmpty)
     }
 
+    /// More than `Int64` holds, which would end the app.
+    @Test func anImpossibleFileSizeIsStillText() {
+        #expect(AssetInfoFormatter.fileSize(.max) == AssetInfoFormatter.fileSize(UInt64(Int64.max)))
+    }
+
     @Test func fileSizeIsNilWhenMissingOrZero() {
         #expect(AssetInfoFormatter.fileSize(nil) == nil)
         #expect(AssetInfoFormatter.fileSize(0) == nil)
@@ -201,6 +206,18 @@ struct AssetInfoFormatterTests {
         // A present-but-unparseable value is still information: show it raw
         // rather than dropping the row.
         #expect(AssetInfoFormatter.videoDuration("PT2S") == "PT2S")
+    }
+
+    /// `Int(_:)` of any of these would end the app.
+    @Test(arguments: ["inf", "-inf", "nan", "1e300", "1e400", "1e19", "1000000000001"])
+    func anImpossibleVideoLengthOrFrameRateIsHidden(raw: String) {
+        #expect(AssetInfoFormatter.videoDuration(raw) == nil)
+        #expect(AssetInfoFormatter.videoFramerate(raw) == nil)
+    }
+
+    @Test func theLongestLengthAndHighestFrameRateStillShow() {
+        #expect(AssetInfoFormatter.videoDuration("1e12") == "277777:46:40")
+        #expect(AssetInfoFormatter.videoFramerate("1e6") == "1000000 fps")
     }
 
     // MARK: videoFramerate

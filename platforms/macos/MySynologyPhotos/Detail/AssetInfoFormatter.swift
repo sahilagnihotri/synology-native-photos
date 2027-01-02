@@ -54,7 +54,7 @@ enum AssetInfoFormatter {
     /// on Apple platforms) rather than a hand-rolled KB/MB table.
     static func fileSize(_ bytes: UInt64?) -> String? {
         guard let bytes, bytes > 0 else { return nil }
-        return Self.byteFormatter.string(fromByteCount: Int64(bytes))
+        return Self.byteFormatter.string(fromByteCount: Int64(clamping: bytes))
     }
 
     /// Trims a raw NAS string field to a display value, or `nil` when it is
@@ -79,16 +79,21 @@ enum AssetInfoFormatter {
             + String(repeating: "☆", count: maxStars - filled)
     }
 
+    /// The values the NAS sends are not checked, and `Int(_:)` ends the app for
+    /// one that is not finite or does not fit. Nothing real is above these.
+    private static let longestMilliseconds = 1e12
+    private static let highestFramerate = 1e6
+
     /// Formats a raw video duration (the NAS's `video_meta.duration`, a
     /// millisecond count carried as a string) as "m:ss", or "h:mm:ss" once
-    /// past an hour. Returns `nil` for an empty or non-positive value so the
-    /// row is hidden, and falls back to the trimmed raw string when the value
+    /// past an hour. Returns `nil` for an empty, non-positive or impossible
+    /// value so the row is hidden, and falls back to the trimmed raw string when the value
     /// is present but does not parse as a number, rather than dropping
     /// information the panel could still surface with its "Duration" label.
     static func videoDuration(_ raw: String) -> String? {
         guard let text = presentText(raw) else { return nil }
         guard let milliseconds = Double(text) else { return text }
-        guard milliseconds > 0 else { return nil }
+        guard milliseconds > 0, milliseconds <= longestMilliseconds else { return nil }
         let totalSeconds = Int((milliseconds / 1000).rounded())
         let hours = totalSeconds / 3600
         let minutes = (totalSeconds % 3600) / 60
@@ -100,13 +105,13 @@ enum AssetInfoFormatter {
     }
 
     /// Formats a raw video frame rate (e.g. "29.97" or "50.0") rounded to a
-    /// whole number with a " fps" suffix. Returns `nil` for an empty or
-    /// non-positive value, and the trimmed raw string for a present but
+    /// whole number with a " fps" suffix. Returns `nil` for an empty,
+    /// non-positive or impossible value, and the trimmed raw string for a present but
     /// non-numeric value (same fail-open reasoning as `videoDuration`).
     static func videoFramerate(_ raw: String) -> String? {
         guard let text = presentText(raw) else { return nil }
         guard let value = Double(text) else { return text }
-        guard value > 0 else { return nil }
+        guard value > 0, value <= highestFramerate else { return nil }
         return "\(Int(value.rounded())) fps"
     }
 

@@ -184,8 +184,7 @@ struct DetailViewerKeyTests {
     @Test func plusAndMinusZoomThePhotoOnScreen() async throws {
         let viewer = try await ViewerHarness.photos(1)
         defer { viewer.close() }
-        try await viewer.wait { viewer.find(ZoomableImageScrollView.self) != nil }
-        try await viewer.settle()
+        try await viewer.wait { viewer.find(ZoomableImageScrollView.self)?.imageView.image != nil }
         let scroll = try #require(viewer.find(ZoomableImageScrollView.self))
         try await viewer.press("+", 0x18)
         try await viewer.wait { abs(scroll.magnification - 1.25) < 0.001 }
@@ -211,7 +210,6 @@ struct DetailViewerKeyTests {
     @Test func spaceClosesAPhotoButNotWhileItIsStillHeld() async throws {
         let viewer = try await ViewerHarness.photos(1)
         defer { viewer.close() }
-        try await viewer.settle()
         try await viewer.press(" ", KeyCode.space, repeated: true)
         #expect(viewer.shown.closed == 0)
         try await viewer.press(" ", KeyCode.space)
