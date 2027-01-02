@@ -108,5 +108,5 @@ final class ActionStatus {
         return assets.isEmpty ? nil : assets
     }
 
-    static func items(_ count: Int) -> String { count == 1 ? "1 item" : "\(count.formatted()) items" }
+    nonisolated static func items(_ count: Int) -> String { count == 1 ? "1 item" : "\(count.formatted()) items" }
 }

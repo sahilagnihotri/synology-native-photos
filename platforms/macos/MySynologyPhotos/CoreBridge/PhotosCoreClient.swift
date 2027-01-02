@@ -118,6 +118,27 @@ actor PhotosCoreClient {
         try await remote { try await core.recycleThumbnail(recyclePath: recyclePath, size: size) }
     }
 
+    // MARK: - Albums and favorites (Personal space only)
+
+    // A long list goes out in parts, so after an error a part may be done.
+
+    func createAlbum(name: String) async throws -> Album {
+        try await remote { try await core.createAlbum(name: name) }
+    }
+    func addToAlbum(albumId: Int64, assetIds: [Int64]) async throws {
+        try await remote { try await core.addToAlbum(albumId: albumId, assetIds: assetIds) }
+    }
+    func removeFromAlbum(albumId: Int64, assetIds: [Int64]) async throws {
+        try await remote { try await core.removeFromAlbum(albumId: albumId, assetIds: assetIds) }
+    }
+    /// The photos in it stay in the library.
+    func deleteAlbum(albumId: Int64) async throws {
+        try await remote { try await core.deleteAlbum(albumId: albumId) }
+    }
+    func setFavorite(assetIds: [Int64], favorite: Bool) async throws {
+        try await remote { try await core.setFavorite(assetIds: assetIds, favorite: favorite) }
+    }
+
     // MARK: - Discovery browse
 
     func fetchPeople(offset: UInt32, limit: UInt32) async throws -> [Person] {

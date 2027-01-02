@@ -21,6 +21,8 @@ struct LibraryCommandActions {
     var zoomOut: (() -> Void)?
     var toggleInfo: (() -> Void)?
     var toggleSidebar: (() -> Void)?
+    var newAlbum: (() -> Void)?
+    var photos = PhotoActions()
 }
 
 /// Pure availability decision behind the menu items, split out of the SwiftUI
@@ -89,6 +91,12 @@ struct LibraryCommands: Commands {
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(actions?.undoDelete == nil)
         }
+
+        CommandGroup(after: .newItem) {
+            Button("New Album...") { actions?.newAlbum?() }
+                .disabled(actions?.newAlbum == nil)
+        }
+        CommandMenu("Photos") { PhotoActionItems(actions: actions?.photos ?? PhotoActions(), hidesUnavailable: false) }
 
         // View: the sidebar toggle drives our own column-visibility state
         // (replacing the stock one so the menu item and any toolbar toggle
