@@ -25,7 +25,7 @@ Findings of `round-review`, each a fix before this round counts as done:
 | --- | --- | --- | --- |
 | RR-1 | A quit during a sign out leaves the originals and thumbnails of the old account on disk (from `7f9288e`) | core | in-progress |
 | RR-2 | The editor does not pass the session, so an edit can go to another account (`8de54ca` is not connected) | mac-viewer, then mac-session | in-progress |
-| RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | queued |
+| RR-3 | A photo that comes back stays missing from an opened map marker (`efa330d`) | dotnet | awaiting-verification (`c8f1333`) |
 | RR-4 | A large sync can shrink a selection without a word (`a763ccd`) | mac-grid | queued |
 | RR-5 | Select All with a filter, during a sync, can take a photo that was not on screen (older than this round, touches delete) | mac-grid | queued |
 | RR-6 | A slow sign out can wipe the caches of the person who signs in next | mac-session | queued |
