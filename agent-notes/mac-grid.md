@@ -51,7 +51,7 @@
 * AppKit leaves a photo without a file promise out of the drag and says nothing. After Select All
   in a large library only the loaded photos reached the folder.
 * A drag now starts only when every dragged photo is loaded. If not, `onDragRefused` is called.
-  RootView has to show `PhotoGridController.dragRefusedMessage` as a notice. Asking loads no pages.
+  RootView shows `PhotoGridController.dragRefusedMessage` as a notice. Asking loads no pages.
 * Not checked: when AppKit asks. A drag with made up mouse events never reached
   `canDragItemsAt`, and the header does not say. Check by hand that a plain click on a photo after
   Select All shows no notice, and that one drag shows one.

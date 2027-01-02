@@ -839,6 +839,7 @@ struct LibraryView: View {
         controller.onDeleteRequested = { _ in requestDeleteSelected() }
         controller.photoMenuItems = { photoActions.menuItems() }
         controller.onSelectionLost = { collections.status.notice = PhotoGridController.selectionLostMessage }
+        controller.onDragRefused = { collections.status.notice = PhotoGridController.dragRefusedMessage }
         controller.onSelectAllFailed = { collections.status.errorMessage = ActionStatus.selectAllFailedMessage }
         // Cmd-Z undoes the most recent delete, restoring those photos from
         // the recycle bin. A safe no-op when there is nothing to undo.
