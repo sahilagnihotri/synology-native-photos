@@ -4,6 +4,13 @@ Completed work with commit hashes. Newest at top.
 
 ## Session 2027-01-02: the Mac app gets on par with Windows
 
+- Mac fixes from the last reviews, each test seen failing (full run of 843 tests). Unsaved
+  edits survive a lost session and come back for the same user only, MAC-19 (`1b4b53b`). An
+  edited photo never goes to another account (`ae15038`). Flip in the editor (`72141a3`).
+  Select All stays complete over a large sync (`034f339`). One decode per photo and size
+  (`d9e3951`), a held Space does not reopen a photo (`2bd6ab0`), the viewer leaves the keys
+  to the search field (`6d5ffce`), one cache key for originals everywhere (`e7d149d`).
+- The Mac unit run hung now and then because a drag test showed a real alert (`c2fd140`).
 - Mac files and settings (802 tests, each new one seen failing): Clear Cache does not end
   a load, MAC-20 (`201d7d8`). Save a Copy uses the cached original when it is the right
   and complete one, and takes no file away from others, MAC-11 and MAC-12 (`6969415`,

@@ -41,8 +41,6 @@ What is in flight is in `tasks.md`, what is done in `Fixed.md`. Open:
   cluster after a delete, the question before a sign out. Also no UI test for the album dialogs, the banner and the folder panel.
 - [ ] MAC-17 (low): a Refresh or an undo in one space waits while the other space
   is imported, which can take long the first time. The core allows one at a time.
-- [ ] MAC-19 (low): a session that is lost while the editor is open drops the
-  unsaved edits without a question. The sign in screen takes the place of the library.
 
 Found in the second round of 2027-01-02 (notes in `agent-notes/`):
 
