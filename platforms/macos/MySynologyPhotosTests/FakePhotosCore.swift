@@ -374,6 +374,7 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     func fetchAssets(space: Space, offset: UInt32, limit: UInt32) throws -> [Asset] {
         onFetchAssets?(Int(offset))
+        if let fetchAssetsError { throw fetchAssetsError }
         let all = assets[space] ?? []
         let start = Int(offset)
         guard start < all.count else { return [] }
@@ -383,6 +384,8 @@ final class FakePhotosCore: PhotosCoreProtocol, @unchecked Sendable {
 
     /// Runs before `fetchAssets` answers, with the offset that is asked for.
     var onFetchAssets: ((Int) -> Void)?
+    /// Makes every page of the local index fail.
+    var fetchAssetsError: CoreError?
 
     /// Makes the count of the local index fail.
     var assetCountError: CoreError?

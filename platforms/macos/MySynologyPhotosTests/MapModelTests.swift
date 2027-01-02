@@ -188,4 +188,16 @@ struct MapModelTests {
         #expect(PhotoMapView.isOtherSet([1, 2], [3]))
         #expect(!PhotoMapView.isOtherSet([1, 2], [3, 2, 1]))
     }
+
+    @Test func afterAnUnclearDeleteTheClusterAsksTheLibrary() async {
+        let fake = FakePhotosCore()
+        let client = PhotosCoreClient(core: fake)
+        let cluster = [asset(id: 1, latitude: 1, longitude: 1), asset(id: 2, latitude: 1, longitude: 1)]
+        fake.locatedAssetsResult = .success([cluster[1], asset(id: 3, latitude: 5, longitude: 5)])
+        #expect(await MapModel.gone(from: cluster, space: .shared, client: client) == [1])
+        #expect(fake.lastLocatedAssetsSpace == .shared)
+        // Not readable: nothing is known to be gone.
+        fake.locatedAssetsResult = .failure(.Storage(message: "locked"))
+        #expect(await MapModel.gone(from: cluster, space: .shared, client: client).isEmpty)
+    }
 }

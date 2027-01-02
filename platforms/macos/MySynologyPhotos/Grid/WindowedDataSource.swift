@@ -87,6 +87,10 @@ final class WindowedDataSource {
     /// a live page would show its spinner forever, because only an answer
     /// makes the source ready, and a local one would look like "No photos".
     private(set) var loadError: String?
+    /// Why photos in the grid stay grey: a page could not be read. `nil` again
+    /// once every page that failed is there.
+    private(set) var pageError: String?
+    @ObservationIgnored private var failedPages: Set<Int> = []
 
     /// The date-section geometry for the current source, or `nil` when the
     /// grid is not date-sectioned (a discovery collection or a live search,
@@ -201,10 +205,14 @@ final class WindowedDataSource {
             if !rows.isEmpty { revision += 1 }
             for (i, asset) in rows.enumerated() { resident[offset + i] = asset }
             markPagesLoaded(coveringOffset: offset, limit: rows.count)
+            failedPages.subtract(pages(from: offset, count: limit))
+            if failedPages.isEmpty, pageError != nil { pageError = nil }
             return rows
         } catch {
             guard asked == generation else { return [] }
             if isLive { loadError = Self.message(for: error) }
+            failedPages.formUnion(pages(from: offset, count: limit))
+            pageError = Self.message(for: error)
             return []
         }
     }
@@ -609,6 +617,8 @@ final class WindowedDataSource {
         isAtEnd = false
         revision += 1
         loadError = nil
+        pageError = nil
+        failedPages.removeAll()
         totalIsStale = false
         resident.removeAll()
         loadedPages.removeAll()
@@ -645,8 +655,19 @@ final class WindowedDataSource {
 
     private func markPagesLoaded(coveringOffset offset: Int, limit: Int) {
         guard limit > 0 else { return }
-        let firstPage = pageIndex(for: offset)
-        let lastPage = pageIndex(for: offset + limit - 1)
-        for page in firstPage...lastPage { loadedPages.insert(page) }
+        loadedPages.formUnion(pages(from: offset, count: limit))
+    }
+
+    private func pages(from offset: Int, count: Int) -> ClosedRange<Int> {
+        pageIndex(for: offset)...pageIndex(for: offset + count - 1)
+    }
+
+    /// For Try Again. Without it only scrolling asks for such a page again.
+    func retryFailedPages() async {
+        let asked = generation
+        for page in failedPages.sorted() {
+            await loadPage(page)
+            guard asked == generation else { return }
+        }
     }
 }

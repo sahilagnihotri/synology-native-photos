@@ -919,4 +919,33 @@ struct WindowedDataSourceTests {
         #expect(ds.residentItem(at: 25) == nil)
         #expect(ds.totalCount == 12)
     }
+
+    @Test func aPageThatCannotBeReadIsToldUntilAllAreThere() async {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<30).map { asset(Int64($0)) }
+        let ds = WindowedDataSource(client: PhotosCoreClient(core: fake), space: .personal, pageSize: 10)
+        await ds.refreshCount()
+        await ds.loadWindow(offset: 0, limit: 10)
+        #expect(ds.pageError == nil)
+
+        fake.fetchAssetsError = .Storage(message: "locked")
+        await ds.loadWindow(offset: 10, limit: 10)
+        await ds.loadWindow(offset: 20, limit: 10)
+        #expect(ds.pageError == "Local storage problem. locked")
+        #expect(ds.totalCount == 30, "the grid stays")
+
+        fake.fetchAssetsError = nil
+        await ds.loadWindow(offset: 10, limit: 10)
+        #expect(ds.pageError != nil, "one page is still missing")
+        await ds.retryFailedPages()
+        #expect(ds.pageError == nil)
+        #expect(ds.residentItem(at: 29) != nil)
+
+        fake.fetchAssetsError = .Storage(message: "locked")
+        await ds.loadWindow(offset: 0, limit: 10)
+        #expect(ds.pageError != nil)
+        fake.fetchAssetsError = nil
+        await ds.setSpace(.shared)
+        #expect(ds.pageError == nil, "it was about another list")
+    }
 }

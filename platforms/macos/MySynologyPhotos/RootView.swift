@@ -387,7 +387,15 @@ struct LibraryView: View {
             ZStack {
                 VStack(spacing: 0) {
                     if isLibraryGridRoute, activeFilter == nil, let message = env.crawl.refreshFailure {
-                        SyncFailedBanner(message: message) { await syncLibrary() }
+                        FailedBanner(text: "Could not check for changes. \(message)", id: "library.syncfailed") {
+                            await syncLibrary()
+                        }
+                    }
+                    if isShowingPhotoGrid, let message = env.dataSource.pageError {
+                        FailedBanner(text: "Some photos could not be loaded. \(message)", id: "library.pagefailed") {
+                            await env.dataSource.retryFailedPages()
+                            await controller.applySnapshot()
+                        }
                     }
                     content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -543,12 +551,17 @@ struct LibraryView: View {
                deleteController.lastDeletedIds.contains(open) { detailIndex = nil }
             if mapClusterAssets != nil {
                 detailIndex = nil
+                var gone = deleteController.lastDeletedIds
                 // Nobody knows what is gone, so the library has to ask.
-                if deleteController.isOutcomeUnknown { await env.crawl.reconcile(space: env.spaceSelection.current) }
+                if deleteController.isOutcomeUnknown {
+                    let space = env.spaceSelection.current
+                    await env.crawl.reconcile(space: space)
+                    gone += await MapModel.gone(from: mapClusterAssets ?? [], space: space, client: env.client)
+                }
                 // A map cluster is a fixed in-memory snapshot, so a plain grid
                 // refresh would re-serve the just-deleted rows. Prune them from
                 // the cluster set (and the fixed source) instead.
-                await pruneMapClusterAfterDelete(deletedIds: deleteController.lastDeletedIds)
+                await pruneMapClusterAfterDelete(deletedIds: gone)
             } else if deleteController.isOutcomeUnknown {
                 await reconcileAndReloadGrid()
             } else {
@@ -1603,19 +1616,20 @@ struct FilterEmptyView: View {
     }
 }
 
-/// Over a library that is imported and could not be brought up to date.
-private struct SyncFailedBanner: View {
-    let message: String
+/// Over a library that is shown, but not up to date or not complete.
+private struct FailedBanner: View {
+    let text: String
+    let id: String
     let onRetry: () async -> Void
 
     var body: some View {
         HStack {
-            Label("Could not check for changes. \(message)", systemImage: "exclamationmark.triangle")
+            Label(text, systemImage: "exclamationmark.triangle")
             Button("Try Again") { Task { await onRetry() } }
-                .accessibilityIdentifier("library.syncfailed.tryagain")
+                .accessibilityIdentifier("\(id).tryagain")
         }
         .padding(8)
-        .accessibilityIdentifier("library.syncfailed")
+        .accessibilityIdentifier(id)
     }
 }
 

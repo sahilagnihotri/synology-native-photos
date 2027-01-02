@@ -85,4 +85,12 @@ final class MapModel {
         }
         hasLoaded = true
     }
+
+    /// The photos of an open cluster that the library no longer has. Read after
+    /// a sync, when the NAS did not say what a delete removed. Empty when the
+    /// library cannot be read: then nothing is known to be gone.
+    static func gone(from photos: [Asset], space: Space, client: PhotosCoreClient) async -> [Int64] {
+        guard let left = try? await client.locatedAssets(space: space) else { return [] }
+        return Array(Set(photos.map(\.id)).subtracting(left.map(\.id)))
+    }
 }
