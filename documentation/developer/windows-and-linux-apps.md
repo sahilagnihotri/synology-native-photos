@@ -504,6 +504,9 @@ sequenceDiagram
   the new one.
 - Sign out takes the same way through `ShowStage`. Nothing of the old account may
   stay on screen or in memory.
+- `SignOutAsync` removes the stored session before it waits for the NAS. A lost
+  session can show the sign in page during that wait. When somebody has begun to
+  sign in there (`_attempts`), the late end changes nothing on the page.
 - When an edit was open, a message says whether it may have been saved.
 
 ## 5. Threads, lifetime and storage
