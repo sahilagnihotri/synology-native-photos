@@ -84,10 +84,11 @@ the same rules and the rules can be tested.
 | `Auth/SignInModel.cs` | `SignInModel`, `SignInStage` | Sign in, certificate question, two factor code, remembered session, sign out. |
 | `Library/SyncModel.cs` | `SyncModel` | Brings the local index up to date. One object per space. |
 | `Library/PhotoSource.cs` | `PhotoQuery`, `FilterQuery`, `PhotoSource` | What is shown, and the list behind the grid, loaded in pages of 200. |
-| `Library/OneAtATime.cs` | `OneAtATime` | Lets one delete or change run at a time, and forgets one that still hangs after a sign out. |
+| `Library/OneAtATime.cs` | `OneAtATime` | Lets one delete, undo or change run at a time, and forgets one that still hangs after a sign out. |
 | `Library/Selection.cs` | `Selection` | Which photos are selected, and the rules for click, Ctrl and Shift. |
 | `Library/GridLayout.cs` | `GridLayout`, `CellRect`, `Header`, `GridMove` | Arithmetic of the grid: where each photo and each day title lies. |
 | `Library/OriginalsStore.cs` | `OriginalsStore` | Downloads originals, keeps them up to a size limit, hands out copies. |
+| `Library/SafeCopy.cs` | `SafeCopy` | Writes the copies that the user keeps, see [Saving a copy](#saving-a-copy). |
 | `Library/LocalFiles.cs` | `LocalFiles` | Deletes local files of the app without failing when one is in use. |
 | `Library/Tile.cs` | `Tile`, `TileKind` | Lists of albums, people, places, subjects and tags. |
 | `Library/Collections.cs` | `Collections`, `Change` | Changes to albums and favorites, and the text to show after one. Refuses shared photos, and albums that are smart or shared. |
@@ -224,6 +225,7 @@ purpose, so a change in one is easy to find in the other.
 | Viewer | `Pages/ViewerPage.xaml(.cs)` | `Pages/ViewerPage.cs`, `Pages/PhotoView.cs` | Windows zooms with a `ScrollViewer`. Linux has `PhotoView` for zoom and pan. |
 | Video | `MediaPlayerElement` in the viewer | `Pages/VideoPlayer.cs` | Linux uses the VLC library of the system and draws the frames itself, because a VLC window inside the app does not work on Wayland. It looks at the content of the file first and accepts only real videos. |
 | Editor | `Pages/EditorPage.cs` | `Pages/EditorPage.cs` | Same steps. The picture work is in `Editing/ImageEditor.cs` of Core on Windows, in `Platform/ImageEditor.cs` on Linux. |
+| Album dialogs | `AlbumDialog.cs` | `AlbumForm.cs` | Choose an album or name a new one. |
 | Albums, people, places, subjects, tags | `Pages/TilesPage.cs` | `Pages/TilesPage.cs` | `GridView` on Windows, `WrapPanel` on Linux. |
 | Map | `Pages/MapPage.cs` | `Pages/MapPage.cs` | Win2D on Windows, the drawing of Avalonia on Linux. Same `MapModel` and `World`. |
 | Recently Deleted | `Pages/RecentlyDeletedPage.cs` | `Pages/RecentlyDeletedPage.cs` | `GridView` on Windows. Linux needs `Grid/FixedWrapPanel.cs`, which creates only visible items. |
@@ -345,6 +347,8 @@ sequenceDiagram
   progress therefore has an owner, and ending one leaves the other on screen:
   `ShowWorking` and `EndWorking` on Windows, `ShowRunning` and `EndRunning` on
   Linux.
+- The photos of a map marker are a fixed list. After each sync `MapModel.GoneAsync`
+  says which of them are gone from the index, and those leave the list.
 - The two spaces never sync at the same time. They share one `SemaphoreSlim`,
   made in `Services`.
 
@@ -461,6 +465,20 @@ sequenceDiagram
 - While `IsSaving` is true the window does not close. With unsaved changes
   (`IsChanged`) it asks first.
 
+### Saving a copy
+
+`PhotoActions.SaveCopiesAsync` gets each original from `OriginalsStore` and hands
+it to `SafeCopy`:
+
+- The copy is written to `.<random>.part` in the folder of the user, flushed to
+  the disk, and only then gets its name. So a file with the right name is complete.
+- `AsNew` never replaces a file: the second one becomes "name (2)". `To` replaces
+  one only when the save window asked the user about it.
+- An app that is killed meanwhile can leave the `.part` file, or an empty file
+  that had taken the name already (NET-5 in `TODO.md`).
+
+A drag takes at most 100 items (`DragLimit` in `PhotoActions.cs`).
+
 ### Session lost
 
 ```mermaid
@@ -534,7 +552,7 @@ sequenceDiagram
 | Last unexpected error | `last-error.txt`, only the latest one | the same |
 | One app at a time | nothing on disk | lock file and socket in the runtime folder of the user |
 
-Sign out removes the session and the originals. The device token and the
+Sign out removes the session, the index, the thumbnails and the originals. The device token and the
 approved certificate stay. The argument `forget` removes everything. The Windows
 uninstaller starts the app with it after a question. On Linux the user runs
 `mysynologyphotos forget`.
@@ -543,10 +561,10 @@ uninstaller starts the app with it after a question. On Linux the user runs
 
 | Project | Covers | Main files |
 |---|---|---|
-| `platforms/windows/tests/MySynologyPhotos.Tests` | Core, on Windows and Linux | `SignInTests.cs`, `LibraryTests.cs` (grid, list, sync, selection, filters, map, settings), `DeleteTests.cs`, `EditingTests.cs` (originals and copies), `RealCoreTests.cs` (the real native library) |
+| `platforms/windows/tests/MySynologyPhotos.Tests` | Core, on Windows and Linux | `SignInTests.cs`, `LibraryTests.cs` (grid, list, sync, selection, filters, map, settings), `DeleteTests.cs`, `EditingTests.cs` (originals and copies), `SafeCopyTests.cs`, `CollectionsTests.cs` (albums and favorites), `OneAtATimeTests.cs`, `RealCoreTests.cs` (the real native library) |
 | the same, Windows only | Windows parts of Core | `CredentialManagerTests.cs`, `ImageEditorTests.cs` |
 | `platforms/linux/tests/MySynologyPhotos.Linux.Tests` | The files in `Platform` | `KeyringTests.cs`, `PicturesTests.cs`, `ExifTests.cs`, `ImageEditorTests.cs`, `SingleInstanceTests.cs` |
-| `platforms/linux/tests/MySynologyPhotos.Linux.ScreenTests` | All Linux screens with mouse and keys, without a display | `ScreenTests.cs`, with helpers in `Screen.cs` |
+| `platforms/linux/tests/MySynologyPhotos.Linux.ScreenTests` | All Linux screens with mouse and keys, without a display | `ScreenTests.cs`, `SelectAllTests.cs`, `AlbumTests.cs`, `ChangeTests.cs`, `HevcTests.cs`, with helpers in `Screen.cs` and `SlowCore.cs` |
 
 Useful helpers in the first project:
 
