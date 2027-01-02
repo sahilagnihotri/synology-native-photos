@@ -31,7 +31,7 @@ struct PhotoEditorModelTests {
 
     private func makeModel(
         filename: String = "sunset.HEIC",
-        render: @escaping (Int, CGRect) async throws -> Data = { _, _ in Data([0x01, 0x02, 0x03]) }
+        render: @escaping (Int, Bool, CGRect) async throws -> Data = { _, _, _ in Data([0x01, 0x02, 0x03]) }
     ) -> (PhotoEditorModel, FakePhotosCore) {
         let fake = FakePhotosCore()
         let model = PhotoEditorModel(
@@ -48,7 +48,7 @@ struct PhotoEditorModelTests {
 
     @Test func saveUploadsRenderedBytesUnderANewEditedFilename() async {
         let rendered = Data([0xAA, 0xBB, 0xCC, 0xDD])
-        let (model, fake) = makeModel(render: { _, _ in rendered })
+        let (model, fake) = makeModel(render: { _, _, _ in rendered })
         model.setSourceImage(makeImage())
         model.rotateRight()
 
@@ -97,7 +97,7 @@ struct PhotoEditorModelTests {
     /// Runs `check` in the middle of a save, before the upload.
     private func duringASave(_ check: @escaping @MainActor (PhotoEditorModel) -> Void) async -> PhotoEditorModel {
         let box = ModelBox()
-        let (model, _) = makeModel(render: { _, _ in
+        let (model, _) = makeModel(render: { _, _, _ in
             await MainActor.run { check(box.model!) }
             return Data([1])
         })
@@ -120,9 +120,10 @@ struct PhotoEditorModelTests {
             #expect(!model.requestClose())
             #expect(!model.isAskingToDiscard)
             model.rotateLeft()
+            model.flip()
             model.resetEdits()
             model.cancel()
-            #expect(model.rotationSteps == steps && model.normalizedCrop == crop)
+            #expect(model.rotationSteps == steps && model.normalizedCrop == crop && !model.isFlipped)
         }
         #expect(checked)
         #expect(model.state == .saved)
@@ -131,7 +132,7 @@ struct PhotoEditorModelTests {
 
     @Test func aSecondSaveDuringASaveUploadsNothing() async {
         let box = ModelBox()
-        let (model, fake) = makeModel(render: { steps, _ in
+        let (model, fake) = makeModel(render: { steps, _, _ in
             if steps == 1, let model = box.model {
                 box.model = nil
                 await model.save { }
@@ -224,6 +225,46 @@ struct PhotoEditorModelTests {
         #expect(model.normalizedCrop == crop)
         model.rotateLeft()
         #expect(model.normalizedCrop == CGRect(x: 0, y: 0.75, width: 0.5, height: 0.25))
+    }
+
+    // MARK: - Flipping
+
+    @Test func aFlipIsAnEditThatTakesTheCropAlongAndASecondOneUndoesIt() {
+        let (model, _) = makeModel()
+        model.flip()
+        #expect(!model.isFlipped, "there is no photo yet")
+        model.setSourceImage(makeImage())
+        model.flip()
+        #expect(model.hasEdits)
+        model.flip()
+        #expect(!model.hasEdits)
+        model.normalizedCrop = CGRect(x: 0, y: 0.25, width: 0.25, height: 0.5)
+        model.flip()
+        #expect(model.normalizedCrop == CGRect(x: 0.75, y: 0.25, width: 0.25, height: 0.5))
+        model.resetEdits()
+        #expect(!model.hasEdits && !model.isFlipped)
+    }
+
+    /// Each button acts on what is on screen, in any order.
+    @Test(arguments: [
+        "F", "RF", "FR", "FL", "RFR", "FRR", "RRF", "LFRF", "RFLFR", "FRFL",
+    ]) func anyOrderOfButtonsShowsWhatEachOneDid(buttons: String) throws {
+        var expected: [[UInt8]] = [[10, 50, 90], [130, 170, 210]]
+        let source = try pixelImage(expected)
+        let (model, _) = makeModel()
+        model.setSourceImage(source)
+        func turn() { let old = expected; expected = (0..<old[0].count).map { x in old.reversed().map { $0[x] } } }
+        for button in buttons {
+            switch button {
+            case "R": model.rotateRight(); turn()
+            case "L": model.rotateLeft(); turn(); turn(); turn()
+            default: model.flip(); expected = expected.map { $0.reversed() }
+            }
+        }
+        let shown = try #require(PhotoTransformRenderer.rotate(
+            source, steps: model.rotationSteps, flipped: model.isFlipped))
+        #expect(try pixelRows(shown) == expected)
+        #expect(model.rotatedImageSize == CGSize(width: expected[0].count, height: expected.count))
     }
 
     // MARK: - Crop shape
@@ -628,6 +669,87 @@ struct PhotoEditorSourceLoadTests {
         #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2019:07:08 09:10:11")
         let gps = props[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         #expect(gps?[kCGImagePropertyGPSLatitude] as? Double == 59.5)
+    }
+
+    /// The whole path of a flip: what is uploaded is the mirrored photo, and the
+    /// original file stays as it was.
+    @MainActor
+    @Test func aFlippedPhotoIsUploadedMirroredAndTheOriginalStays() async throws {
+        // Black on the left, white on the right.
+        let space = try #require(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2))
+        func context(_ width: Int, _ height: Int) throws -> CGContext {
+            try #require(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: space,
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        }
+        let ctx = try context(64, 32)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 32, y: 0, width: 32, height: 32))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("editor-flip-\(UUID()).png")
+        let dest = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try #require(ctx.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(dest))
+        let before = try Data(contentsOf: url)
+        let (model, fake, _, dir) = editor(asset(), src: url.path)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: url)
+        }
+        await model.load()
+        model.flip()
+        await model.save { }
+
+        #expect(fake.saveEditedPhotoCallCount == 1)
+        #expect(fake.lastSaveEditedPhotoFilename != "sunset.png")
+        let data = try #require(fake.lastSaveEditedPhotoJpeg)
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let out = try context(64, 32)
+        out.draw(try #require(CGImageSourceCreateImageAtIndex(source, 0, nil)), in: CGRect(x: 0, y: 0, width: 64, height: 32))
+        let bytes = try #require(out.data).assumingMemoryBound(to: UInt8.self)
+        #expect(bytes[16 * 64 + 8] > 240 && bytes[16 * 64 + 56] < 15, "white is on the left now")
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    /// What the editor draws: black on the left and white on the right, and the
+    /// other way round after the button.
+    @MainActor
+    @Test func theEditorShowsTheFlip() async throws {
+        let row = [UInt8](repeating: 0, count: 32) + [UInt8](repeating: 255, count: 32)
+        let src = FileManager.default.temporaryDirectory.appendingPathComponent("editor-shown-\(UUID()).png")
+        let dest = try #require(CGImageDestinationCreateWithURL(
+            src as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try pixelImage(Array(repeating: row, count: 32)), nil)
+        #expect(CGImageDestinationFinalize(dest))
+        let (model, _, _, dir) = editor(asset(), src: src.path)
+        let before = EditorQuitGuard.openEditor
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+            EditorQuitGuard.openEditor = before
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: src)
+        }
+        let host = NSHostingView(rootView: PhotoEditorView(model: model, onClose: {}, onSaved: {}))
+        window.contentView = host
+        window.orderFront(nil)
+        // A quarter from the left and from the right, above the middle.
+        func sides() -> [Bool] {
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return [] }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return [1, 3].map {
+                let color = bitmap.colorAt(x: bitmap.pixelsWide * $0 / 4, y: bitmap.pixelsHigh * 2 / 5)
+                return (color?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.5
+            }
+        }
+        for _ in 0..<500 where sides() != [false, true] { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sides() == [false, true])
+        model.flip()
+        for _ in 0..<500 where sides() != [true, false] { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sides() == [true, false])
     }
 
     /// The screen shows a panorama at 8192 pixels. The copy must not.

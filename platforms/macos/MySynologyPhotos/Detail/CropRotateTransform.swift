@@ -10,8 +10,9 @@ import UniformTypeIdentifiers
 /// without a real image on disk or a running app.
 ///
 /// Conventions: rotation is measured in 90-degree CLOCKWISE quarter-turns; a
+/// flip swaps left and right of the picture that is ALREADY turned; a
 /// crop rectangle is NORMALIZED (each axis in 0...1) with a TOP-LEFT origin,
-/// expressed in the ROTATED image's coordinate space (the space the editor's
+/// expressed in the ROTATED and flipped image's coordinate space (the space the editor's
 /// crop overlay sits in). The full unit square means "no crop".
 enum CropRotateMath {
     /// The whole image (no crop): the full unit square, top-left origin.
@@ -125,6 +126,11 @@ enum CropRotateMath {
         fromEdges(
             left: clockwise ? 1 - crop.maxY : crop.minY, top: clockwise ? crop.minX : 1 - crop.maxX,
             size: CGSize(width: crop.height, height: crop.width))
+    }
+
+    /// The same part of the photo after left and right swapped.
+    static func flipped(_ crop: CGRect) -> CGRect {
+        fromEdges(left: 1 - crop.maxX, top: crop.minY, size: crop.size)
     }
 
     /// Rounding errors would make a frame that is back at the edges of the
@@ -265,20 +271,22 @@ struct PhotoDetails: @unchecked Sendable {
 }
 
 /// Applies a `CropRotateMath` transform to real pixels: rotates a `CGImage` by
-/// whole quarter-turns, crops it to a normalized rect, and encodes JPEG bytes.
+/// whole quarter-turns, flips it left to right, crops it to a normalized rect, and encodes JPEG bytes.
 ///
 /// NON-DESTRUCTIVE: this only ever produces a NEW image/`Data`. It never writes
 /// back to any file or mutates its input; the caller uploads the returned bytes
 /// as a brand-new asset (see `PhotoEditorModel`/`PhotosCore.save_edited_photo`).
 enum PhotoTransformRenderer {
-    /// Rotate `image` by `steps` clockwise quarter-turns. A zero (mod 4) turn
-    /// returns the input unchanged. The result keeps the input's colour space
+    /// Rotate `image` by `steps` clockwise quarter-turns, then swap left and
+    /// right if `flipped`. Without either the input comes back unchanged. The result keeps the input's colour space
     /// where a JPEG can hold it (see `outputColorSpace`).
-    static func rotate(_ image: CGImage, steps: Int) -> CGImage? {
+    static func rotate(_ image: CGImage, steps: Int, flipped: Bool = false) -> CGImage? {
         let n = CropRotateMath.normalizedSteps(steps)
-        if n == 0 { return image }
+        if n == 0, !flipped { return image }
         let size = CropRotateMath.rotatedPixelSize(CGSize(width: image.width, height: image.height), steps: n)
-        return redraw(image, steps: n, keeping: CGRect(origin: .zero, size: size), in: outputColorSpace(for: image))
+        return redraw(
+            image, steps: n, flipped: flipped, keeping: CGRect(origin: .zero, size: size),
+            in: outputColorSpace(for: image))
     }
 
     /// The colour space to draw and save `image` in: its own when it is a plain
@@ -302,11 +310,12 @@ enum PhotoTransformRenderer {
         }
     }
 
-    /// Draws `image` turned by `n` (0...3) clockwise quarter-turns into a fresh
+    /// Draws `image` turned by `n` (0...3) clockwise quarter-turns, and then
+    /// swapped left to right if `flipped`, into a fresh
     /// 8 bit context in `space` that holds only `part`, a pixel rect of the
-    /// turned image with a top-left origin.
+    /// result with a top-left origin.
     private static func redraw(
-        _ image: CGImage, steps n: Int, keeping part: CGRect, in space: CGColorSpace
+        _ image: CGImage, steps n: Int, flipped: Bool = false, keeping part: CGRect, in space: CGColorSpace
     ) -> CGImage? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
@@ -326,22 +335,26 @@ enum PhotoTransformRenderer {
         // centered. The CGContext origin is bottom-left, so a clockwise
         // on-screen turn is a negative angle here.
         ctx.translateBy(x: turned.width / 2 - part.minX, y: turned.height / 2 - (turned.height - part.maxY))
+        // What is set last happens to the picture first: the turn, then this.
+        if flipped { ctx.scaleBy(x: -1, y: 1) }
         ctx.rotate(by: -CGFloat(n) * (.pi / 2))
         ctx.draw(image, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
         return ctx.makeImage()
     }
 
-    /// Rotate `image` by `steps` quarter-turns, then crop to `normalizedCrop`
-    /// (expressed in the rotated image's space). A turn needs
-    /// memory only for the part that is kept.
-    static func rotatedAndCropped(_ image: CGImage, steps: Int, normalizedCrop: CGRect) -> CGImage? {
+    /// Rotate `image` by `steps` quarter-turns, swap left and right if
+    /// `flipped`, then crop to `normalizedCrop` (expressed in the space of the
+    /// result). A turn or a flip needs memory only for the part that is kept.
+    static func rotatedAndCropped(
+        _ image: CGImage, steps: Int, flipped: Bool = false, normalizedCrop: CGRect
+    ) -> CGImage? {
         let n = CropRotateMath.normalizedSteps(steps)
         let size = CropRotateMath.rotatedPixelSize(CGSize(width: image.width, height: image.height), steps: n)
         let part = CropRotateMath.pixelCropRect(normalized: normalizedCrop, in: size)
-        if n == 0 { return image.cropping(to: part) }
+        if n == 0, !flipped { return image.cropping(to: part) }
         // Not `cropping` and then a turn: Core Graphics draws the edge of a
         // turned part from the wrong pixels.
-        return redraw(image, steps: n, keeping: part, in: outputColorSpace(for: image))
+        return redraw(image, steps: n, flipped: flipped, keeping: part, in: outputColorSpace(for: image))
     }
 
     /// Encode `image` as JPEG bytes with its colour profile and `details`.
@@ -386,7 +399,7 @@ enum PhotoTransformRenderer {
     /// with the original's metadata. Never scales down: a photo over
     /// `pixelLimit` is refused instead.
     static func renderJPEG(
-        fileURL: URL, steps: Int, normalizedCrop: CGRect,
+        fileURL: URL, steps: Int, flipped: Bool = false, normalizedCrop: CGRect,
         takenAt: Int64? = nil, quality: CGFloat = 0.9, pixelLimit: Int = Self.pixelLimit
     ) throws -> Data {
         // Without the pool the decoded original stays until the thread is done.
@@ -396,7 +409,8 @@ enum PhotoTransformRenderer {
             guard size.width * size.height <= pixelLimit else { throw RenderError.tooLarge }
             guard let image = ImageDownsample.downsample(fileURL: fileURL, maxPixel: max(size.width, size.height))
             else { throw RenderError.unreadable }
-            guard let out = rotatedAndCropped(image, steps: steps, normalizedCrop: normalizedCrop),
+            guard let out = rotatedAndCropped(
+                image, steps: steps, flipped: flipped, normalizedCrop: normalizedCrop),
                   let jpeg = jpegData(from: out, details: details, takenAt: takenAt, quality: quality)
             else { throw RenderError.notEncoded }
             return jpeg

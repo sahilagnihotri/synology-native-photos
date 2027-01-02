@@ -38,3 +38,12 @@
 - No automated test clicks the menu itself: SwiftUI draws it without an `NSPopUpButton`.
   The model behind it and the frame on screen are tested.
 - No straighten dial: not in this queue, still open from the review.
+
+## Flip, same review item #17
+
+- The flip comes after the turns and before the crop, so the crop stays in the space of what is on screen. In a mirror a turn to the right is a turn to the left of the stored photo, so `rotate` changes the sign.
+- The exported file is checked block by block for all eight EXIF orientations, with every turn, flipped or not, and cropped.
+
+## Odd data from the NAS
+
+- `Int(_:)` of "inf" or "1e300" ends the app. The video length and frame rate are now hidden when they are impossible. The file size had the same trap above `Int64.max`.

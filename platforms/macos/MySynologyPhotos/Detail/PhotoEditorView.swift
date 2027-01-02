@@ -3,7 +3,7 @@ import AppKit
 import CoreGraphics
 import PhotosCore
 
-/// Non-destructive photo editor: crop and 90-degree rotate, saved as a BRAND-NEW
+/// Non-destructive photo editor: crop, 90-degree rotate and flip, saved as a BRAND-NEW
 /// photo. Presented as a sheet over the library from the detail viewer's Edit
 /// button.
 ///
@@ -21,8 +21,8 @@ struct PhotoEditorView: View {
     let onSaved: () async -> Void
 
     @State private var model: PhotoEditorModel
-    /// The source rotated by the current step count, shown as the live preview.
-    /// Recomputed off-main whenever the rotation changes.
+    /// The source as turned and flipped now, shown as the live preview.
+    /// Recomputed off-main whenever that changes.
     @State private var previewImage: NSImage?
 
     init(
@@ -53,7 +53,7 @@ struct PhotoEditorView: View {
             Divider()
             controls
         }
-        .frame(minWidth: 640, minHeight: 520)
+        .frame(minWidth: 720, minHeight: 520)
         .background(Color(nsColor: .windowBackgroundColor))
         // Load the original READ-ONLY, decode it, and hand it to the model.
         .task { await load() }
@@ -62,10 +62,9 @@ struct PhotoEditorView: View {
         .background(EditorQuitAccess())
         .onAppear { EditorQuitGuard.openEditor = model }
         .onDisappear { EditorQuitGuard.openEditor = nil }
-        // Re-render the preview whenever the rotation changes.
-        .onChange(of: model.rotationSteps) { _, _ in
-            Task { await updatePreview() }
-        }
+        // Re-render the preview whenever the photo is turned or flipped.
+        .onChange(of: model.rotationSteps) { Task { await updatePreview() } }
+        .onChange(of: model.isFlipped) { Task { await updatePreview() } }
         // Dismiss once a save has fully completed (the model has already run
         // `onSaved`).
         .onChange(of: model.state) { _, newValue in
@@ -200,6 +199,15 @@ struct PhotoEditorView: View {
             .disabled(!model.canEdit)
 
             Button {
+                model.flip()
+            } label: {
+                Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+            }
+            .help("Swap left and right")
+            .accessibilityIdentifier("editor.flip")
+            .disabled(!model.canEdit)
+
+            Button {
                 model.resetEdits()
             } label: {
                 Label("Reset", systemImage: "arrow.uturn.backward")
@@ -247,16 +255,15 @@ struct PhotoEditorView: View {
         await updatePreview()
     }
 
-    /// Recomputes `previewImage` from the source rotated by the current steps,
-    /// off the main thread.
+    /// Recomputes `previewImage` from the source, off the main thread.
     private func updatePreview() async {
         guard let source = model.sourceImage else { return }
-        let steps = model.rotationSteps
+        let (steps, flipped) = (model.rotationSteps, model.isFlipped)
         let rotated = await Task.detached(priority: .userInitiated) {
-            PhotoTransformRenderer.rotate(source, steps: steps)
+            PhotoTransformRenderer.rotate(source, steps: steps, flipped: flipped)
         }.value
-        // A later turn may have finished first.
-        if let rotated, steps == model.rotationSteps {
+        // A later turn or flip may have finished first.
+        if let rotated, steps == model.rotationSteps, flipped == model.isFlipped {
             previewImage = NSImage(cgImage: rotated, size: NSSize(width: rotated.width, height: rotated.height))
         }
     }

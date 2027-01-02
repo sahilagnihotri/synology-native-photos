@@ -39,6 +39,9 @@ final class PhotoEditorModel {
     /// via `CropRotateMath` when they need 0...3.
     private(set) var rotationSteps: Int = 0
 
+    /// Whether left and right are swapped, after the turns.
+    private(set) var isFlipped = false
+
     /// The crop rectangle in NORMALIZED, rotated-image space (each axis 0...1,
     /// top-left origin). The full unit square means "no crop".
     var normalizedCrop: CGRect = CropRotateMath.fullCrop
@@ -55,7 +58,7 @@ final class PhotoEditorModel {
     let space: Space
     private let client: PhotosCoreClient
     private let originalCache: OriginalImageCache
-    private let render: ((Int, CGRect) async throws -> Data)?
+    private let render: ((Int, Bool, CGRect) async throws -> Data)?
     private let now: () -> Date
 
     /// `render` and `now` are injectable so a test can pin the rendered bytes
@@ -65,7 +68,7 @@ final class PhotoEditorModel {
         space: Space,
         client: PhotosCoreClient,
         originalCache: OriginalImageCache,
-        render: ((Int, CGRect) async throws -> Data)? = nil,
+        render: ((Int, Bool, CGRect) async throws -> Data)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.asset = asset
@@ -77,10 +80,10 @@ final class PhotoEditorModel {
     }
 
     /// Whether the current edit would actually change the photo. An unchanged
-    /// "edit" (no rotation, full crop) should not upload a needless duplicate,
+    /// "edit" (no rotation, no flip, full crop) should not upload a needless duplicate,
     /// so the UI disables Save when this is false.
     var hasEdits: Bool {
-        CropRotateMath.normalizedSteps(rotationSteps) != 0 || normalizedCrop != CropRotateMath.fullCrop
+        CropRotateMath.normalizedSteps(rotationSteps) != 0 || isFlipped || normalizedCrop != CropRotateMath.fullCrop
     }
 
     /// The pixel size of the image as currently rotated (before crop), for the
@@ -124,14 +127,14 @@ final class PhotoEditorModel {
 
     /// Renders the full size original off the main thread. The cache keeps the
     /// file while it is read, and downloads it again if it is gone.
-    private func renderOriginal(steps: Int, crop: CGRect) async throws -> Data {
+    private func renderOriginal(steps: Int, flipped: Bool, crop: CGRect) async throws -> Data {
         let takenAt = asset.takenAt
         return try await originalCache.withOriginal(
             cacheKey: asset.cacheKey, preferredFilename: QuickLookFilename.derive(for: asset), download: download
         ) { url in
             try await Task.detached(priority: .userInitiated) {
                 try PhotoTransformRenderer.renderJPEG(
-                    fileURL: url, steps: steps, normalizedCrop: crop, takenAt: takenAt)
+                    fileURL: url, steps: steps, flipped: flipped, normalizedCrop: crop, takenAt: takenAt)
             }.value
         }
     }
@@ -159,15 +162,24 @@ final class PhotoEditorModel {
 
     private func rotate(clockwise: Bool) {
         guard canEdit else { return }
-        rotationSteps += clockwise ? 1 : -1
+        // The turns come before the flip, and in a mirror they run backwards.
+        rotationSteps += clockwise != isFlipped ? 1 : -1
         aspect = aspect.turned
         normalizedCrop = CropRotateMath.turned(normalizedCrop, clockwise: clockwise)
+    }
+
+    /// Swaps left and right of what is on screen. The crop goes with the photo.
+    func flip() {
+        guard canEdit else { return }
+        isFlipped.toggle()
+        normalizedCrop = CropRotateMath.flipped(normalizedCrop)
     }
 
     /// Discard all edits back to the loaded original. Local only.
     func resetEdits() {
         guard canEdit else { return }
         rotationSteps = 0
+        isFlipped = false
         normalizedCrop = CropRotateMath.fullCrop
         aspect = .free
     }
@@ -203,7 +215,7 @@ final class PhotoEditorModel {
         state = .saving
         let filename = Self.editedFilename(originalFilename: asset.filename, date: now())
         do {
-            let jpeg = try await (render ?? renderOriginal)(rotationSteps, normalizedCrop)
+            let jpeg = try await (render ?? renderOriginal)(rotationSteps, isFlipped, normalizedCrop)
             try await client.saveEditedPhoto(filename: filename, jpeg: jpeg)
             state = .saved
             await onSaved()

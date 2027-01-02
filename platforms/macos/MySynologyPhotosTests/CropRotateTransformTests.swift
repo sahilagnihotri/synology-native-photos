@@ -394,34 +394,84 @@ struct CropRotateTransformTests {
 
     /// Every pixel has its own value, so a shift of one pixel or a wrong turn
     /// shows. Compared with the definition of a clockwise turn, pixel by pixel.
-    @Test(arguments: [0, 1, 2, 3]) func theKeptPartIsExactlyWhatTheFrameShowed(steps: Int) throws {
+    @Test(arguments: [0, 1, 2, 3], [false, true])
+    func theKeptPartIsExactlyWhatTheFrameShowed(steps: Int, flipped: Bool) throws {
         let w = 7, h = 5
         var rows = (0..<h).map { y in (0..<w).map { x in UInt8(y * w + x) * 7 } }
-        let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!
-        let image = CGImage(
-            width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: gray,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-            provider: CGDataProvider(data: Data(rows.flatMap { $0 }) as CFData)!,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let image = try pixelImage(rows)
         for _ in 0..<steps {
             let old = rows
             rows = (0..<old[0].count).map { x in old.reversed().map { $0[x] } }
         }
+        if flipped { rows = rows.map { $0.reversed() } }
         let crop = CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.3)
         let px = CropRotateMath.pixelCropRect(
             normalized: crop, in: CGSize(width: rows[0].count, height: rows.count))
         let expected = rows[Int(px.minY)..<Int(px.maxY)].map { Array($0[Int(px.minX)..<Int(px.maxX)]) }
 
-        let out = try #require(PhotoTransformRenderer.rotatedAndCropped(image, steps: steps, normalizedCrop: crop))
-        var bytes = [UInt8](repeating: 0, count: out.width * out.height)
-        bytes.withUnsafeMutableBytes { buffer in
-            let ctx = CGContext(
-                data: buffer.baseAddress, width: out.width, height: out.height, bitsPerComponent: 8,
-                bytesPerRow: out.width, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-            ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+        let out = try #require(PhotoTransformRenderer.rotatedAndCropped(
+            image, steps: steps, flipped: flipped, normalizedCrop: crop))
+        // The picture on screen is the same one before the crop.
+        let preview = try #require(PhotoTransformRenderer.rotate(image, steps: steps, flipped: flipped))
+        #expect(try pixelRows(preview) == rows)
+        #expect(try pixelRows(out) == expected)
+    }
+
+    /// A file with each of the eight EXIF orientations, through the whole export
+    /// with every turn, flipped or not, and a crop. Twelve blocks of their own
+    /// gray, compared at their centres, because JPEG blurs the edges.
+    @Test(arguments: 1...8) func theExportedFileIsRightForEveryOrientation(orientation: Int) throws {
+        let block = 16, columns = 4, lines = 3
+        let stored = (0..<lines).map { y in (0..<columns).map { x in UInt8(20 * (y * columns + x) + 10) } }
+        let image = try pixelImage((0..<lines * block).map { y in
+            (0..<columns * block).map { x in stored[y / block][x / block] }
+        })
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("orientation-\(UUID()).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let dest = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, [
+            kCGImagePropertyOrientation: orientation, kCGImageDestinationLossyCompressionQuality: 1,
+        ] as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        typealias Blocks = [[UInt8]]
+        func turn(_ b: Blocks) -> Blocks { (0..<b[0].count).map { x in b.reversed().map { $0[x] } } }
+        func mirror(_ b: Blocks) -> Blocks { b.map { $0.reversed() } }
+        // What the EXIF standard says each value needs to be upright.
+        let upright: Blocks = switch orientation {
+        case 2: mirror(stored)
+        case 3: turn(turn(stored))
+        case 4: stored.reversed()
+        case 5: (0..<columns).map { x in stored.map { $0[x] } }
+        case 6: turn(stored)
+        case 7: turn(turn((0..<columns).map { x in stored.map { $0[x] } }))
+        case 8: turn(turn(turn(stored)))
+        default: stored
         }
-        let actual = stride(from: 0, to: bytes.count, by: out.width).map { Array(bytes[$0..<$0 + out.width]) }
-        #expect(actual == expected)
+        for steps in 0..<4 {
+            for flipped in [false, true] {
+                var shown = upright
+                for _ in 0..<steps { shown = turn(shown) }
+                if flipped { shown = mirror(shown) }
+                // Without the left column and the lowest row.
+                let (w, h) = (CGFloat(shown[0].count), CGFloat(shown.count))
+                let expected = shown.dropLast().map { Array($0.dropFirst()) }
+                let out = try read(PhotoTransformRenderer.renderJPEG(
+                    fileURL: url, steps: steps, flipped: flipped,
+                    normalizedCrop: CGRect(x: 1 / w, y: 0, width: (w - 1) / w, height: (h - 1) / h)))
+                #expect((out.props[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
+                let pixels = try pixelRows(try #require(CGImageSourceCreateImageAtIndex(out.source, 0, nil)))
+                try #require(pixels.count == expected.count * block && pixels[0].count == expected[0].count * block)
+                for (y, row) in expected.enumerated() {
+                    for (x, value) in row.enumerated() {
+                        let actual = pixels[y * block + block / 2][x * block + block / 2]
+                        #expect(abs(Int(actual) - Int(value)) <= 6,
+                                "block \(x),\(y), \(steps) turns, flipped \(flipped): \(actual), not \(value)")
+                    }
+                }
+            }
+        }
     }
 
     /// A photo that does not fit in memory is refused, never made smaller.
@@ -438,4 +488,26 @@ struct CropRotateTransformTests {
         #expect(try !render(limit: 6000).isEmpty)
         #expect(throws: PhotoTransformRenderer.RenderError.tooLarge) { try render(limit: 5999) }
     }
+}
+
+/// An image with these gray levels, row by row from the top. In RGB, because
+/// Core Graphics draws the last three pixels of a turned 8 bit gray image wrong.
+func pixelImage(_ rows: [[UInt8]]) throws -> CGImage {
+    let bytes: [UInt8] = rows.joined().flatMap { level in [level, level, level, 255] }
+    let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
+    return try #require(CGImage(
+        width: rows[0].count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: rows[0].count * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+        decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+}
+
+/// The other way round.
+func pixelRows(_ image: CGImage) throws -> [[UInt8]] {
+    let context = try #require(CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+    return (0..<image.height).map { y in (0..<image.width).map { x in bytes[(y * image.width + x) * 4] } }
 }
