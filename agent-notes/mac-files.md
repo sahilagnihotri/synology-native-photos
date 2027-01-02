@@ -103,3 +103,4 @@
 - The core clears its own files before it waits, and accepts folders that are
   already gone, so wiping them first is safe (read in the code, not run).
 - `RootView` did not have to change.
+- `epoch` of `saveEditedPhoto` is required now, so that no caller can forget it.

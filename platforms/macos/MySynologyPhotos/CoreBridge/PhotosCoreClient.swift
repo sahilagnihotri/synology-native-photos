@@ -92,8 +92,8 @@ actor PhotosCoreClient {
     /// `epoch` is the one of `sessionWatch` in which the user pressed Save.
     /// Rendering takes a while, and after another sign in the photo would go
     /// to another account, so then nothing is sent.
-    func saveEditedPhoto(filename: String, jpeg: Data, epoch: Int? = nil) async throws {
-        if let epoch, epoch != sessionWatch.epoch { throw SessionChanged() }
+    func saveEditedPhoto(filename: String, jpeg: Data, epoch: Int) async throws {
+        if epoch != sessionWatch.epoch { throw SessionChanged() }
         try await remote { try await core.saveEditedPhoto(filename: filename, jpeg: jpeg) }
     }
 
