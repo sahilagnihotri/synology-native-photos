@@ -138,6 +138,18 @@ final class WindowedDataSource {
     /// reload and must be replaced, not raised, by the first page 0 read.
     private var totalIsStale = false
 
+    /// The `indexWatch.mark` from before this list was counted. Nil before the
+    /// first count, and `.some(nil)` when something wrote to the index then.
+    @ObservationIgnored private var countedAt: Int??
+
+    /// Whether a place that was never loaded still means the same photo. After
+    /// a write another one can be there, with the same count and days.
+    private var isIndexUnchanged: Bool {
+        if case .fixed = source { return true }
+        guard case let mark?? = countedAt else { return false }
+        return mark == client.indexWatch.mark
+    }
+
     init(client: PhotosCoreClient, space: Space, pageSize: Int = 200) {
         self.client = client
         self.source = .space(space)
@@ -151,7 +163,9 @@ final class WindowedDataSource {
     /// are instead driven entirely by `loadWindow`'s own page-size
     /// heuristic, updated as pages arrive.
     func refreshCount() async {
-        let asked = generation
+        // A new count over the old places would hide that they changed.
+        if !isLive, countedAt != nil, !isIndexUnchanged { resetResident() }
+        let (asked, mark) = (generation, client.indexWatch.mark)
         defer { revision += 1 }
         // A live source has no local count: its pages drive totalCount and
         // isReady as they arrive, see `noteLivePage`.
@@ -160,6 +174,7 @@ final class WindowedDataSource {
             let now = try await localState()
             guard asked == generation else { return }
             (totalCount, isReady, dateSections) = now
+            countedAt = .some(mark)
             loadError = nil
         } catch {
             guard asked == generation else { return }
@@ -271,6 +286,8 @@ final class WindowedDataSource {
             guard let now = try? await localState(), asked == generation,
                   now.count == count, now.days == days else { return nil }
         }
+        // Nobody saw what is at a place without an id, also when it loaded since.
+        guard isLive || isIndexUnchanged || indices.allSatisfy({ shown[$0] != nil }) else { return nil }
         return found
     }
 
@@ -365,7 +382,7 @@ final class WindowedDataSource {
         guard let ids = try? await Self.localIds(of: source, client: client, count: count),
               let now = try? await localState(),
               asked == generation, now.count == count, now.days == days,
-              await Self.places(of: ids).count == count, asked == generation else { return nil }
+              await Self.places(of: ids).count == count, asked == generation, isIndexUnchanged else { return nil }
         return ids
     }
 
@@ -449,7 +466,7 @@ final class WindowedDataSource {
         moved: (Moves) -> Void
     ) async -> Bool {
         guard !isLive else { return false }
-        let asked = generation
+        let (asked, mark) = (generation, client.indexWatch.mark)
         do {
             let new = try await localState()
             guard asked == generation else { return false }
@@ -524,6 +541,7 @@ final class WindowedDataSource {
             resident = rows
             loadedPages = pages
             (totalCount, isReady, dateSections) = now
+            countedAt = .some(mark)
             moved(Moves(before: before, now: all ?? placeOf, count: now.count))
             return true
         } catch {
@@ -683,6 +701,7 @@ final class WindowedDataSource {
 
     private func resetResident() {
         generation += 1
+        countedAt = nil
         isAtEnd = false
         revision += 1
         loadError = nil

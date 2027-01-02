@@ -1062,6 +1062,36 @@ struct PhotoGridControllerTests {
         #expect(await controller.selectedAssetIds() == (0..<900).filter { $0 != 450 })
     }
 
+    /// RR-5: Select All after a sync and before the list loaded again.
+    @Test func aSelectAllBetweenASyncAndTheReloadIsClearedAndSaysSo() async {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<25).map { asset(Int64($0)) }
+        fake.progressBySpace[.personal] = CrawlProgress(space: .personal, done: 25, total: 25, complete: true)
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: 10)
+        let controller = PhotoGridController(dataSource: ds, cache: ThumbnailCache(client: client), client: client)
+        _ = controller.view
+        await ds.refreshCount()
+        await ds.loadWindow(offset: 0, limit: 10)
+        await controller.applySnapshot()
+        var lost = 0
+        controller.onSelectionLost = { lost += 1 }
+        fake.onSync = { _ in fake.assets[.personal]?[20] = self.asset(500) }
+        _ = try? await client.reconcileDelta(space: .personal)
+
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(!controller.selection.isAllShown)
+        #expect(await controller.resolveSelection() == nil)
+        #expect(await controller.reloadInPlace(viewing: { nil }) { _ in })
+        #expect(controller.selection.isEmpty)
+        #expect(lost == 1)
+        // Now the list is certain again.
+        controller.perform(.selectAll)
+        await controller.listIdsTask?.value
+        #expect(controller.selection.isAllShown)
+    }
+
     /// Same count, same days, other photo: a delete must not take it.
     @Test func aPhotoThatTookAPlaceAfterSelectAllIsNotResolved() async {
         let (controller, _, fake) = await pagedController(25, pageSize: 10)

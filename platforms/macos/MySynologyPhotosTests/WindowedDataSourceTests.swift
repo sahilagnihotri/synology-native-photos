@@ -777,6 +777,96 @@ struct WindowedDataSourceTests {
         #expect(await ds.resolve(Array(0..<120), generation: ds.generation, shown: [:]) == nil)
     }
 
+    /// 120 photos in a filter, the first 50 loaded. Each sync puts a photo that
+    /// nobody saw at place 70, with the same count.
+    private func filterWithASync() async -> (WindowedDataSource, FakePhotosCore, PhotosCoreClient) {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<120).map { asset(Int64($0)) }
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: 50)
+        await ds.setFilter(space: .personal, query: FilterQuery())
+        await ds.loadWindow(offset: 0, limit: 50)
+        var next: Int64 = 900
+        fake.onSync = { _ in
+            fake.assets[.personal]?[70] = self.asset(next)
+            next += 1
+        }
+        return (ds, fake, client)
+    }
+
+    /// RR-5: a delete must not take a photo that was never in the list.
+    @Test(arguments: [false, true]) func aPlaceNobodySawIsNotResolvedAfterASync(loadedSince: Bool) async throws {
+        let (ds, _, client) = await filterWithASync()
+        let seen = Dictionary(uniqueKeysWithValues: (0..<50).map { ($0, Int64($0)) })
+        #expect(await ds.readIds()?.count == 120)
+        _ = try await client.reconcileDelta(space: .personal)
+        if loadedSince { await ds.loadWindow(offset: 50, limit: 70) }
+        #expect(await ds.readIds() == nil)
+        #expect(await ds.resolve(Array(0..<120), generation: ds.generation, shown: seen) == nil)
+        // What the user saw can still be used.
+        #expect(await ds.resolve(Array(0..<50), generation: ds.generation, shown: seen)?.count == 50)
+        await ds.reload()
+        #expect(await ds.readIds()?.contains(900) == true)
+        #expect(await ds.resolve(Array(0..<120), generation: ds.generation, shown: [:])?.count == 120)
+    }
+
+    /// Also a list that was read while the sync ran is not certain, by either
+    /// way to load it again.
+    @Test func aPlaceNobodySawIsNotResolvedDuringASync() async throws {
+        let (ds, fake, client) = await filterWithASync()
+        let change = fake.onSync
+        fake.onSync = { space in
+            await change?(space)
+            #expect(await ds.readIds() == nil)
+            await ds.reload()
+            #expect(await ds.readIds() == nil)
+            #expect(await ds.reload(keeping: { ([], []) }) { _ in })
+            #expect(await ds.resolve([70], generation: ds.generation, shown: [:]) == nil)
+        }
+        _ = try await client.reconcileDelta(space: .personal)
+        #expect(await ds.resolve([70], generation: ds.generation, shown: [:]) == nil)
+        #expect(await ds.reload(keeping: { ([], []) }) { _ in })
+        #expect(await ds.resolve([70], generation: ds.generation, shown: [:])?.map(\.id) == [900])
+    }
+
+    /// The sync starts after the first look, while the rows are read.
+    @Test func aSyncWhileTheRowsAreReadIsSeen() async {
+        let fake = FakePhotosCore()
+        fake.assets[.personal] = (0..<120).map { asset(Int64($0)) }
+        let client = PhotosCoreClient(core: fake)
+        let ds = WindowedDataSource(client: client, space: .personal, pageSize: 50)
+        await ds.refreshCount()
+        fake.onFetchAssets = { _ in
+            client.indexWatch.begin()
+            client.indexWatch.end()
+        }
+        #expect(await ds.readIds() == nil)
+        await ds.reload()
+        #expect(await ds.resolve([70], generation: ds.generation, shown: [:]) == nil)
+        await ds.reload()
+        #expect(await ds.resolve([70], generation: ds.generation, shown: [70: 70])?.count == 1)
+    }
+
+    @Test func aNewCountAfterASyncStartsTheListOver() async throws {
+        let (ds, _, client) = await filterWithASync()
+        let before = ds.generation
+        await ds.refreshCount()
+        #expect(ds.generation == before)
+        #expect(ds.residentItem(at: 0) != nil)
+        _ = try await client.reconcileDelta(space: .personal)
+        await ds.refreshCount()
+        #expect(ds.generation != before)
+        #expect(await ds.resolve([70], generation: before, shown: [:]) == nil)
+    }
+
+    /// The photos of a map marker do not come from the index.
+    @Test func aFixedListDoesNotMindASync() async throws {
+        let (ds, fake, client) = await filterWithASync()
+        await ds.setFixedAssets(space: .personal, assets: fake.assets[.personal] ?? [])
+        _ = try await client.reconcileDelta(space: .personal)
+        #expect(await ds.resolve([70], generation: ds.generation, shown: [:])?.map(\.id) == [70])
+    }
+
     @Test func anotherSourceStartsWithoutTheCountOfTheOneBefore() async {
         let (ds, fake) = await library(10)
         fake.assetCountError = .Network(message: "x")

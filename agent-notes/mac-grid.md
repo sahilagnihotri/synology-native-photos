@@ -24,6 +24,28 @@
 * It starts over when ids become known during its last read, or when a photo moves between
   being found and its page being read.
 
+## RR-5: Select All could take a photo that nobody saw
+
+* After Select All a place that was never loaded is only a number. A sync can put another photo
+  there with the same count and days, and a delete then took that one.
+* The list now keeps `client.indexWatch.mark` from before it was counted. If the index is being
+  written, or was written since, a place without a known photo is refused and the ids of the
+  rest are not read. Photos with a known id still work. So do lists with fixed photos.
+* A new count after a write starts the list over, as it would hide that the places changed.
+* The price: during a long sync, Select All and then Delete is refused, unless every row was
+  loaded. Nothing is deleted then.
+* The watch sees only writes that go through the client of this app. The core has no other.
+* One of 10 full runs failed in a test whose name was lost in the output. The other nine passed
+  with the same code.
+
+## MAC-27: the same gap in albums and searches. DEFER(MAC-27)
+
+* They are read live from the NAS, so the watch cannot see a change. A Shift range or Select All
+  over rows that were never loaded takes what the NAS returns there later.
+* Refusing every place without a known photo would be safe, but then Select All in an album
+  works only after scrolling through all of it. That needs the rows to be read first, which is
+  more than a few lines.
+
 ## MAC-9: tile size, length of a video, count
 
 * `GridZoomModel(defaults:)` keeps the size in `UserDefaults` under `grid.itemSize`. The
