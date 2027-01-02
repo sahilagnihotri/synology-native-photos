@@ -4,7 +4,7 @@ On a new Mac, clone the repo, open Claude Code in it and say:
 **"Read documentation/HANDOVER.md and carry on."** (On Windows use
 `documentation/platforms/windows-handover.md` instead.) Nothing critical lives only in
 chat: `CLAUDE.md` (rules), `TODO.md` (pending), `Fixed.md` (done, with hashes) and
-`documentation/` hold the rest. Last refreshed 2027-01-01.
+`documentation/` hold the rest. Last refreshed 2027-01-02.
 
 ---
 
@@ -13,13 +13,14 @@ You are continuing work on **synology-native-photos**: native apps in the style 
 ## Current state
 
 - What was done and how it was tested is in `Fixed.md`.
-- The shared core changed after the last build on a Mac. WIN-4 in `TODO.md` lists what changed and what to try.
+- The Mac app builds with the shared core and has the features of the Windows app. So far only unit tests with a pretend core ran on the latest work, nothing by hand (MAC-4).
+- The WinUI app changed on a Mac, where it cannot be compiled. Build and test it again on Windows (MAC-22).
 - Mac bundle id `se.agnihotri.mysynologyphotos`, display name "MySynology Photos", unit test target `MySynologyPhotosTests`.
-- Missing on the Mac only: changing albums and favorites (ALB-1). Missing everywhere: naming people, editing tags, share links, import and upload, QuickConnect.
+- Missing everywhere: naming people, editing tags, share links, import and upload, QuickConnect.
 
 ## Tests
 
-- Whole gate on the Mac: `scripts/ci/ci.sh all`. Run it before pushing. Windows and Linux: `documentation/developer/build-and-release.md`.
+- Whole gate on the Mac: `scripts/ci/ci.sh all`, from a normal terminal: its Swift stage cannot run in the sandbox of an agent (MAC-3). Run it before pushing. Windows and Linux: `documentation/developer/build-and-release.md`.
 - Mac unit tests alone: `scripts/test.sh macos`. Use `ADHOC_SIGN=1 scripts/test.sh macos` in a shell that cannot see the login keychain. The UI test target triggers a System Events automation prompt.
 - The xcframework rebuilds itself on an Xcode build when the core changed. `make xcframework` forces it.
 - Falsify new tests: revert the fix, watch the test fail, restore.
@@ -36,10 +37,9 @@ Host `nas.example.ts.net` (a placeholder, the repo is public: ask Sahil for the 
 
 ## What to do next on the Mac
 
-1. WIN-4: run the gate and try what changed.
-2. ALB-1: albums and favorites in the Mac app. The core and the Swift bindings have the calls.
-3. R4-8 and REV-F1: an expired session should lead back to the sign in.
-4. Notarization, which needs a Developer ID certificate.
+1. MAC-4: try the app by hand against the real NAS. The list is in `TODO.md`.
+2. The open items of 2027-01-02 in `TODO.md`. AV-12 and MAC-27 touch delete, so they come first.
+3. Notarization, which needs a Developer ID certificate.
 
 ## How to work here
 
